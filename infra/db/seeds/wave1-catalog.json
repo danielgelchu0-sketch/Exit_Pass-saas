@@ -1,0 +1,454 @@
+{
+  "disciplines": [
+    {
+      "code": "ACCT_FIN",
+      "name": "Accounting and Finance",
+      "amharicName": "አካውንቲንግ እና ፋይናንስ",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": "basic", "scratchpad": true }
+    },
+    {
+      "code": "MGMT",
+      "name": "Management and Business Administration",
+      "amharicName": "ማኔጅመንት",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": "basic", "scratchpad": true }
+    },
+    {
+      "code": "CS_SE",
+      "name": "Computer Science and Software Engineering",
+      "amharicName": "ኮምፒውተር ሳይንስ እና ሶፍትዌር ምህንድስና",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": false, "scratchpad": true }
+    },
+    {
+      "code": "NURS_PH",
+      "name": "Nursing and Public Health",
+      "amharicName": "ነርሲንግ እና የህዝብ ጤና",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": false, "scratchpad": false }
+    },
+    {
+      "code": "CIVIL_ENG",
+      "name": "Civil Engineering",
+      "amharicName": "ሲቪል ምህንድስና",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": "basic", "scratchpad": true }
+    },
+    {
+      "code": "ECON",
+      "name": "Economics",
+      "amharicName": "ኢኮኖሚክስ",
+      "isLaunched": true,
+      "examQuestionCount": 100,
+      "examDurationMinutes": 120,
+      "permittedAidsJson": { "calculator": "basic", "scratchpad": true }
+    }
+  ],
+  "institutions": [
+    {
+      "name": "Addis Ababa University",
+      "shortCode": "AAU",
+      "type": "PUBLIC",
+      "region": "Addis Ababa",
+      "isActive": true
+    },
+    {
+      "name": "Jimma University",
+      "shortCode": "JU",
+      "type": "PUBLIC",
+      "region": "Oromia",
+      "isActive": true
+    },
+    {
+      "name": "Hawassa University",
+      "shortCode": "HU",
+      "type": "PUBLIC",
+      "region": "Sidama",
+      "isActive": true
+    },
+    {
+      "name": "Bahir Dar University",
+      "shortCode": "BDU",
+      "type": "PUBLIC",
+      "region": "Amhara",
+      "isActive": true
+    },
+    {
+      "name": "St. Mary's University",
+      "shortCode": "SMU",
+      "type": "PRIVATE",
+      "region": "Addis Ababa",
+      "isActive": true
+    },
+    {
+      "name": "Admas University",
+      "shortCode": "ADMAS",
+      "type": "PRIVATE",
+      "region": "Addis Ababa",
+      "isActive": true
+    }
+  ],
+  "examSittings": [
+    {
+      "code": "EAES_2027_JUNE",
+      "label": "2027 National Exit Exam (June Sitting)",
+      "examWindowStart": "2027-06-14T05:00:00Z",
+      "examWindowEnd": "2027-06-25T15:00:00Z",
+      "passValidFrom": "2026-12-01T00:00:00Z",
+      "passValidUntil": "2027-07-15T20:59:59Z",
+      "passMarkPercent": 50,
+      "isActive": true
+    }
+  ],
+  "blueprints": [
+    {
+      "disciplineCode": "ACCT_FIN",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Accounting & Finance (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "FIN_ACCT",
+          "title": "Financial Accounting and Reporting",
+          "amharicTitle": "የፋይናንስ ሂሳብ አያያዝ",
+          "weightPercent": 35,
+          "sortOrder": 1
+        },
+        {
+          "code": "COST_MGMT",
+          "title": "Cost and Management Accounting",
+          "amharicTitle": "የወጪ እና የአስተዳደር ሂሳብ",
+          "weightPercent": 25,
+          "sortOrder": 2
+        },
+        {
+          "code": "AUDIT_TAX",
+          "title": "Auditing and Ethiopian Taxation",
+          "amharicTitle": "ኦዲቲንግ እና ታክስ",
+          "weightPercent": 20,
+          "sortOrder": 3
+        },
+        {
+          "code": "CORP_FIN",
+          "title": "Corporate Finance and Financial Markets",
+          "amharicTitle": "የድርጅት ፋይናንስ",
+          "weightPercent": 20,
+          "sortOrder": 4
+        }
+      ]
+    },
+    {
+      "disciplineCode": "MGMT",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Management (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "STRAT_ORG",
+          "title": "Strategic Management and Organizational Behavior",
+          "weightPercent": 30,
+          "sortOrder": 1
+        },
+        {
+          "code": "OPS_QUANT",
+          "title": "Operations and Quantitative Decision Making",
+          "weightPercent": 25,
+          "sortOrder": 2
+        },
+        {
+          "code": "HRM_LEAD",
+          "title": "Human Resource Management and Leadership",
+          "weightPercent": 25,
+          "sortOrder": 3
+        },
+        {
+          "code": "MKTG_ENT",
+          "title": "Marketing and Entrepreneurship",
+          "weightPercent": 20,
+          "sortOrder": 4
+        }
+      ]
+    },
+    {
+      "disciplineCode": "CS_SE",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Computer Science & Software Engineering (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "DSA_PROG",
+          "title": "Data Structures, Algorithms, and Programming",
+          "amharicTitle": "ዳታ ስትራክቸር እና አልጎሪዝም",
+          "weightPercent": 30,
+          "sortOrder": 1
+        },
+        {
+          "code": "DB_SE",
+          "title": "Database Systems and Software Engineering",
+          "amharicTitle": "ዳታቤዝ እና ሶፍትዌር ምህንድስና",
+          "weightPercent": 30,
+          "sortOrder": 2
+        },
+        {
+          "code": "OS_ARCH",
+          "title": "Operating Systems and Computer Architecture",
+          "amharicTitle": "ኦፕሬቲንግ ሲስተም እና አርክቴክቸር",
+          "weightPercent": 20,
+          "sortOrder": 3
+        },
+        {
+          "code": "NET_SEC",
+          "title": "Computer Networks and Information Security",
+          "amharicTitle": "ኮምፒውተር ኔትወርክ እና ደህንነት",
+          "weightPercent": 20,
+          "sortOrder": 4
+        }
+      ]
+    },
+    {
+      "disciplineCode": "NURS_PH",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Nursing & Public Health (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "MED_SURG",
+          "title": "Adult Health and Medical-Surgical Nursing",
+          "weightPercent": 35,
+          "sortOrder": 1
+        },
+        {
+          "code": "MAT_CH",
+          "title": "Maternal, Neonatal, and Child Health",
+          "weightPercent": 30,
+          "sortOrder": 2
+        },
+        {
+          "code": "EPI_BIO",
+          "title": "Epidemiology, Biostatistics, and Community Health",
+          "weightPercent": 20,
+          "sortOrder": 3
+        },
+        {
+          "code": "PHARM_ETH",
+          "title": "Clinical Pharmacology and Nursing Ethics",
+          "weightPercent": 15,
+          "sortOrder": 4
+        }
+      ]
+    },
+    {
+      "disciplineCode": "CIVIL_ENG",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Civil Engineering (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "STRUCT_MAT",
+          "title": "Structural Analysis, Design, and Construction Materials",
+          "weightPercent": 35,
+          "sortOrder": 1
+        },
+        {
+          "code": "GEO_FOUND",
+          "title": "Geotechnical and Foundation Engineering",
+          "weightPercent": 25,
+          "sortOrder": 2
+        },
+        {
+          "code": "HYDRO_WATER",
+          "title": "Hydraulics and Water Resources Engineering",
+          "weightPercent": 20,
+          "sortOrder": 3
+        },
+        {
+          "code": "TRANS_HWY",
+          "title": "Highway and Transportation Engineering",
+          "weightPercent": 20,
+          "sortOrder": 4
+        }
+      ]
+    },
+    {
+      "disciplineCode": "ECON",
+      "versionNumber": 1,
+      "sourceRef": "MoE Public National Exit Exam Syllabus — Economics (Wave-1 Baseline)",
+      "reviewStatus": "PUBLISHED",
+      "effectiveFrom": "2026-12-01T00:00:00Z",
+      "modules": [
+        {
+          "code": "MICRO_TH",
+          "title": "Microeconomic Theory and Applications",
+          "weightPercent": 30,
+          "sortOrder": 1
+        },
+        {
+          "code": "MACRO_POL",
+          "title": "Macroeconomic Theory and Monetary Policy",
+          "weightPercent": 30,
+          "sortOrder": 2
+        },
+        {
+          "code": "ECON_STAT",
+          "title": "Econometrics and Applied Statistics",
+          "weightPercent": 25,
+          "sortOrder": 3
+        },
+        {
+          "code": "DEV_INTL",
+          "title": "Development Economics and Ethiopian Economy",
+          "weightPercent": 15,
+          "sortOrder": 4
+        }
+      ]
+    }
+  ],
+  "mockExams": [
+    {
+      "disciplineCode": "CS_SE",
+      "blueprintVersion": 1,
+      "title": "Computer Science Sample Diagnostic Mock",
+      "isFreeEligible": true,
+      "durationMinutes": 15,
+      "reviewStatus": "PUBLISHED",
+      "questions": [
+        {
+          "moduleCode": "DSA_PROG",
+          "stemMarkdown": "What is the worst-case time complexity of searching for a target value in a sorted array of $n$ elements using binary search?",
+          "provenanceNote": "Original Exit_Pass sample seed item (P2-01)",
+          "licenceStatus": "ORIGINAL_OWNED",
+          "reviewStatus": "PUBLISHED",
+          "options": [
+            { "optionIndex": 0, "label": "A", "bodyMarkdown": "$O(1)$", "isCorrect": false },
+            { "optionIndex": 1, "label": "B", "bodyMarkdown": "$O(\\log n)$", "isCorrect": true },
+            { "optionIndex": 2, "label": "C", "bodyMarkdown": "$O(n)$", "isCorrect": false },
+            { "optionIndex": 3, "label": "D", "bodyMarkdown": "$O(n \\log n)$", "isCorrect": false }
+          ],
+          "explanation": {
+            "rationaleMarkdown": "Binary search halves the remaining search interval at each comparison step, requiring at most $\\lceil \\log_2(n + 1) \\rceil$ comparisons in the worst case.",
+            "amharicConceptNotes": "ባይናሪ ሰርች በእያንዳንዱ እርምጃ የፍለጋውን ክልል በግማሽ ስለሚቀንስ የጊዜ ውስብስብነቱ O(log n) ነው።"
+          }
+        },
+        {
+          "moduleCode": "DB_SE",
+          "stemMarkdown": "In relational database normalization, which condition must hold for a table already in Second Normal Form (2NF) to satisfy Third Normal Form (3NF)?",
+          "provenanceNote": "Original Exit_Pass sample seed item (P2-01)",
+          "licenceStatus": "ORIGINAL_OWNED",
+          "reviewStatus": "PUBLISHED",
+          "options": [
+            {
+              "optionIndex": 0,
+              "label": "A",
+              "bodyMarkdown": "Every non-prime attribute depends only on the primary key with no transitive dependencies.",
+              "isCorrect": true
+            },
+            {
+              "optionIndex": 1,
+              "label": "B",
+              "bodyMarkdown": "All columns must contain only numeric values.",
+              "isCorrect": false
+            },
+            {
+              "optionIndex": 2,
+              "label": "C",
+              "bodyMarkdown": "Foreign keys are prohibited across tables.",
+              "isCorrect": false
+            },
+            {
+              "optionIndex": 3,
+              "label": "D",
+              "bodyMarkdown": "Every table must have at least two candidate keys.",
+              "isCorrect": false
+            }
+          ],
+          "explanation": {
+            "rationaleMarkdown": "3NF eliminates transitive functional dependencies of non-prime attributes on candidate keys, ensuring each non-key fact depends directly on the key."
+          }
+        },
+        {
+          "moduleCode": "OS_ARCH",
+          "stemMarkdown": "Which CPU scheduling algorithm selects the ready process with the smallest remaining execution time next (preemptive)?",
+          "provenanceNote": "Original Exit_Pass sample seed item (P2-01)",
+          "licenceStatus": "ORIGINAL_OWNED",
+          "reviewStatus": "PUBLISHED",
+          "options": [
+            {
+              "optionIndex": 0,
+              "label": "A",
+              "bodyMarkdown": "First-Come, First-Served (FCFS)",
+              "isCorrect": false
+            },
+            {
+              "optionIndex": 1,
+              "label": "B",
+              "bodyMarkdown": "Round Robin (RR)",
+              "isCorrect": false
+            },
+            {
+              "optionIndex": 2,
+              "label": "C",
+              "bodyMarkdown": "Shortest Remaining Time First (SRTF)",
+              "isCorrect": true
+            },
+            {
+              "optionIndex": 3,
+              "label": "D",
+              "bodyMarkdown": "Static Priority Non-Preemptive",
+              "isCorrect": false
+            }
+          ],
+          "explanation": {
+            "rationaleMarkdown": "SRTF is the preemptive version of Shortest Job First: whenever a new process arrives with a burst shorter than the current process's remaining time, the CPU preempts."
+          }
+        },
+        {
+          "moduleCode": "NET_SEC",
+          "stemMarkdown": "Which OSI layer is primarily responsible for end-to-end reliable transport, port addressing, and flow control via TCP?",
+          "provenanceNote": "Original Exit_Pass sample seed item (P2-01)",
+          "licenceStatus": "ORIGINAL_OWNED",
+          "reviewStatus": "PUBLISHED",
+          "options": [
+            {
+              "optionIndex": 0,
+              "label": "A",
+              "bodyMarkdown": "Data Link Layer",
+              "isCorrect": false
+            },
+            { "optionIndex": 1, "label": "B", "bodyMarkdown": "Network Layer", "isCorrect": false },
+            {
+              "optionIndex": 2,
+              "label": "C",
+              "bodyMarkdown": "Transport Layer",
+              "isCorrect": true
+            },
+            {
+              "optionIndex": 3,
+              "label": "D",
+              "bodyMarkdown": "Application Layer",
+              "isCorrect": false
+            }
+          ],
+          "explanation": {
+            "rationaleMarkdown": "TCP operates at the Transport Layer (Layer 4), providing port multiplexing, ordered delivery, congestion control, and flow control."
+          }
+        }
+      ]
+    }
+  ]
+}

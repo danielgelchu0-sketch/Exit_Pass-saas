@@ -22,7 +22,8 @@
     "format": "prettier --check .",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspace=@exit-pass/web",
-    "budget": "node scripts/check-bundle-budget.mjs"
+    "budget": "node scripts/check-bundle-budget.mjs",
+    "db:seed": "node --experimental-strip-types apps/api/src/catalog/seed-catalog.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3"

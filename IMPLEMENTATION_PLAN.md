@@ -42,7 +42,7 @@
 
 ## Phase P2: Single-Owner Content Store & KaTeX (Prerequisites: P0, P1)
 
-- [ ] **P2-01 Academic Catalog, Blueprints & Sittings Validation**
+- [x] **P2-01 Academic Catalog, Blueprints & Sittings Validation**
   - **Goal:** Implement `packages/content-schema` validation for `Discipline`, `Blueprint`, `BlueprintModule` (weights summing to 100%), and `ExamSitting`, plus a seed/import CLI script for initial Wave-1 disciplines.
   - **Satisfies:** `FR-003`, `FR-025`, `NFR-011`
   - **Acceptance Criteria:** Schema rejects blueprints whose module weights do not sum to 100%; seed script loads valid sample catalog & mock exam cleanly.
