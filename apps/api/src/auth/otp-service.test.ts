@@ -52,6 +52,29 @@ function createInMemoryOtpRepo(nowFn: () => Date): InMemoryRepoHandle {
       records.push(record);
       return record;
     },
+    async findById(id: string): Promise<OtpChallengeRecord | null> {
+      return records.find((r) => r.id === id) ?? null;
+    },
+    async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {
+      const idx = records.findIndex((r) => r.id === id);
+      const current = records[idx];
+      if (current === undefined) {
+        throw new Error(`Challenge not found: ${id}`);
+      }
+      const updated: OtpChallengeRecord = {
+        ...current,
+        attemptCount: current.attemptCount + 1,
+      };
+      records[idx] = updated;
+      return updated;
+    },
+    async lockChallenge(id: string, lockedAt: Date): Promise<void> {
+      const idx = records.findIndex((r) => r.id === id);
+      const current = records[idx];
+      if (current !== undefined && current.consumedAt === null) {
+        records[idx] = { ...current, consumedAt: lockedAt };
+      }
+    },
   };
   return { repo, records };
 }

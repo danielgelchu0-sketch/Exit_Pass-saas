@@ -25,7 +25,7 @@
   - **Goal:** Implement `POST /v1/auth/otp/request` with Ethiopian E.164 normalization (`+2519...`/`+2517...`), consent capture, hashed expiring `OtpChallenge`, 60s resend cooldown, and provider-agnostic `SmsGateway` adapter (mock adapter locally until `OQ-05` key is supplied).
   - **Satisfies:** `FR-001`
   - **Acceptance Criteria:** Raw OTP is hashed before DB insert and never logged; invalid phone formats reject `400`; 60s cooldown enforced.
-- [ ] **P1-02 OTP Verification, Throttling & Device Binding**
+- [x] **P1-02 OTP Verification, Throttling & Device Binding**
   - **Goal:** Implement `POST /v1/auth/otp/verify` with max-5 attempt enforcement, IP/phone rate throttling, `Device` registration (max 3 active devices), and `User`/`PhoneIdentity` upsert.
   - **Satisfies:** `FR-002`, `NFR-007`
   - **Acceptance Criteria:** 6th wrong OTP returns `423`/`429` and invalidates challenge; valid OTP issues access JWT (15m) + refresh token.

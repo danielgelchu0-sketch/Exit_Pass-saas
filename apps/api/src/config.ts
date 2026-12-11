@@ -3,6 +3,9 @@ export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' |
 export type SmsProvider = 'mock';
 
 const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
+const DEV_ONLY_JWT_SECRET = 'dev_only_jwt_secret_not_for_production';
+export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
+export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
 
 export interface ApiConfig {
   readonly databaseUrl: string;
@@ -16,6 +19,9 @@ export interface ApiConfig {
   readonly otpCooldownSec: number;
   readonly otpHashPepper: string;
   readonly smsProvider: SmsProvider;
+  readonly jwtSecret: string;
+  readonly accessTokenTtlSec: number;
+  readonly refreshTokenTtlSec: number;
 }
 
 const VALID_NODE_ENVS: ReadonlySet<string> = new Set(['development', 'test', 'production']);
@@ -121,6 +127,17 @@ function parseOtpHashPepper(raw: string | undefined, nodeEnv: NodeEnv): string {
   return DEV_ONLY_OTP_PEPPER;
 }
 
+function parseJwtSecret(raw: string | undefined, nodeEnv: NodeEnv): string {
+  const trimmed = raw?.trim();
+  if (trimmed !== undefined && trimmed.length > 0) {
+    return trimmed;
+  }
+  if (nodeEnv === 'production') {
+    throw new Error('JWT_SECRET is required in production');
+  }
+  return DEV_ONLY_JWT_SECRET;
+}
+
 function parseSmsProvider(raw: string | undefined): SmsProvider {
   const value = raw?.trim().toLowerCase() || 'mock';
   if (value !== 'mock') {
@@ -166,5 +183,20 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     otpCooldownSec: parsePositiveInt(env['OTP_COOLDOWN_SEC'], 60, 'OTP_COOLDOWN_SEC', 10, 600),
     otpHashPepper: parseOtpHashPepper(env['OTP_HASH_PEPPER'], nodeEnv),
     smsProvider: parseSmsProvider(env['SMS_PROVIDER']),
+    jwtSecret: parseJwtSecret(env['JWT_SECRET'], nodeEnv),
+    accessTokenTtlSec: parsePositiveInt(
+      env['ACCESS_TOKEN_TTL_SEC'],
+      DEFAULT_ACCESS_TOKEN_TTL_SEC,
+      'ACCESS_TOKEN_TTL_SEC',
+      60,
+      900,
+    ),
+    refreshTokenTtlSec: parsePositiveInt(
+      env['REFRESH_TOKEN_TTL_SEC'],
+      DEFAULT_REFRESH_TOKEN_TTL_SEC,
+      'REFRESH_TOKEN_TTL_SEC',
+      300,
+      7_776_000,
+    ),
   };
 }

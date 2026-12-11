@@ -26,6 +26,9 @@ export interface OtpChallengeRepository {
   countRecentByPhone(e164Phone: string, since: Date): Promise<number>;
   countRecentByIpHash(requestIpHash: string, since: Date): Promise<number>;
   create(input: CreateOtpChallengeInput): Promise<OtpChallengeRecord>;
+  findById(id: string): Promise<OtpChallengeRecord | null>;
+  incrementAttemptCount(id: string): Promise<OtpChallengeRecord>;
+  lockChallenge(id: string, lockedAt: Date): Promise<void>;
 }
 
 /** Prisma-backed repository for `otp_challenges`. */
@@ -70,6 +73,26 @@ export function createPrismaOtpChallengeRepository(
           requestIpHash: input.requestIpHash,
           expiresAt: input.expiresAt,
         },
+      });
+    },
+
+    async findById(id: string): Promise<OtpChallengeRecord | null> {
+      return prisma.otpChallenge.findUnique({
+        where: { id },
+      });
+    },
+
+    async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {
+      return prisma.otpChallenge.update({
+        where: { id },
+        data: { attemptCount: { increment: 1 } },
+      });
+    },
+
+    async lockChallenge(id: string, lockedAt: Date): Promise<void> {
+      await prisma.otpChallenge.updateMany({
+        where: { id, consumedAt: null },
+        data: { consumedAt: lockedAt },
       });
     },
   };

@@ -11,6 +11,7 @@ import type { Logger } from 'pino';
 import { AppError, toErrorEnvelope } from '@exit-pass/shared';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
+import type { OtpVerifyService } from './auth/otp-verify-service.ts';
 import type { ApiConfig } from './config.ts';
 import type { DatabaseHealthCheck } from './db.ts';
 import { createLogger } from './observability/logger.ts';
@@ -22,6 +23,7 @@ export interface BuildAppDeps {
   readonly checkDbHealth: DatabaseHealthCheck;
   readonly logger?: Logger | undefined;
   readonly otpService?: OtpChallengeService | undefined;
+  readonly otpVerifyService?: OtpVerifyService | undefined;
 }
 
 export interface HealthResponse {
@@ -145,7 +147,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
   );
 
   if (deps.otpService !== undefined) {
-    registerOtpRoutes(app, deps.otpService);
+    registerOtpRoutes(app, deps.otpService, deps.otpVerifyService);
   }
 
   return app;

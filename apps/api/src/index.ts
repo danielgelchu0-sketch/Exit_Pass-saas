@@ -1,9 +1,12 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp, type ApiAppInstance } from './app.ts';
+import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
 import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
+import { createOtpVerifyService } from './auth/otp-verify-service.ts';
 import { createMockSmsGateway } from './auth/sms-gateway.ts';
+import { createTokenService } from './auth/token-service.ts';
 import { loadApiConfig } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
 import { createLogger } from './observability/logger.ts';
@@ -27,12 +30,26 @@ export async function startApiServer(): Promise<StartedApiServer> {
 
   const logger = createLogger(undefined, config.logLevel);
   const smsGateway = createMockSmsGateway({ logger });
+  const otpRepository = createPrismaOtpChallengeRepository(prisma);
+  const authSessionRepository = createPrismaAuthSessionRepository(prisma);
+  const tokenService = createTokenService({
+    jwtSecret: config.jwtSecret,
+    accessTokenTtlSec: config.accessTokenTtlSec,
+    refreshTokenTtlSec: config.refreshTokenTtlSec,
+  });
   const otpService = createOtpChallengeService({
-    repository: createPrismaOtpChallengeRepository(prisma),
+    repository: otpRepository,
     smsGateway,
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,
     resendCooldownSec: config.otpCooldownSec,
+    logger,
+  });
+  const otpVerifyService = createOtpVerifyService({
+    otpRepository,
+    authSessionRepository,
+    tokenService,
+    otpHashPepper: config.otpHashPepper,
     logger,
   });
 
@@ -41,6 +58,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     checkDbHealth: createDatabaseHealthCheck(prisma),
     logger,
     otpService,
+    otpVerifyService,
   });
 
   await app.listen({ port: config.port, host: config.host });

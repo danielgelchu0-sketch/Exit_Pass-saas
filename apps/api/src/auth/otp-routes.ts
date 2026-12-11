@@ -1,10 +1,18 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiAppInstance } from '../app.ts';
 import type { OtpChallengeService, RequestOtpResult } from './otp-service.ts';
+import type { OtpVerifyService, VerifyOtpResult } from './otp-verify-service.ts';
 
 interface OtpRequestBody {
   readonly phone: string;
   readonly consentAccepted: boolean;
+}
+
+interface OtpVerifyBody {
+  readonly challengeId: string;
+  readonly code: string;
+  readonly deviceFingerprint: string;
+  readonly platformLabel: string;
 }
 
 const OTP_REQUEST_BODY_SCHEMA = {
@@ -27,7 +35,57 @@ const OTP_REQUEST_RESPONSE_SCHEMA = {
   },
 } as const;
 
-export function registerOtpRoutes(app: ApiAppInstance, otpService: OtpChallengeService): void {
+const OTP_VERIFY_BODY_SCHEMA = {
+  type: 'object',
+  required: ['challengeId', 'code', 'deviceFingerprint', 'platformLabel'],
+  additionalProperties: false,
+  properties: {
+    challengeId: { type: 'string', minLength: 1, maxLength: 64 },
+    code: { type: 'string', minLength: 1, maxLength: 16 },
+    deviceFingerprint: { type: 'string', minLength: 1, maxLength: 128 },
+    platformLabel: { type: 'string', minLength: 1, maxLength: 80 },
+  },
+} as const;
+
+const OTP_VERIFY_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['accessToken', 'refreshToken', 'user'],
+  properties: {
+    accessToken: { type: 'string' },
+    refreshToken: { type: 'string' },
+    user: {
+      type: 'object',
+      required: [
+        'id',
+        'role',
+        'status',
+        'displayName',
+        'disciplineId',
+        'institutionId',
+        'freeMocksUsed',
+        'dataSaverPref',
+        'phone',
+      ],
+      properties: {
+        id: { type: 'string' },
+        role: { type: 'string' },
+        status: { type: 'string' },
+        displayName: { type: ['string', 'null'] },
+        disciplineId: { type: ['string', 'null'] },
+        institutionId: { type: ['string', 'null'] },
+        freeMocksUsed: { type: 'number' },
+        dataSaverPref: { type: 'boolean' },
+        phone: { type: 'string' },
+      },
+    },
+  },
+} as const;
+
+export function registerOtpRoutes(
+  app: ApiAppInstance,
+  otpService: OtpChallengeService,
+  otpVerifyService?: OtpVerifyService,
+): void {
   app.post<{ Body: OtpRequestBody }>(
     '/v1/auth/otp/request',
     {
@@ -51,4 +109,32 @@ export function registerOtpRoutes(app: ApiAppInstance, otpService: OtpChallengeS
       return result;
     },
   );
+
+  if (otpVerifyService !== undefined) {
+    app.post<{ Body: OtpVerifyBody }>(
+      '/v1/auth/otp/verify',
+      {
+        schema: {
+          body: OTP_VERIFY_BODY_SCHEMA,
+          response: {
+            200: OTP_VERIFY_RESPONSE_SCHEMA,
+          },
+        },
+      },
+      async (
+        request: FastifyRequest<{ Body: OtpVerifyBody }>,
+        reply: FastifyReply,
+      ): Promise<VerifyOtpResult> => {
+        const result = await otpVerifyService.verifyOtp({
+          challengeId: request.body.challengeId,
+          code: request.body.code,
+          deviceFingerprint: request.body.deviceFingerprint,
+          platformLabel: request.body.platformLabel,
+          clientIp: request.ip,
+        });
+        void reply.code(200);
+        return result;
+      },
+    );
+  }
 }

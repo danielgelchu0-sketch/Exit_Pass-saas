@@ -17,6 +17,9 @@ test('loadApiConfig parses valid environment and applies safe defaults', () => {
   assert.equal(cfg.otpCooldownSec, 60);
   assert.equal(cfg.smsProvider, 'mock');
   assert.ok(cfg.otpHashPepper.length > 0);
+  assert.ok(cfg.jwtSecret.length > 0);
+  assert.equal(cfg.accessTokenTtlSec, 900);
+  assert.equal(cfg.refreshTokenTtlSec, 2_592_000);
 });
 
 test('loadApiConfig normalizes CORS and CSP origins and respects explicit port', () => {
@@ -31,6 +34,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
     OTP_HASH_PEPPER: 'prod_pepper_secret_value',
     OTP_TTL_SEC: '240',
     OTP_COOLDOWN_SEC: '90',
+    JWT_SECRET: 'prod_jwt_secret_value_32_bytes_min',
+    ACCESS_TOKEN_TTL_SEC: '600',
+    REFRESH_TOKEN_TTL_SEC: '604800',
   });
 
   assert.equal(cfg.port, 8080);
@@ -42,6 +48,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
   assert.equal(cfg.otpHashPepper, 'prod_pepper_secret_value');
   assert.equal(cfg.otpTtlSec, 240);
   assert.equal(cfg.otpCooldownSec, 90);
+  assert.equal(cfg.jwtSecret, 'prod_jwt_secret_value_32_bytes_min');
+  assert.equal(cfg.accessTokenTtlSec, 600);
+  assert.equal(cfg.refreshTokenTtlSec, 604800);
 });
 
 test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omission', () => {
@@ -95,5 +104,23 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
         OTP_TTL_SEC: '10',
       }),
     /OTP_TTL_SEC out of range/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        NODE_ENV: 'production',
+        CORS_ALLOWED_ORIGINS: 'https://exitpass.et',
+        OTP_HASH_PEPPER: 'prod_pepper',
+      }),
+    /JWT_SECRET is required in production/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        ACCESS_TOKEN_TTL_SEC: '901',
+      }),
+    /ACCESS_TOKEN_TTL_SEC out of range/,
   );
 });
