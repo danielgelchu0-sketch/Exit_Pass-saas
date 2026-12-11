@@ -1,4 +1,4 @@
-import type { AttemptMode, Prisma, PrismaClient } from '@prisma/client';
+import type { AttemptMode, AttemptStatus, Prisma, PrismaClient } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
 
 export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 2;
@@ -43,9 +43,58 @@ export interface CreateAttemptRepoResult {
   readonly mode: AttemptMode;
 }
 
+export interface AttemptQuestionOptionView {
+  readonly id: string;
+  readonly optionIndex: number;
+  readonly label: string;
+  readonly bodyMarkdown: string;
+  readonly bodyRenderedHtml: string | null;
+  readonly isCorrect?: boolean | undefined;
+}
+
+export interface AttemptQuestionExplanationView {
+  readonly rationaleMarkdown: string;
+  readonly rationaleHtml: string | null;
+  readonly amharicConceptNotes: string | null;
+}
+
+export interface AttemptDeliveryItem {
+  readonly questionId: string;
+  readonly sortOrder: number;
+  readonly blueprintModuleId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly selectedOptionId: string | null;
+  readonly isFlagged: boolean;
+  readonly options: readonly AttemptQuestionOptionView[];
+  readonly explanation?: AttemptQuestionExplanationView | null | undefined;
+}
+
+export interface GetAttemptItemsRepoInput {
+  readonly userId: string;
+  readonly attemptId: string;
+  readonly offset: number;
+  readonly limit: number;
+  readonly now: Date;
+}
+
+export interface GetAttemptItemsRepoResult {
+  readonly attemptId: string;
+  readonly mode: AttemptMode;
+  readonly status: AttemptStatus;
+  readonly totalCount: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly items: readonly AttemptDeliveryItem[];
+}
+
 export interface ExamRepository {
   listMockExams(input: ListMocksRepoInput): Promise<ListMocksRepoResult>;
   createAttempt(input: CreateAttemptRepoInput): Promise<CreateAttemptRepoResult>;
+  getAttemptItems(input: GetAttemptItemsRepoInput): Promise<GetAttemptItemsRepoResult>;
 }
 
 type ExamTx = Pick<
@@ -55,10 +104,98 @@ type ExamTx = Pick<
   | 'blueprintModule'
   | 'entitlement'
   | 'mockExam'
+  | 'mockExamItem'
   | 'question'
   | 'attempt'
   | 'attemptResponse'
 >;
+
+interface DeliveryQuestionRecord {
+  readonly id: string;
+  readonly blueprintModuleId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly options: readonly {
+    readonly id: string;
+    readonly optionIndex: number;
+    readonly label: string;
+    readonly bodyMarkdown: string;
+    readonly bodyRenderedHtml: string | null;
+    readonly isCorrect: boolean;
+  }[];
+  readonly explanation?: {
+    readonly rationaleMarkdown: string;
+    readonly rationaleHtml: string | null;
+    readonly amharicConceptNotes: string | null;
+    readonly reviewStatus: string;
+    readonly amharicReviewStatus: string;
+  } | null;
+}
+
+function mapQuestionToDeliveryItem(input: {
+  readonly question: DeliveryQuestionRecord;
+  readonly sortOrder: number;
+  readonly selectedOptionId: string | null;
+  readonly isFlagged: boolean;
+  readonly includeAnswers: boolean;
+}): AttemptDeliveryItem {
+  const { question, sortOrder, selectedOptionId, isFlagged, includeAnswers } = input;
+  const options: AttemptQuestionOptionView[] = question.options.map((opt) => ({
+    id: opt.id,
+    optionIndex: opt.optionIndex,
+    label: opt.label,
+    bodyMarkdown: opt.bodyMarkdown,
+    bodyRenderedHtml: opt.bodyRenderedHtml,
+    ...(includeAnswers ? { isCorrect: opt.isCorrect } : {}),
+  }));
+
+  if (!includeAnswers) {
+    return {
+      questionId: question.id,
+      sortOrder,
+      blueprintModuleId: question.blueprintModuleId,
+      versionNumber: question.versionNumber,
+      stemMarkdown: question.stemMarkdown,
+      stemRenderedHtml: question.stemRenderedHtml,
+      mediaObjectKey: question.mediaObjectKey,
+      mediaAltText: question.mediaAltText,
+      selectedOptionId,
+      isFlagged,
+      options,
+    };
+  }
+
+  const rawExplanation = question.explanation ?? null;
+  const publishedExplanation: AttemptQuestionExplanationView | null =
+    rawExplanation !== null && rawExplanation.reviewStatus === 'PUBLISHED'
+      ? {
+          rationaleMarkdown: rawExplanation.rationaleMarkdown,
+          rationaleHtml: rawExplanation.rationaleHtml,
+          amharicConceptNotes:
+            rawExplanation.amharicReviewStatus === 'PUBLISHED'
+              ? rawExplanation.amharicConceptNotes
+              : null,
+        }
+      : null;
+
+  return {
+    questionId: question.id,
+    sortOrder,
+    blueprintModuleId: question.blueprintModuleId,
+    versionNumber: question.versionNumber,
+    stemMarkdown: question.stemMarkdown,
+    stemRenderedHtml: question.stemRenderedHtml,
+    mediaObjectKey: question.mediaObjectKey,
+    mediaAltText: question.mediaAltText,
+    selectedOptionId,
+    isFlagged,
+    options,
+    explanation: publishedExplanation,
+  };
+}
 
 async function hasActiveEntitlement(tx: ExamTx, userId: string, now: Date): Promise<boolean> {
   await tx.entitlement.updateMany({
@@ -434,6 +571,154 @@ export function createPrismaExamRepository(
           startedAt: createdAttempt.startedAt.toISOString(),
           expiresAt: null,
           mode: createdAttempt.mode,
+        };
+      });
+    },
+
+    async getAttemptItems(input: GetAttemptItemsRepoInput): Promise<GetAttemptItemsRepoResult> {
+      return prisma.$transaction(async (tx) => {
+        const attempt = await tx.attempt.findUnique({
+          where: { id: input.attemptId },
+          select: {
+            id: true,
+            userId: true,
+            disciplineId: true,
+            mockExamId: true,
+            mode: true,
+            status: true,
+          },
+        });
+        if (attempt === null) {
+          throw new AppError('NOT_FOUND', 'Attempt not found');
+        }
+        if (attempt.userId !== input.userId) {
+          throw new AppError('FORBIDDEN', 'You do not have access to this attempt');
+        }
+
+        const user = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { id: true, status: true },
+        });
+        if (user === null) {
+          throw new AppError('NOT_FOUND', 'User not found');
+        }
+        if (user.status !== 'ACTIVE') {
+          throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+        }
+
+        if (attempt.status === 'CANCELLED') {
+          throw new AppError('ATTEMPT_LOCKED', 'Attempt is cancelled');
+        }
+
+        const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
+        // Never leak answer keys or explanations in TIMED mode or for unpaid users
+        const includeAnswers = attempt.mode === 'TUTOR' && hasActivePass;
+
+        const publishedQuestionFilter = {
+          reviewStatus: 'PUBLISHED' as const,
+          licenceStatus: { in: ['ORIGINAL_OWNED' as const, 'LICENSED_PARTNER' as const] },
+        };
+
+        if (attempt.mockExamId !== null) {
+          const whereMockItems = {
+            mockExamId: attempt.mockExamId,
+            question: publishedQuestionFilter,
+          };
+          const totalCount = await tx.mockExamItem.count({ where: whereMockItems });
+          const mockItems = await tx.mockExamItem.findMany({
+            where: whereMockItems,
+            orderBy: { sortOrder: 'asc' },
+            skip: input.offset,
+            take: input.limit,
+            include: {
+              question: {
+                include: {
+                  options: { orderBy: { optionIndex: 'asc' } },
+                  ...(includeAnswers ? { explanation: true } : {}),
+                },
+              },
+            },
+          });
+
+          const questionIds = mockItems.map((item) => item.questionId);
+          const savedResponses =
+            questionIds.length > 0
+              ? await tx.attemptResponse.findMany({
+                  where: {
+                    attemptId: attempt.id,
+                    questionId: { in: questionIds },
+                  },
+                  select: {
+                    questionId: true,
+                    selectedOptionId: true,
+                    isFlagged: true,
+                  },
+                })
+              : [];
+          const responseByQuestionId = new Map(
+            savedResponses.map((resp) => [resp.questionId, resp]),
+          );
+
+          const items = mockItems.map((row) => {
+            const saved = responseByQuestionId.get(row.questionId);
+            return mapQuestionToDeliveryItem({
+              question: row.question,
+              sortOrder: row.sortOrder,
+              selectedOptionId: saved?.selectedOptionId ?? null,
+              isFlagged: saved?.isFlagged ?? false,
+              includeAnswers,
+            });
+          });
+
+          return {
+            attemptId: attempt.id,
+            mode: attempt.mode,
+            status: attempt.status,
+            totalCount,
+            offset: input.offset,
+            limit: input.limit,
+            items,
+          };
+        }
+
+        const whereAttemptResponses = {
+          attemptId: attempt.id,
+          question: publishedQuestionFilter,
+        };
+        const totalCount = await tx.attemptResponse.count({ where: whereAttemptResponses });
+        const responseRows = await tx.attemptResponse.findMany({
+          where: whereAttemptResponses,
+          orderBy: [{ question: { createdAt: 'asc' } }, { questionId: 'asc' }],
+          skip: input.offset,
+          take: input.limit,
+          include: {
+            question: {
+              include: {
+                options: { orderBy: { optionIndex: 'asc' } },
+                ...(includeAnswers ? { explanation: true } : {}),
+              },
+            },
+          },
+        });
+
+        const items = responseRows.map((row, idx) =>
+          mapQuestionToDeliveryItem({
+            question: row.question,
+            sortOrder: input.offset + idx + 1,
+            selectedOptionId: row.selectedOptionId,
+            isFlagged: row.isFlagged,
+            includeAnswers,
+          }),
+        );
+
+        return {
+          attemptId: attempt.id,
+          mode: attempt.mode,
+          status: attempt.status,
+          totalCount,
+          offset: input.offset,
+          limit: input.limit,
+          items,
         };
       });
     },

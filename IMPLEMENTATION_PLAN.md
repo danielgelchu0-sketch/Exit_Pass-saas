@@ -63,7 +63,7 @@
   - **Goal:** Implement `GET /v1/exams/mocks` and `POST /v1/exams/attempts` supporting both `TIMED` (Exam Mode) and `TUTOR` (Practice Mode, optionally filtered by `blueprintModuleId` + `questionLimit` for Topic Practice). Enforce `BR-004`: free users get 2 full timed mocks lifetime; 3rd mock or Practice Mode/Topic Practice requires an `ACTIVE` Season Pass (`403 ENTITLEMENT_REQUIRED` translated in UI to plain English).
   - **Satisfies:** `FR-004`, `FR-005`, `BR-004`
   - **Acceptance Criteria:** 3rd free timed mock or unpaid Practice Mode attempt returns `403 ENTITLEMENT_REQUIRED`, and the UI displays the plain-English Season Pass upgrade card (never showing raw `403 ENTITLEMENT_REQUIRED` to users).
-- [ ] **P3-02 Per-Session Question Delivery & Answer Protection**
+- [x] **P3-02 Per-Session Question Delivery & Answer Protection**
   - **Goal:** Implement `GET /v1/exams/attempts/:attemptId/items` with per-session delivery, lightweight user/device watermarking, and strict omission of `isCorrect`/`Explanation` in `TIMED` mode.
   - **Satisfies:** `FR-005`, `docs/03 §5`
   - **Acceptance Criteria:** Network payload during `TIMED` attempt contains zero answer keys or rationales.

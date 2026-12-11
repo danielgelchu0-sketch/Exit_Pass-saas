@@ -3,7 +3,11 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiAppInstance } from '../app.ts';
 import { authenticateRequest } from '../auth/auth-guard.ts';
 import type { TokenService } from '../auth/token-service.ts';
-import type { CreateAttemptRepoResult, ListMocksRepoResult } from './exam-repository.ts';
+import type {
+  CreateAttemptRepoResult,
+  GetAttemptItemsRepoResult,
+  ListMocksRepoResult,
+} from './exam-repository.ts';
 import type { ExamService } from './exam-service.ts';
 
 interface MocksQuery {
@@ -15,6 +19,15 @@ interface CreateAttemptBody {
   readonly mode: AttemptMode;
   readonly blueprintModuleId?: string | undefined;
   readonly questionLimit?: number | undefined;
+}
+
+interface AttemptParams {
+  readonly attemptId: string;
+}
+
+interface AttemptItemsQuery {
+  readonly offset?: number | undefined;
+  readonly limit?: number | undefined;
 }
 
 const MOCKS_QUERY_SCHEMA = {
@@ -81,7 +94,96 @@ const CREATE_ATTEMPT_RESPONSE_SCHEMA = {
   },
 } as const;
 
-/** Register authenticated `GET /v1/exams/mocks` and `POST /v1/exams/attempts` routes. */
+const ATTEMPT_PARAMS_SCHEMA = {
+  type: 'object',
+  required: ['attemptId'],
+  additionalProperties: false,
+  properties: {
+    attemptId: { type: 'string', minLength: 1, maxLength: 64 },
+  },
+} as const;
+
+const ATTEMPT_ITEMS_QUERY_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    offset: { type: 'integer', minimum: 0 },
+    limit: { type: 'integer', minimum: 1, maximum: 100 },
+  },
+} as const;
+
+const ATTEMPT_ITEMS_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['attemptId', 'mode', 'status', 'totalCount', 'offset', 'limit', 'items'],
+  properties: {
+    attemptId: { type: 'string' },
+    mode: { type: 'string', enum: ['TIMED', 'TUTOR'] },
+    status: {
+      type: 'string',
+      enum: ['IN_PROGRESS', 'SUBMITTED', 'EXPIRED_SUBMITTED', 'CANCELLED'],
+    },
+    totalCount: { type: 'integer' },
+    offset: { type: 'integer' },
+    limit: { type: 'integer' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: [
+          'questionId',
+          'sortOrder',
+          'blueprintModuleId',
+          'versionNumber',
+          'stemMarkdown',
+          'stemRenderedHtml',
+          'mediaObjectKey',
+          'mediaAltText',
+          'selectedOptionId',
+          'isFlagged',
+          'options',
+        ],
+        properties: {
+          questionId: { type: 'string' },
+          sortOrder: { type: 'integer' },
+          blueprintModuleId: { type: 'string' },
+          versionNumber: { type: 'integer' },
+          stemMarkdown: { type: 'string' },
+          stemRenderedHtml: { type: ['string', 'null'] },
+          mediaObjectKey: { type: ['string', 'null'] },
+          mediaAltText: { type: ['string', 'null'] },
+          selectedOptionId: { type: ['string', 'null'] },
+          isFlagged: { type: 'boolean' },
+          options: {
+            type: 'array',
+            items: {
+              type: 'object',
+              required: ['id', 'optionIndex', 'label', 'bodyMarkdown', 'bodyRenderedHtml'],
+              properties: {
+                id: { type: 'string' },
+                optionIndex: { type: 'integer' },
+                label: { type: 'string' },
+                bodyMarkdown: { type: 'string' },
+                bodyRenderedHtml: { type: ['string', 'null'] },
+                isCorrect: { type: 'boolean' },
+              },
+            },
+          },
+          explanation: {
+            type: ['object', 'null'],
+            required: ['rationaleMarkdown', 'rationaleHtml', 'amharicConceptNotes'],
+            properties: {
+              rationaleMarkdown: { type: 'string' },
+              rationaleHtml: { type: ['string', 'null'] },
+              amharicConceptNotes: { type: ['string', 'null'] },
+            },
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+/** Register authenticated exam catalog, attempt launch, and per-session item delivery routes. */
 export function registerExamRoutes(
   app: ApiAppInstance,
   examService: ExamService,
@@ -146,6 +248,37 @@ export function registerExamRoutes(
           : {}),
       });
       void reply.code(201);
+      return result;
+    },
+  );
+
+  app.get<{ Params: AttemptParams; Querystring: AttemptItemsQuery }>(
+    '/v1/exams/attempts/:attemptId/items',
+    {
+      preValidation: async (request: FastifyRequest): Promise<void> => {
+        authenticateRequest(request, tokenService);
+      },
+      schema: {
+        params: ATTEMPT_PARAMS_SCHEMA,
+        querystring: ATTEMPT_ITEMS_QUERY_SCHEMA,
+        response: {
+          200: ATTEMPT_ITEMS_RESPONSE_SCHEMA,
+        },
+      },
+    },
+    async (
+      request: FastifyRequest<{ Params: AttemptParams; Querystring: AttemptItemsQuery }>,
+      reply: FastifyReply,
+    ): Promise<GetAttemptItemsRepoResult> => {
+      const claims = authenticateRequest(request, tokenService);
+      const result = await examService.getAttemptItems({
+        userId: claims.sub,
+        deviceId: claims.deviceId,
+        attemptId: request.params.attemptId,
+        ...(request.query.offset !== undefined ? { offset: request.query.offset } : {}),
+        ...(request.query.limit !== undefined ? { limit: request.query.limit } : {}),
+      });
+      void reply.code(200);
       return result;
     },
   );

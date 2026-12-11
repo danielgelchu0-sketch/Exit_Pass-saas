@@ -16,13 +16,16 @@ import { createTokenService } from '../auth/token-service.ts';
 import { loadApiConfig } from '../config.ts';
 import { createPrismaExamRepository } from './exam-repository.ts';
 import { createExamService } from './exam-service.ts';
+import { createWatermarkTag, extractWatermarkTagFromText } from './watermark.ts';
 
 const USER_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_USER_ID = '99999999-9999-4999-8999-999999999999';
 const DEVICE_ID = '22222222-2222-4222-8222-222222222222';
 const DISCIPLINE_ID = '33333333-3333-4333-8333-333333333333';
 const UNLAUNCHED_DISCIPLINE_ID = '44444444-4444-4444-8444-444444444444';
 const BLUEPRINT_ID = '55555555-5555-4555-8555-555555555555';
 const MODULE_ID = '66666666-6666-4666-8666-666666666666';
+const OTHER_MODULE_ID = '66666666-6666-4666-8666-666666666667';
 const FREE_MOCK_1_ID = '77777777-7777-4777-8777-777777777771';
 const FREE_MOCK_2_ID = '77777777-7777-4777-8777-777777777772';
 const FREE_MOCK_3_ID = '77777777-7777-4777-8777-777777777773';
@@ -50,6 +53,7 @@ interface StoredEntitlement {
 
 function createExamTestSetup(options?: {
   readonly attemptsPerHour?: number;
+  readonly itemsPerMin?: number;
   readonly now?: () => Date;
 }) {
   const config = loadApiConfig({
@@ -76,6 +80,7 @@ function createExamTestSetup(options?: {
 
   const modules = new Map<string, { id: string; disciplineId: string }>([
     [MODULE_ID, { id: MODULE_ID, disciplineId: DISCIPLINE_ID }],
+    [OTHER_MODULE_ID, { id: OTHER_MODULE_ID, disciplineId: DISCIPLINE_ID }],
   ]);
 
   const mockExams = [
@@ -136,34 +141,155 @@ function createExamTestSetup(options?: {
     },
   ];
 
+  const q1Id = randomUUID();
+  const q2Id = randomUUID();
+  const q3DraftId = randomUUID();
+  const q4OtherBankId = randomUUID();
+
   const questions = [
     {
-      id: randomUUID(),
+      id: q1Id,
       disciplineId: DISCIPLINE_ID,
       blueprintModuleId: MODULE_ID,
       versionNumber: 1,
+      stemMarkdown: 'Question 1: Compute $x^2$ when $x = 3$.',
+      stemRenderedHtml: '<p>Question 1: Compute <span class="ep-math-inline">x^2</span>.</p>',
+      mediaObjectKey: null as string | null,
+      mediaAltText: null as string | null,
       reviewStatus: 'PUBLISHED' as ReviewStatus,
       licenceStatus: 'ORIGINAL_OWNED' as LicenceStatus,
       createdAt: new Date('2026-12-01T00:00:00Z'),
+      options: [
+        {
+          id: randomUUID(),
+          optionIndex: 0,
+          label: 'A',
+          bodyMarkdown: '6',
+          bodyRenderedHtml: '6',
+          isCorrect: false,
+        },
+        {
+          id: randomUUID(),
+          optionIndex: 1,
+          label: 'B',
+          bodyMarkdown: '9',
+          bodyRenderedHtml: '9',
+          isCorrect: true,
+        },
+      ],
+      explanation: {
+        rationaleMarkdown: '3 squared equals 9.',
+        rationaleHtml: '<p>3 squared equals 9.</p>',
+        amharicConceptNotes: '3 በራሱ ሲባዛ 9 ይሆናል።',
+        reviewStatus: 'PUBLISHED' as ReviewStatus,
+        amharicReviewStatus: 'PUBLISHED' as ReviewStatus,
+      },
     },
     {
-      id: randomUUID(),
+      id: q2Id,
       disciplineId: DISCIPLINE_ID,
       blueprintModuleId: MODULE_ID,
       versionNumber: 2,
+      stemMarkdown: 'Question 2: Which gate outputs 1 only when all inputs are 1?',
+      stemRenderedHtml: '<p>Question 2: Which gate outputs 1 only when all inputs are 1?</p>',
+      mediaObjectKey: null as string | null,
+      mediaAltText: null as string | null,
       reviewStatus: 'PUBLISHED' as ReviewStatus,
       licenceStatus: 'LICENSED_PARTNER' as LicenceStatus,
       createdAt: new Date('2026-12-02T00:00:00Z'),
+      options: [
+        {
+          id: randomUUID(),
+          optionIndex: 0,
+          label: 'A',
+          bodyMarkdown: 'AND',
+          bodyRenderedHtml: 'AND',
+          isCorrect: true,
+        },
+        {
+          id: randomUUID(),
+          optionIndex: 1,
+          label: 'B',
+          bodyMarkdown: 'OR',
+          bodyRenderedHtml: 'OR',
+          isCorrect: false,
+        },
+      ],
+      explanation: {
+        rationaleMarkdown: 'AND requires every input to be 1.',
+        rationaleHtml: '<p>AND requires every input to be 1.</p>',
+        amharicConceptNotes: null,
+        reviewStatus: 'PUBLISHED' as ReviewStatus,
+        amharicReviewStatus: 'DRAFT' as ReviewStatus,
+      },
     },
     {
-      id: randomUUID(),
+      id: q3DraftId,
       disciplineId: DISCIPLINE_ID,
       blueprintModuleId: MODULE_ID,
       versionNumber: 1,
+      stemMarkdown: 'Draft Question 3 should never be delivered',
+      stemRenderedHtml: '<p>Draft Question 3</p>',
+      mediaObjectKey: null as string | null,
+      mediaAltText: null as string | null,
       reviewStatus: 'DRAFT' as ReviewStatus,
       licenceStatus: 'ORIGINAL_OWNED' as LicenceStatus,
       createdAt: new Date('2026-12-03T00:00:00Z'),
+      options: [
+        {
+          id: randomUUID(),
+          optionIndex: 0,
+          label: 'A',
+          bodyMarkdown: 'Draft A',
+          bodyRenderedHtml: 'Draft A',
+          isCorrect: true,
+        },
+      ],
+      explanation: {
+        rationaleMarkdown: 'Draft rationale',
+        rationaleHtml: '<p>Draft rationale</p>',
+        amharicConceptNotes: null,
+        reviewStatus: 'DRAFT' as ReviewStatus,
+        amharicReviewStatus: 'DRAFT' as ReviewStatus,
+      },
     },
+    {
+      id: q4OtherBankId,
+      disciplineId: DISCIPLINE_ID,
+      blueprintModuleId: OTHER_MODULE_ID,
+      versionNumber: 1,
+      stemMarkdown: 'Question 4 belongs to another mock only',
+      stemRenderedHtml: '<p>Question 4</p>',
+      mediaObjectKey: null as string | null,
+      mediaAltText: null as string | null,
+      reviewStatus: 'PUBLISHED' as ReviewStatus,
+      licenceStatus: 'ORIGINAL_OWNED' as LicenceStatus,
+      createdAt: new Date('2026-12-04T00:00:00Z'),
+      options: [
+        {
+          id: randomUUID(),
+          optionIndex: 0,
+          label: 'A',
+          bodyMarkdown: 'Other',
+          bodyRenderedHtml: 'Other',
+          isCorrect: true,
+        },
+      ],
+      explanation: {
+        rationaleMarkdown: 'Other rationale',
+        rationaleHtml: '<p>Other rationale</p>',
+        amharicConceptNotes: null,
+        reviewStatus: 'PUBLISHED' as ReviewStatus,
+        amharicReviewStatus: 'DRAFT' as ReviewStatus,
+      },
+    },
+  ];
+
+  const mockExamItems = [
+    { mockExamId: FREE_MOCK_1_ID, questionId: q1Id, sortOrder: 1 },
+    { mockExamId: FREE_MOCK_1_ID, questionId: q2Id, sortOrder: 2 },
+    { mockExamId: FREE_MOCK_1_ID, questionId: q3DraftId, sortOrder: 3 },
+    { mockExamId: FREE_MOCK_2_ID, questionId: q4OtherBankId, sortOrder: 1 },
   ];
 
   const entitlements: StoredEntitlement[] = [];
@@ -172,6 +298,8 @@ function createExamTestSetup(options?: {
     attemptId: string;
     questionId: string;
     questionVersion: number;
+    selectedOptionId: string | null;
+    isFlagged: boolean;
   }> = [];
 
   const txClient = {
@@ -256,6 +384,67 @@ function createExamTestSetup(options?: {
         return disc === undefined ? null : { ...found, discipline: disc };
       },
     },
+    mockExamItem: {
+      async count(args: {
+        where: {
+          mockExamId: string;
+          question: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+        };
+      }) {
+        const allowed = new Set(args.where.question.licenceStatus.in);
+        return mockExamItems.filter((item) => {
+          if (item.mockExamId !== args.where.mockExamId) return false;
+          const q = questions.find((cand) => cand.id === item.questionId);
+          return (
+            q !== undefined &&
+            q.reviewStatus === args.where.question.reviewStatus &&
+            allowed.has(q.licenceStatus)
+          );
+        }).length;
+      },
+      async findMany(args: {
+        where: {
+          mockExamId: string;
+          question: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+        };
+        skip?: number;
+        take?: number;
+        include: { question: { include: { explanation?: boolean } } };
+      }) {
+        const allowed = new Set(args.where.question.licenceStatus.in);
+        const filtered = mockExamItems
+          .filter((item) => {
+            if (item.mockExamId !== args.where.mockExamId) return false;
+            const q = questions.find((cand) => cand.id === item.questionId);
+            return (
+              q !== undefined &&
+              q.reviewStatus === args.where.question.reviewStatus &&
+              allowed.has(q.licenceStatus)
+            );
+          })
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        const start = args.skip ?? 0;
+        const sliced =
+          args.take !== undefined
+            ? filtered.slice(start, start + args.take)
+            : filtered.slice(start);
+        return sliced.map((item) => {
+          const q = questions.find((cand) => cand.id === item.questionId);
+          if (q === undefined) {
+            throw new Error(`Missing question ${item.questionId}`);
+          }
+          return {
+            ...item,
+            question: {
+              ...q,
+              ...(args.include.question.include.explanation === true
+                ? { explanation: q.explanation }
+                : {}),
+            },
+          };
+        });
+      },
+    },
     question: {
       async findMany(args: {
         where: {
@@ -279,6 +468,9 @@ function createExamTestSetup(options?: {
       },
     },
     attempt: {
+      async findUnique(args: { where: { id: string } }) {
+        return attempts.find((a) => a.id === args.where.id) ?? null;
+      },
       async findFirst(args: {
         where: {
           userId: string;
@@ -322,10 +514,83 @@ function createExamTestSetup(options?: {
     },
     attemptResponse: {
       async createMany(args: {
-        data: Array<{ attemptId: string; questionId: string; questionVersion: number }>;
+        data: Array<{
+          attemptId: string;
+          questionId: string;
+          questionVersion: number;
+          selectedOptionId: string | null;
+          isFlagged: boolean;
+        }>;
       }) {
         attemptResponses.push(...args.data);
         return { count: args.data.length };
+      },
+      async count(args: {
+        where: {
+          attemptId: string;
+          question: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+        };
+      }) {
+        const allowed = new Set(args.where.question.licenceStatus.in);
+        return attemptResponses.filter((resp) => {
+          if (resp.attemptId !== args.where.attemptId) return false;
+          const q = questions.find((cand) => cand.id === resp.questionId);
+          return (
+            q !== undefined &&
+            q.reviewStatus === args.where.question.reviewStatus &&
+            allowed.has(q.licenceStatus)
+          );
+        }).length;
+      },
+      async findMany(args: {
+        where: {
+          attemptId: string;
+          questionId?: { in: string[] };
+          question?: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+        };
+        skip?: number;
+        take?: number;
+        include?: { question: { include: { explanation?: boolean } } };
+      }) {
+        const filtered = attemptResponses.filter((resp) => {
+          if (resp.attemptId !== args.where.attemptId) return false;
+          if (args.where.questionId !== undefined) {
+            return args.where.questionId.in.includes(resp.questionId);
+          }
+          if (args.where.question !== undefined) {
+            const allowed = new Set(args.where.question.licenceStatus.in);
+            const q = questions.find((cand) => cand.id === resp.questionId);
+            return (
+              q !== undefined &&
+              q.reviewStatus === args.where.question.reviewStatus &&
+              allowed.has(q.licenceStatus)
+            );
+          }
+          return true;
+        });
+        const start = args.skip ?? 0;
+        const sliced =
+          args.take !== undefined
+            ? filtered.slice(start, start + args.take)
+            : filtered.slice(start);
+        if (args.include === undefined) {
+          return sliced;
+        }
+        return sliced.map((resp) => {
+          const q = questions.find((cand) => cand.id === resp.questionId);
+          if (q === undefined) {
+            throw new Error(`Missing question ${resp.questionId}`);
+          }
+          return {
+            ...resp,
+            question: {
+              ...q,
+              ...(args.include?.question.include.explanation === true
+                ? { explanation: q.explanation }
+                : {}),
+            },
+          };
+        });
       },
     },
   };
@@ -348,6 +613,14 @@ function createExamTestSetup(options?: {
           }),
         }
       : {}),
+    ...(options?.itemsPerMin !== undefined
+      ? {
+          itemsRateLimiter: createSlidingWindowRateLimiter({
+            maxRequests: options.itemsPerMin,
+            windowSec: 60,
+          }),
+        }
+      : {}),
   });
 
   const accessToken = tokenService.signAccessToken({
@@ -355,12 +628,23 @@ function createExamTestSetup(options?: {
     role: 'LEARNER',
     deviceId: DEVICE_ID,
   });
+  const otherUserAccessToken = tokenService.signAccessToken({
+    userId: OTHER_USER_ID,
+    role: 'LEARNER',
+    deviceId: DEVICE_ID,
+  });
 
   return {
     accessToken,
+    otherUserAccessToken,
     entitlements,
     attempts,
     attemptResponses,
+    questions,
+    q1Id,
+    q2Id,
+    q3DraftId,
+    q4OtherBankId,
     appPromise: buildApp({
       config,
       checkDbHealth: async () => true,
@@ -591,6 +875,230 @@ test('POST /v1/exams/attempts validates payloads (400) and enforces 15/hr rate l
     });
     assert.equal(limited.statusCode, 429);
     assert.equal(limited.json<{ error: { code: string } }>().error.code, 'RATE_LIMITED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/exams/attempts/:attemptId/items delivers watermarked session items without answer keys in TIMED mode', async () => {
+  const now = new Date('2026-12-11T10:00:00Z');
+  const {
+    appPromise,
+    accessToken,
+    otherUserAccessToken,
+    attemptResponses,
+    questions,
+    q1Id,
+    q2Id,
+    q3DraftId,
+    q4OtherBankId,
+  } = createExamTestSetup({ now: () => now });
+  const app = await appPromise;
+
+  try {
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    assert.equal(startRes.statusCode, 201);
+    const { attemptId } = startRes.json<{ attemptId: string }>();
+
+    // Seed an existing saved response to verify resume hydration
+    attemptResponses.push({
+      attemptId,
+      questionId: q1Id,
+      questionVersion: 1,
+      selectedOptionId: questions[0]?.options[1]?.id ?? null,
+      isFlagged: true,
+    });
+
+    // Unauthenticated -> 401
+    const unauthRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+    });
+    assert.equal(unauthRes.statusCode, 401);
+
+    // Non-owner -> 403 FORBIDDEN
+    const otherOwnerRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${otherUserAccessToken}` },
+    });
+    assert.equal(otherOwnerRes.statusCode, 403);
+    assert.equal(otherOwnerRes.json<{ error: { code: string } }>().error.code, 'FORBIDDEN');
+
+    // Missing attempt -> 404 NOT_FOUND
+    const missingRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${randomUUID()}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(missingRes.statusCode, 404);
+
+    // Invalid attemptId format -> 400 VALIDATION_ERROR
+    const invalidIdRes = await app.inject({
+      method: 'GET',
+      url: '/v1/exams/attempts/not-a-uuid/items',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(invalidIdRes.statusCode, 400);
+
+    // Valid TIMED delivery with pagination (offset=0, limit=1)
+    const page1Res = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items?offset=0&limit=1`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(page1Res.statusCode, 200);
+    // Strict acceptance check: raw network JSON payload must contain zero answer keys or rationales
+    assert.equal(page1Res.body.includes('isCorrect'), false);
+    assert.equal(page1Res.body.includes('explanation'), false);
+    assert.equal(page1Res.body.includes('rationale'), false);
+
+    const page1 = page1Res.json<{
+      attemptId: string;
+      mode: string;
+      totalCount: number;
+      offset: number;
+      limit: number;
+      items: Array<{
+        questionId: string;
+        sortOrder: number;
+        stemMarkdown: string;
+        stemRenderedHtml: string | null;
+        selectedOptionId: string | null;
+        isFlagged: boolean;
+        options: Array<{ id: string; bodyMarkdown: string; bodyRenderedHtml: string | null }>;
+      }>;
+    }>();
+
+    assert.equal(page1.attemptId, attemptId);
+    assert.equal(page1.mode, 'TIMED');
+    assert.equal(page1.totalCount, 2); // Excludes DRAFT q3DraftId and other-mock q4OtherBankId
+    assert.equal(page1.items.length, 1);
+    assert.equal(page1.items[0]?.questionId, q1Id);
+    assert.equal(page1.items[0]?.sortOrder, 1);
+    assert.equal(page1.items[0]?.selectedOptionId, questions[0]?.options[1]?.id ?? null);
+    assert.equal(page1.items[0]?.isFlagged, true);
+
+    const expectedTag = createWatermarkTag(USER_ID, DEVICE_ID);
+    assert.equal(extractWatermarkTagFromText(page1.items[0]?.stemMarkdown ?? ''), expectedTag);
+    assert.ok(page1.items[0]?.stemRenderedHtml?.includes(`data-wm="${expectedTag}"`) ?? false);
+    assert.equal(
+      extractWatermarkTagFromText(page1.items[0]?.options[0]?.bodyMarkdown ?? ''),
+      expectedTag,
+    );
+
+    // Page 2 returns q2Id only (never q3DraftId or q4OtherBankId)
+    const page2Res = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items?offset=1&limit=10`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(page2Res.statusCode, 200);
+    assert.equal(page2Res.body.includes('isCorrect'), false);
+    assert.equal(page2Res.body.includes('explanation'), false);
+    const page2 = page2Res.json<{ items: Array<{ questionId: string; sortOrder: number }> }>();
+    assert.equal(page2.items.length, 1);
+    assert.equal(page2.items[0]?.questionId, q2Id);
+    assert.equal(
+      page2.items.some((i) => i.questionId === q3DraftId || i.questionId === q4OtherBankId),
+      false,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/exams/attempts/:attemptId/items delivers answers in TUTOR mode only while pass is ACTIVE and enforces rate limit & cancelled lock', async () => {
+  let now = new Date('2026-12-11T10:00:00Z');
+  const { appPromise, accessToken, entitlements, attempts, q1Id, q2Id } = createExamTestSetup({
+    itemsPerMin: 1,
+    now: () => now,
+  });
+  const app = await appPromise;
+
+  try {
+    entitlements.push({
+      id: randomUUID(),
+      userId: USER_ID,
+      status: 'ACTIVE',
+      validFrom: new Date('2026-12-01T00:00:00Z'),
+      validUntil: new Date('2026-12-11T12:00:00Z'),
+    });
+
+    // Start Topic Practice (TUTOR mode with AttemptResponse-backed questions)
+    const startTopicRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TUTOR', blueprintModuleId: MODULE_ID, questionLimit: 5 },
+    });
+    assert.equal(startTopicRes.statusCode, 201);
+    const { attemptId } = startTopicRes.json<{ attemptId: string }>();
+
+    // Active Season Pass in TUTOR mode -> includes isCorrect and published explanation
+    const tutorItemsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(tutorItemsRes.statusCode, 200);
+    const tutorBody = tutorItemsRes.json<{
+      mode: string;
+      totalCount: number;
+      items: Array<{
+        questionId: string;
+        options: Array<{ isCorrect?: boolean }>;
+        explanation?: { rationaleMarkdown: string; amharicConceptNotes: string | null } | null;
+      }>;
+    }>();
+    assert.equal(tutorBody.mode, 'TUTOR');
+    assert.equal(tutorBody.totalCount, 2);
+    assert.deepEqual(
+      tutorBody.items.map((i) => i.questionId),
+      [q1Id, q2Id],
+    );
+    assert.equal(tutorBody.items[0]?.options[1]?.isCorrect, true);
+    assert.equal(tutorBody.items[0]?.explanation?.rationaleMarkdown, '3 squared equals 9.');
+    assert.equal(tutorBody.items[0]?.explanation?.amharicConceptNotes, '3 በራሱ ሲባዛ 9 ይሆናል።');
+
+    // Advance time past pass validUntil -> answers & explanations must be omitted
+    now = new Date('2026-12-11T12:05:00Z');
+    const expiredPassRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(expiredPassRes.statusCode, 200);
+    assert.equal(expiredPassRes.body.includes('isCorrect'), false);
+    assert.equal(expiredPassRes.body.includes('explanation'), false);
+
+    // 2nd call within the 1-minute window hits 429 RATE_LIMITED
+    const rateLimitedRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(rateLimitedRes.statusCode, 429);
+    assert.equal(rateLimitedRes.json<{ error: { code: string } }>().error.code, 'RATE_LIMITED');
+
+    // Advance window and mark attempt CANCELLED -> 409 ATTEMPT_LOCKED
+    now = new Date('2026-12-11T12:07:00Z');
+    const storedAttempt = attempts.find((a) => a.id === attemptId);
+    if (storedAttempt !== undefined) {
+      storedAttempt.status = 'CANCELLED';
+    }
+    const cancelledRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(cancelledRes.statusCode, 409);
+    assert.equal(cancelledRes.json<{ error: { code: string } }>().error.code, 'ATTEMPT_LOCKED');
   } finally {
     await app.close();
   }
