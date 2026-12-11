@@ -6,10 +6,12 @@ import type {
   CatalogRepository,
   DisciplineCatalogItem,
   InstitutionCatalogItem,
+  ListProductsRepoResult,
 } from './catalog-repository.ts';
 
 export const DEFAULT_CATALOG_RATE_LIMIT_PER_MIN = 60;
 export const DEFAULT_CATALOG_RATE_WINDOW_SEC = 60;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ListDisciplinesInput {
   readonly launchedOnly?: string | boolean | undefined;
@@ -21,6 +23,11 @@ export interface ListInstitutionsInput {
   readonly clientIp: string;
 }
 
+export interface ListProductsInput {
+  readonly disciplineId?: string | undefined;
+  readonly clientIp: string;
+}
+
 export interface ListDisciplinesResult {
   readonly disciplines: readonly DisciplineCatalogItem[];
 }
@@ -29,9 +36,12 @@ export interface ListInstitutionsResult {
   readonly institutions: readonly InstitutionCatalogItem[];
 }
 
+export type ListProductsResult = ListProductsRepoResult;
+
 export interface CatalogService {
   listDisciplines(input: ListDisciplinesInput): Promise<ListDisciplinesResult>;
   listInstitutions(input: ListInstitutionsInput): Promise<ListInstitutionsResult>;
+  listProducts(input: ListProductsInput): Promise<ListProductsResult>;
 }
 
 export interface CatalogServiceDeps {
@@ -108,6 +118,22 @@ export function createCatalogService(deps: CatalogServiceDeps): CatalogService {
       const type = parseInstitutionType(input.type);
       const institutions = await deps.repository.listInstitutions({ type });
       return { institutions };
+    },
+
+    async listProducts(input: ListProductsInput): Promise<ListProductsResult> {
+      enforceRateLimit(input.clientIp);
+      let disciplineId: string | undefined;
+      if (input.disciplineId !== undefined && input.disciplineId.trim().length > 0) {
+        const trimmed = input.disciplineId.trim();
+        if (!UUID_PATTERN.test(trimmed)) {
+          throw new AppError('VALIDATION_ERROR', 'Invalid disciplineId format');
+        }
+        disciplineId = trimmed;
+      }
+      return deps.repository.listProducts({
+        ...(disciplineId !== undefined ? { disciplineId } : {}),
+        now: nowFn(),
+      });
     },
   };
 }

@@ -1,12 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { PrismaClient } from '@prisma/client';
 import { buildApp } from '../app.ts';
 import { createSlidingWindowRateLimiter } from '../auth/rate-limiter.ts';
 import { loadApiConfig } from '../config.ts';
-import type {
-  CatalogRepository,
-  DisciplineCatalogItem,
-  InstitutionCatalogItem,
+import {
+  createPrismaCatalogRepository,
+  type CatalogRepository,
+  type DisciplineCatalogItem,
+  type ExamSittingCatalogItem,
+  type InstitutionCatalogItem,
+  type ProductCatalogItem,
 } from './catalog-repository.ts';
 import { createCatalogService } from './catalog-service.ts';
 
@@ -69,6 +73,66 @@ function createTestCatalogRepos(): CatalogRepository {
       return institutions.filter(
         (i) => i.isActive && (filter.type === undefined || i.type === filter.type),
       );
+    },
+    async listProducts(filter) {
+      const sitting: ExamSittingCatalogItem = {
+        id: '66666666-6666-4666-8666-666666666666',
+        code: 'EAES_2027_JUNE',
+        label: '2027 National Exit Exam',
+        examWindowStart: '2027-06-14T05:00:00.000Z',
+        examWindowEnd: '2027-06-25T15:00:00.000Z',
+        passValidFrom: '2026-12-01T00:00:00.000Z',
+        passValidUntil: '2027-07-15T20:59:59.000Z',
+        passMarkPercent: 50,
+        isActive: true,
+      };
+      const allProducts: ProductCatalogItem[] = [
+        {
+          id: '77777777-7777-4777-8777-777777777771',
+          code: 'SEASON_PASS_GLOBAL',
+          name: '2027 Season Pass',
+          type: 'SEASON_PASS',
+          disciplineId: null,
+          examSittingId: sitting.id,
+          isActive: true,
+          price: {
+            priceVersionId: '88888888-8888-4888-8888-888888888881',
+            currency: 'ETB',
+            amountMinor: 29900,
+            taxMinor: 3900,
+            isTaxInclusive: true,
+            effectiveFrom: '2026-12-01T00:00:00.000Z',
+            effectiveUntil: null,
+          },
+        },
+        {
+          id: '77777777-7777-4777-8777-777777777772',
+          code: 'SEASON_PASS_CS',
+          name: 'CS Season Pass',
+          type: 'SEASON_PASS',
+          disciplineId: '11111111-1111-4111-8111-111111111111',
+          examSittingId: sitting.id,
+          isActive: true,
+          price: {
+            priceVersionId: '88888888-8888-4888-8888-888888888882',
+            currency: 'ETB',
+            amountMinor: 24900,
+            taxMinor: 3248,
+            isTaxInclusive: true,
+            effectiveFrom: '2026-12-01T00:00:00.000Z',
+            effectiveUntil: null,
+          },
+        },
+      ];
+      return {
+        products:
+          filter.disciplineId === undefined
+            ? allProducts
+            : allProducts.filter(
+                (p) => p.disciplineId === null || p.disciplineId === filter.disciplineId,
+              ),
+        sittings: [sitting],
+      };
     },
   };
 }
@@ -197,4 +261,119 @@ test('Catalog endpoints enforce 60/min rate limit with 429 and Retry-After', asy
   } finally {
     await app.close();
   }
+});
+
+test('GET /v1/catalog/products returns server ETB minor prices, filters by disciplineId, and rejects invalid UUID', async () => {
+  const config = createTestConfig();
+  const catalogService = createCatalogService({
+    repository: createTestCatalogRepos(),
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    catalogService,
+  });
+
+  try {
+    const allRes = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/products',
+    });
+    assert.equal(allRes.statusCode, 200);
+    const allBody = allRes.json<{
+      products: readonly ProductCatalogItem[];
+      sittings: readonly ExamSittingCatalogItem[];
+    }>();
+    assert.equal(allBody.products.length, 2);
+    assert.equal(allBody.products[0]?.price.amountMinor, 29900);
+    assert.equal(allBody.products[0]?.price.currency, 'ETB');
+    assert.equal(allBody.sittings.length, 1);
+
+    const filteredRes = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/products?disciplineId=22222222-2222-4222-8222-222222222222',
+    });
+    assert.equal(filteredRes.statusCode, 200);
+    const filteredBody = filteredRes.json<{ products: readonly ProductCatalogItem[] }>();
+    assert.equal(filteredBody.products.length, 1);
+    assert.equal(filteredBody.products[0]?.code, 'SEASON_PASS_GLOBAL');
+
+    const badRes = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/products?disciplineId=not-a-uuid',
+    });
+    assert.equal(badRes.statusCode, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test('createPrismaCatalogRepository.listProducts skips products without an active PriceVersion', async () => {
+  const now = new Date('2026-12-11T10:00:00.000Z');
+  const prismaStub = {
+    discipline: {},
+    institution: {},
+    product: {
+      async findMany() {
+        return [
+          {
+            id: 'prod-1',
+            code: 'PASS_1',
+            name: 'Season Pass',
+            type: 'SEASON_PASS',
+            disciplineId: null,
+            examSittingId: 'sit-1',
+            isActive: true,
+            priceVersions: [
+              {
+                id: 'pv-1',
+                currency: 'ETB',
+                amountMinor: 29900,
+                taxMinor: 3900,
+                isTaxInclusive: true,
+                effectiveFrom: new Date('2026-12-01T00:00:00.000Z'),
+                effectiveUntil: null,
+              },
+            ],
+          },
+          {
+            id: 'prod-no-price',
+            code: 'PASS_NO_PRICE',
+            name: 'No Active Price',
+            type: 'SEASON_PASS',
+            disciplineId: null,
+            examSittingId: 'sit-1',
+            isActive: true,
+            priceVersions: [],
+          },
+        ];
+      },
+    },
+    examSitting: {
+      async findMany() {
+        return [
+          {
+            id: 'sit-1',
+            code: 'EAES_2027_JUNE',
+            label: '2027 Sitting',
+            examWindowStart: new Date('2027-06-14T05:00:00.000Z'),
+            examWindowEnd: new Date('2027-06-25T15:00:00.000Z'),
+            passValidFrom: new Date('2026-12-01T00:00:00.000Z'),
+            passValidUntil: new Date('2027-07-15T20:59:59.000Z'),
+            passMarkPercent: 50,
+            isActive: true,
+          },
+        ];
+      },
+    },
+  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting'>;
+
+  const repo = createPrismaCatalogRepository(prismaStub);
+  const result = await repo.listProducts({ now });
+  assert.equal(result.products.length, 1);
+  assert.equal(result.products[0]?.id, 'prod-1');
+  assert.equal(result.products[0]?.price.amountMinor, 29900);
+  assert.equal(result.sittings.length, 1);
 });

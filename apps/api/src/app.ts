@@ -22,6 +22,8 @@ import type { DatabaseHealthCheck } from './db.ts';
 import { registerExamRoutes } from './exams/exam-routes.ts';
 import type { ExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
+import { registerOrderRoutes } from './orders/order-routes.ts';
+import type { OrderService } from './orders/order-service.ts';
 import { registerProfileRoutes } from './profile/profile-routes.ts';
 import type { ProfileService } from './profile/profile-service.ts';
 
@@ -38,6 +40,7 @@ export interface BuildAppDeps {
   readonly catalogService?: CatalogService | undefined;
   readonly profileService?: ProfileService | undefined;
   readonly examService?: ExamService | undefined;
+  readonly orderService?: OrderService | undefined;
 }
 
 export interface HealthResponse {
@@ -178,6 +181,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.examService !== undefined && deps.tokenService !== undefined) {
     registerExamRoutes(app, deps.examService, deps.tokenService);
+  }
+
+  if (deps.orderService !== undefined && deps.tokenService !== undefined) {
+    registerOrderRoutes(app, deps.orderService, deps.tokenService);
   }
 
   return app;
