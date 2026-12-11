@@ -29,7 +29,7 @@
   - **Goal:** Implement `POST /v1/auth/otp/verify` with max-5 attempt enforcement, IP/phone rate throttling, `Device` registration (max 3 active devices), and `User`/`PhoneIdentity` upsert.
   - **Satisfies:** `FR-002`, `NFR-007`
   - **Acceptance Criteria:** 6th wrong OTP returns `423`/`429` and invalidates challenge; valid OTP issues access JWT (15m) + refresh token.
-- [ ] **P1-03 Rotating Refresh Tokens & Session Management**
+- [x] **P1-03 Rotating Refresh Tokens & Session Management**
   - **Goal:** Implement `POST /v1/auth/refresh` with token-family replay revocation and `POST /v1/auth/logout`.
   - **Satisfies:** `FR-002`, `NFR-007`
   - **Acceptance Criteria:** Reusing a rotated refresh token revokes the entire `token_family_id` and returns `401`.

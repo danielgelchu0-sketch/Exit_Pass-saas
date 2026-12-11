@@ -5,6 +5,7 @@ import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
 import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
 import { createOtpVerifyService } from './auth/otp-verify-service.ts';
+import { createAuthSessionService } from './auth/session-service.ts';
 import { createMockSmsGateway } from './auth/sms-gateway.ts';
 import { createTokenService } from './auth/token-service.ts';
 import { loadApiConfig } from './config.ts';
@@ -52,6 +53,12 @@ export async function startApiServer(): Promise<StartedApiServer> {
     otpHashPepper: config.otpHashPepper,
     logger,
   });
+  const sessionService = createAuthSessionService({
+    repository: authSessionRepository,
+    tokenService,
+    otpHashPepper: config.otpHashPepper,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -59,6 +66,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
     logger,
     otpService,
     otpVerifyService,
+    sessionService,
+    tokenService,
   });
 
   await app.listen({ port: config.port, host: config.host });

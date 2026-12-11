@@ -1,0 +1,50 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { AppError } from '@exit-pass/shared';
+import { authenticateRequest, extractBearerToken } from './auth-guard.ts';
+import { createTokenService } from './token-service.ts';
+
+const TEST_JWT_SECRET = 'test_jwt_secret_value_at_least_32_bytes_long';
+
+test('extractBearerToken parses valid Bearer headers and rejects malformed ones', () => {
+  assert.equal(extractBearerToken('Bearer abc.def.ghi'), 'abc.def.ghi');
+  assert.equal(extractBearerToken('  bearer   token_123  '), 'token_123');
+
+  for (const invalid of [undefined, '', 'Basic abc', 'Bearer ', 'Bearer a b']) {
+    assert.throws(
+      () => extractBearerToken(invalid),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 401 && err.code === 'UNAUTHORIZED',
+    );
+  }
+});
+
+test('authenticateRequest verifies JWT claims and rejects expired tokens with 401', () => {
+  const tokenService = createTokenService({ jwtSecret: TEST_JWT_SECRET, accessTokenTtlSec: 900 });
+  const issuedAt = new Date('2026-04-01T10:00:00.000Z');
+  const jwt = tokenService.signAccessToken({
+    userId: 'user-1',
+    role: 'LEARNER',
+    deviceId: 'device-1',
+    now: issuedAt,
+  });
+
+  const claims = authenticateRequest(
+    { headers: { authorization: `Bearer ${jwt}` } },
+    tokenService,
+    new Date('2026-04-01T10:05:00.000Z'),
+  );
+  assert.equal(claims.sub, 'user-1');
+  assert.equal(claims.deviceId, 'device-1');
+  assert.equal(claims.role, 'LEARNER');
+
+  assert.throws(
+    () =>
+      authenticateRequest(
+        { headers: { authorization: `Bearer ${jwt}` } },
+        tokenService,
+        new Date('2026-04-01T10:15:01.000Z'),
+      ),
+    (err: unknown) => err instanceof AppError && err.statusCode === 401,
+  );
+});

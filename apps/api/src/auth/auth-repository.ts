@@ -32,16 +32,90 @@ export interface CompleteOtpVerificationResult {
   readonly sessionId: string;
 }
 
+export interface RotateRefreshSessionInput {
+  readonly refreshTokenHash: string;
+  readonly deviceFingerprint: string;
+  readonly newRefreshTokenHash: string;
+  readonly newRefreshExpiresAt: Date;
+  readonly now: Date;
+}
+
+export type RotateRefreshSessionResult =
+  | {
+      readonly status: 'ROTATED';
+      readonly userId: string;
+      readonly role: UserRole;
+      readonly deviceId: string;
+      readonly sessionId: string;
+      readonly tokenFamilyId: string;
+    }
+  | {
+      readonly status: 'NOT_FOUND';
+    }
+  | {
+      readonly status: 'EXPIRED';
+      readonly userId: string;
+      readonly deviceId: string;
+      readonly sessionId: string;
+      readonly tokenFamilyId: string;
+    }
+  | {
+      readonly status: 'REPLAY_REVOKED';
+      readonly userId: string;
+      readonly deviceId: string;
+      readonly sessionId: string;
+      readonly tokenFamilyId: string;
+    }
+  | {
+      readonly status: 'USER_INACTIVE';
+      readonly userId: string;
+    }
+  | {
+      readonly status: 'DEVICE_REVOKED';
+      readonly userId: string;
+      readonly deviceId: string;
+    }
+  | {
+      readonly status: 'DEVICE_MISMATCH';
+      readonly userId: string;
+      readonly deviceId: string;
+    };
+
+export interface RevokeSessionFamilyInput {
+  readonly refreshTokenHash: string;
+  readonly userId: string;
+  readonly now: Date;
+}
+
+export type RevokeSessionFamilyResult =
+  | {
+      readonly status: 'REVOKED';
+      readonly sessionId: string;
+      readonly tokenFamilyId: string;
+      readonly alreadyRevoked: boolean;
+    }
+  | {
+      readonly status: 'NOT_FOUND';
+    }
+  | {
+      readonly status: 'OWNER_MISMATCH';
+    };
+
 export interface AuthSessionRepository {
   completeOtpVerification(
     input: CompleteOtpVerificationInput,
   ): Promise<CompleteOtpVerificationResult>;
 }
 
-/** Prisma-backed transactional repository for OTP verification, user upsert, device binding, and session creation. */
+export interface RefreshSessionRepository {
+  rotateRefreshSession(input: RotateRefreshSessionInput): Promise<RotateRefreshSessionResult>;
+  revokeSessionFamily(input: RevokeSessionFamilyInput): Promise<RevokeSessionFamilyResult>;
+}
+
+/** Prisma-backed transactional repository for OTP verification, device binding, and refresh session lifecycle. */
 export function createPrismaAuthSessionRepository(
   prisma: Pick<PrismaClient, '$transaction'>,
-): AuthSessionRepository {
+): AuthSessionRepository & RefreshSessionRepository {
   return {
     async completeOtpVerification(
       input: CompleteOtpVerificationInput,
@@ -197,6 +271,156 @@ export function createPrismaAuthSessionRepository(
           },
           deviceId,
           sessionId: session.id,
+        };
+      });
+    },
+
+    async rotateRefreshSession(
+      input: RotateRefreshSessionInput,
+    ): Promise<RotateRefreshSessionResult> {
+      return prisma.$transaction(async (tx) => {
+        const session = await tx.session.findUnique({
+          where: { refreshTokenHash: input.refreshTokenHash },
+          include: {
+            user: true,
+            device: true,
+          },
+        });
+
+        if (session === null) {
+          return { status: 'NOT_FOUND' };
+        }
+
+        if (session.revokedAt !== null) {
+          await tx.session.updateMany({
+            where: {
+              tokenFamilyId: session.tokenFamilyId,
+              revokedAt: null,
+            },
+            data: { revokedAt: input.now },
+          });
+          return {
+            status: 'REPLAY_REVOKED',
+            userId: session.userId,
+            deviceId: session.deviceId,
+            sessionId: session.id,
+            tokenFamilyId: session.tokenFamilyId,
+          };
+        }
+
+        if (session.expiresAt.getTime() <= input.now.getTime()) {
+          return {
+            status: 'EXPIRED',
+            userId: session.userId,
+            deviceId: session.deviceId,
+            sessionId: session.id,
+            tokenFamilyId: session.tokenFamilyId,
+          };
+        }
+
+        if (session.user.status !== 'ACTIVE') {
+          return {
+            status: 'USER_INACTIVE',
+            userId: session.userId,
+          };
+        }
+
+        if (session.device.revokedAt !== null) {
+          return {
+            status: 'DEVICE_REVOKED',
+            userId: session.userId,
+            deviceId: session.deviceId,
+          };
+        }
+
+        if (session.device.deviceFingerprint !== input.deviceFingerprint) {
+          return {
+            status: 'DEVICE_MISMATCH',
+            userId: session.userId,
+            deviceId: session.deviceId,
+          };
+        }
+
+        const rotated = await tx.session.updateMany({
+          where: {
+            id: session.id,
+            revokedAt: null,
+            expiresAt: { gt: input.now },
+          },
+          data: { revokedAt: input.now },
+        });
+
+        if (rotated.count !== 1) {
+          await tx.session.updateMany({
+            where: {
+              tokenFamilyId: session.tokenFamilyId,
+              revokedAt: null,
+            },
+            data: { revokedAt: input.now },
+          });
+          return {
+            status: 'REPLAY_REVOKED',
+            userId: session.userId,
+            deviceId: session.deviceId,
+            sessionId: session.id,
+            tokenFamilyId: session.tokenFamilyId,
+          };
+        }
+
+        await tx.device.update({
+          where: { id: session.deviceId },
+          data: { lastSeenAt: input.now },
+        });
+
+        const nextSession = await tx.session.create({
+          data: {
+            userId: session.userId,
+            deviceId: session.deviceId,
+            tokenFamilyId: session.tokenFamilyId,
+            refreshTokenHash: input.newRefreshTokenHash,
+            expiresAt: input.newRefreshExpiresAt,
+          },
+        });
+
+        return {
+          status: 'ROTATED',
+          userId: session.userId,
+          role: session.user.role,
+          deviceId: session.deviceId,
+          sessionId: nextSession.id,
+          tokenFamilyId: session.tokenFamilyId,
+        };
+      });
+    },
+
+    async revokeSessionFamily(input: RevokeSessionFamilyInput): Promise<RevokeSessionFamilyResult> {
+      return prisma.$transaction(async (tx) => {
+        const session = await tx.session.findUnique({
+          where: { refreshTokenHash: input.refreshTokenHash },
+        });
+
+        if (session === null) {
+          return { status: 'NOT_FOUND' };
+        }
+
+        if (session.userId !== input.userId) {
+          return { status: 'OWNER_MISMATCH' };
+        }
+
+        const updated = await tx.session.updateMany({
+          where: {
+            tokenFamilyId: session.tokenFamilyId,
+            userId: input.userId,
+            revokedAt: null,
+          },
+          data: { revokedAt: input.now },
+        });
+
+        return {
+          status: 'REVOKED',
+          sessionId: session.id,
+          tokenFamilyId: session.tokenFamilyId,
+          alreadyRevoked: updated.count === 0 && session.revokedAt !== null,
         };
       });
     },

@@ -12,6 +12,9 @@ import { AppError, toErrorEnvelope } from '@exit-pass/shared';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
 import type { OtpVerifyService } from './auth/otp-verify-service.ts';
+import { registerSessionRoutes } from './auth/session-routes.ts';
+import type { AuthSessionService } from './auth/session-service.ts';
+import type { TokenService } from './auth/token-service.ts';
 import type { ApiConfig } from './config.ts';
 import type { DatabaseHealthCheck } from './db.ts';
 import { createLogger } from './observability/logger.ts';
@@ -24,6 +27,8 @@ export interface BuildAppDeps {
   readonly logger?: Logger | undefined;
   readonly otpService?: OtpChallengeService | undefined;
   readonly otpVerifyService?: OtpVerifyService | undefined;
+  readonly sessionService?: AuthSessionService | undefined;
+  readonly tokenService?: TokenService | undefined;
 }
 
 export interface HealthResponse {
@@ -148,6 +153,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.otpService !== undefined) {
     registerOtpRoutes(app, deps.otpService, deps.otpVerifyService);
+  }
+
+  if (deps.sessionService !== undefined && deps.tokenService !== undefined) {
+    registerSessionRoutes(app, deps.sessionService, deps.tokenService);
   }
 
   return app;
