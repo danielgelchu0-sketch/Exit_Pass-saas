@@ -8,9 +8,13 @@ import { createOtpVerifyService } from './auth/otp-verify-service.ts';
 import { createAuthSessionService } from './auth/session-service.ts';
 import { createMockSmsGateway } from './auth/sms-gateway.ts';
 import { createTokenService } from './auth/token-service.ts';
+import { createPrismaCatalogRepository } from './catalog/catalog-repository.ts';
+import { createCatalogService } from './catalog/catalog-service.ts';
 import { loadApiConfig } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
 import { createLogger } from './observability/logger.ts';
+import { createPrismaProfileRepository } from './profile/profile-repository.ts';
+import { createProfileService } from './profile/profile-service.ts';
 
 export const PACKAGE_NAME = 'api' as const;
 
@@ -59,6 +63,16 @@ export async function startApiServer(): Promise<StartedApiServer> {
     otpHashPepper: config.otpHashPepper,
     logger,
   });
+  const catalogRepository = createPrismaCatalogRepository(prisma);
+  const catalogService = createCatalogService({
+    repository: catalogRepository,
+    otpHashPepper: config.otpHashPepper,
+  });
+  const profileRepository = createPrismaProfileRepository(prisma);
+  const profileService = createProfileService({
+    repository: profileRepository,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -68,6 +82,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
     otpVerifyService,
     sessionService,
     tokenService,
+    catalogService,
+    profileService,
   });
 
   await app.listen({ port: config.port, host: config.host });

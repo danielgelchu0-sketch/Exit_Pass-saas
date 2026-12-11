@@ -15,9 +15,13 @@ import type { OtpVerifyService } from './auth/otp-verify-service.ts';
 import { registerSessionRoutes } from './auth/session-routes.ts';
 import type { AuthSessionService } from './auth/session-service.ts';
 import type { TokenService } from './auth/token-service.ts';
+import { registerCatalogRoutes } from './catalog/catalog-routes.ts';
+import type { CatalogService } from './catalog/catalog-service.ts';
 import type { ApiConfig } from './config.ts';
 import type { DatabaseHealthCheck } from './db.ts';
 import { createLogger } from './observability/logger.ts';
+import { registerProfileRoutes } from './profile/profile-routes.ts';
+import type { ProfileService } from './profile/profile-service.ts';
 
 export type ApiAppInstance = FastifyInstance<Server, IncomingMessage, ServerResponse, Logger>;
 
@@ -29,6 +33,8 @@ export interface BuildAppDeps {
   readonly otpVerifyService?: OtpVerifyService | undefined;
   readonly sessionService?: AuthSessionService | undefined;
   readonly tokenService?: TokenService | undefined;
+  readonly catalogService?: CatalogService | undefined;
+  readonly profileService?: ProfileService | undefined;
 }
 
 export interface HealthResponse {
@@ -157,6 +163,14 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.sessionService !== undefined && deps.tokenService !== undefined) {
     registerSessionRoutes(app, deps.sessionService, deps.tokenService);
+  }
+
+  if (deps.catalogService !== undefined) {
+    registerCatalogRoutes(app, deps.catalogService);
+  }
+
+  if (deps.profileService !== undefined && deps.tokenService !== undefined) {
+    registerProfileRoutes(app, deps.profileService, deps.tokenService);
   }
 
   return app;

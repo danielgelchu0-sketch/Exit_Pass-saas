@@ -33,7 +33,7 @@
   - **Goal:** Implement `POST /v1/auth/refresh` with token-family replay revocation and `POST /v1/auth/logout`.
   - **Satisfies:** `FR-002`, `NFR-007`
   - **Acceptance Criteria:** Reusing a rotated refresh token revokes the entire `token_family_id` and returns `401`.
-- [ ] **P1-04 Learner Profile, Catalog Selection, Auth UI & Static How-to-Use/FAQ**
+- [x] **P1-04 Learner Profile, Catalog Selection, Auth UI & Static How-to-Use/FAQ**
   - **Goal:** Implement `GET /v1/catalog/disciplines`, `GET /v1/catalog/institutions`, `PATCH /v1/me/profile`, mobile-first login + onboarding screens (`apps/web`), a concise static **"How to Use / FAQ"** page (`/help`, works offline, explains the 4 steps, Exam vs Practice mode, 50% pass mark, offline study, and payment help), and an easily accessible **Help / Telegram DM (`https://t.me/<VITE_SUPPORT_TELEGRAM_HANDLE>`)** link on login and navigation/footer (hidden during active `TIMED` exams).
   - **Satisfies:** `FR-003`, `FR-027`
   - **Acceptance Criteria:** Learner signs in with phone OTP, picks an active discipline + institution, persists `dataSaverPref`, can read `/help` FAQ in plain English, and can open `@Exit_pass` Telegram support from login, FAQ, or app shell navigation.
