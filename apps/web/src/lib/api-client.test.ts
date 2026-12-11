@@ -63,6 +63,36 @@ test('createApiClient calls catalog and profile endpoints and maps errors to Cli
       );
     }
 
+    if (url.endsWith('/v1/exams/mocks?disciplineId=disc-1')) {
+      return new Response(
+        JSON.stringify({
+          mocks: [
+            {
+              id: 'mock-1',
+              disciplineId: 'disc-1',
+              blueprintId: 'bp-1',
+              title: 'Sample Mock 1',
+              isFreeEligible: true,
+              durationMinutes: 120,
+              questionCount: 100,
+            },
+          ],
+          freeMocksRemaining: 1,
+          hasActivePass: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/exams/attempts')) {
+      return new Response(
+        JSON.stringify({
+          error: { code: 'ENTITLEMENT_REQUIRED', message: 'Season Pass required' },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
     return new Response(JSON.stringify({}), { status: 404 });
   };
 
@@ -90,7 +120,30 @@ test('createApiClient calls catalog and profile endpoints and maps errors to Cli
     },
   );
 
-  assert.equal(calls.length, 2);
+  const mocksData = await client.listMocks('jwt-token', 'disc-1');
+  assert.equal(mocksData.mocks.length, 1);
+  assert.equal(mocksData.freeMocksRemaining, 1);
+
+  await assert.rejects(
+    async () => {
+      await client.startAttempt('jwt-token', { mode: 'TUTOR' });
+    },
+    (err: unknown) => {
+      if (!(err instanceof ClientRequestError)) {
+        return false;
+      }
+      assert.equal(err.status, 403);
+      assert.equal(err.code, 'ENTITLEMENT_REQUIRED');
+      assert.equal(err.userMessage.includes('ENTITLEMENT_REQUIRED'), false);
+      assert.equal(err.userMessage.includes('403'), false);
+      assert.ok(err.userMessage.includes('Season Pass'));
+      return true;
+    },
+  );
+
+  assert.equal(calls.length, 4);
   assert.equal(calls[0]?.url, 'https://api.example.test/v1/catalog/disciplines?launchedOnly=true');
   assert.equal(calls[1]?.auth, 'Bearer jwt-token');
+  assert.equal(calls[2]?.url, 'https://api.example.test/v1/exams/mocks?disciplineId=disc-1');
+  assert.equal(calls[3]?.method, 'POST');
 });

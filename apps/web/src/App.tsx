@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookCheck, HelpCircle, MessageCircle, Settings, WifiOff } from 'lucide-react';
+import {
+  BookCheck,
+  Clock,
+  HelpCircle,
+  MessageCircle,
+  Play,
+  RefreshCw,
+  Settings,
+  WifiOff,
+} from 'lucide-react';
 import { AppShell, type AppRoute } from './components/AppShell.tsx';
+import {
+  SeasonPassUpgradeCard,
+  type UpgradePromptReason,
+} from './components/SeasonPassUpgradeCard.tsx';
 import {
   ClientRequestError,
   createApiClient,
@@ -9,7 +22,10 @@ import {
   saveStoredSession,
   type AuthSession,
   type DisciplineItem,
+  type ExamAttemptMode,
   type InstitutionItem,
+  type MockExamItem,
+  type StartAttemptResponse,
 } from './lib/api-client.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
 import { HelpPage } from './pages/HelpPage.tsx';
@@ -36,6 +52,19 @@ export function App(): React.JSX.Element {
   );
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineItem | null>(null);
   const [selectedInstitution, setSelectedInstitution] = useState<InstitutionItem | null>(null);
+
+  const [mocks, setMocks] = useState<readonly MockExamItem[]>([]);
+  const [freeMocksRemaining, setFreeMocksRemaining] = useState<number>(2);
+  const [hasActivePass, setHasActivePass] = useState<boolean>(false);
+  const [mocksLoading, setMocksLoading] = useState<boolean>(false);
+  const [mocksError, setMocksError] = useState<string | null>(null);
+  const [startingAttempt, setStartingAttempt] = useState<boolean>(false);
+  const [attemptError, setAttemptError] = useState<string | null>(null);
+  const [upgradePrompt, setUpgradePrompt] = useState<{
+    readonly reason: UpgradePromptReason;
+    readonly message?: string | undefined;
+  } | null>(null);
+  const [startedAttempt, setStartedAttempt] = useState<StartAttemptResponse | null>(null);
 
   const navigate = useCallback((nextRoute: AppRoute): void => {
     setRequestedRoute(nextRoute);
@@ -70,6 +99,69 @@ export function App(): React.JSX.Element {
           ? 'onboarding'
           : 'home';
 
+  const withTokenRefresh = useCallback(
+    async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
+      if (session === null) {
+        navigate('login');
+        throw new ClientRequestError('Please sign in again.');
+      }
+
+      try {
+        return await fn(session.accessToken);
+      } catch (err: unknown) {
+        if (err instanceof ClientRequestError && err.requiresReauth) {
+          try {
+            const refreshed = await apiClient.refreshTokens({
+              refreshToken: session.refreshToken,
+              deviceFingerprint: getOrCreateDeviceFingerprint(),
+            });
+            const nextSession: AuthSession = {
+              accessToken: refreshed.accessToken,
+              refreshToken: refreshed.refreshToken,
+              user: session.user,
+            };
+            saveStoredSession(nextSession);
+            setSession(nextSession);
+            return await fn(refreshed.accessToken);
+          } catch {
+            saveStoredSession(null);
+            setSession(null);
+            navigate('login');
+            throw new ClientRequestError('Please sign in again.');
+          }
+        }
+        throw err;
+      }
+    },
+    [apiClient, navigate, session],
+  );
+
+  const loadMocks = useCallback(async (): Promise<void> => {
+    if (session === null || session.user.disciplineId === null) {
+      setMocks([]);
+      return;
+    }
+
+    setMocksLoading(true);
+    setMocksError(null);
+    try {
+      const response = await withTokenRefresh((token) =>
+        apiClient.listMocks(token, session.user.disciplineId ?? undefined),
+      );
+      setMocks(response.mocks);
+      setFreeMocksRemaining(response.freeMocksRemaining);
+      setHasActivePass(response.hasActivePass);
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        setMocksError(err.userMessage);
+      } else {
+        setMocksError('Connection is slow. Please try again.');
+      }
+    } finally {
+      setMocksLoading(false);
+    }
+  }, [apiClient, session, withTokenRefresh]);
+
   useEffect(() => {
     if (
       session === null ||
@@ -78,6 +170,7 @@ export function App(): React.JSX.Element {
     ) {
       setSelectedDiscipline(null);
       setSelectedInstitution(null);
+      setMocks([]);
       return;
     }
 
@@ -94,15 +187,19 @@ export function App(): React.JSX.Element {
         // Non-blocking summary enrichment; user profile remains usable offline.
       });
 
+    void loadMocks();
+
     return () => {
       cancelled = true;
     };
-  }, [apiClient, session]);
+  }, [apiClient, loadMocks, session]);
 
   const handleSignedIn = useCallback(
     (nextSession: AuthSession): void => {
       saveStoredSession(nextSession);
       setSession(nextSession);
+      setStartedAttempt(null);
+      setUpgradePrompt(null);
       if (nextSession.user.disciplineId === null || nextSession.user.institutionId === null) {
         navigate('onboarding');
       } else {
@@ -116,6 +213,8 @@ export function App(): React.JSX.Element {
     const current = session;
     saveStoredSession(null);
     setSession(null);
+    setStartedAttempt(null);
+    setUpgradePrompt(null);
     navigate('login');
     if (current !== null) {
       void apiClient.logout(current.accessToken, current.refreshToken).catch(() => {
@@ -131,48 +230,57 @@ export function App(): React.JSX.Element {
       readonly institutionId: string;
       readonly dataSaverPref: boolean;
     }): Promise<void> => {
-      if (session === null) {
-        navigate('login');
-        return;
-      }
-
-      try {
-        const updatedUser = await apiClient.updateProfile(session.accessToken, payload);
-        const nextSession: AuthSession = { ...session, user: updatedUser };
+      const updatedUser = await withTokenRefresh((token) =>
+        apiClient.updateProfile(token, payload),
+      );
+      setSession((prev) => {
+        if (prev === null) return null;
+        const nextSession: AuthSession = { ...prev, user: updatedUser };
         saveStoredSession(nextSession);
-        setSession(nextSession);
-        navigate('home');
-      } catch (err: unknown) {
-        if (err instanceof ClientRequestError && err.requiresReauth) {
-          try {
-            const refreshed = await apiClient.refreshTokens({
-              refreshToken: session.refreshToken,
-              deviceFingerprint: getOrCreateDeviceFingerprint(),
-            });
-            const updatedUser = await apiClient.updateProfile(refreshed.accessToken, payload);
-            const nextSession: AuthSession = {
-              accessToken: refreshed.accessToken,
-              refreshToken: refreshed.refreshToken,
-              user: updatedUser,
-            };
-            saveStoredSession(nextSession);
-            setSession(nextSession);
-            navigate('home');
-            return;
-          } catch {
-            saveStoredSession(null);
-            setSession(null);
-            navigate('login');
-            throw new ClientRequestError('Please sign in again.');
-          }
-        }
-        throw err;
-      }
+        return nextSession;
+      });
+      setStartedAttempt(null);
+      setUpgradePrompt(null);
+      navigate('home');
     },
-    [apiClient, navigate, session],
+    [apiClient, navigate, withTokenRefresh],
   );
 
-  const freeMocksRemaining = session !== null ? Math.max(0, 2 - session.user.freeMocksUsed) : 2;
+  const handleStartAttempt = useCallback(
+    async (mode: ExamAttemptMode, mockExamId?: string): Promise<void> => {
+      setStartingAttempt(true);
+      setAttemptError(null);
+      setUpgradePrompt(null);
+
+      try {
+        const result = await withTokenRefresh((token) =>
+          apiClient.startAttempt(token, {
+            mode,
+            ...(mockExamId !== undefined ? { mockExamId } : {}),
+          }),
+        );
+        setStartedAttempt(result);
+        await loadMocks();
+      } catch (err: unknown) {
+        if (err instanceof ClientRequestError) {
+          if (err.code === 'ENTITLEMENT_REQUIRED') {
+            setUpgradePrompt({
+              reason: mode === 'TUTOR' ? 'practice_mode' : 'free_limit',
+              message: err.userMessage,
+            });
+            return;
+          }
+          setAttemptError(err.userMessage);
+          return;
+        }
+        setAttemptError('Connection is slow. Please try again.');
+      } finally {
+        setStartingAttempt(false);
+      }
+    },
+    [apiClient, loadMocks, withTokenRefresh],
+  );
+
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
 
@@ -218,11 +326,20 @@ export function App(): React.JSX.Element {
                 : 'Welcome to Exit_Pass'}
             </h1>
             <p className="mt-1.5 text-[1rem] leading-[1.5] text-muted">
-              Your study profile is saved. You have{' '}
-              <strong className="font-semibold text-text">
-                {freeMocksRemaining} free timed {freeMocksRemaining === 1 ? 'exam' : 'exams'}
-              </strong>{' '}
-              available.
+              {hasActivePass ? (
+                <span className="font-semibold text-success">
+                  Season Pass Active — all exams and Practice Mode are unlocked.
+                </span>
+              ) : (
+                <>
+                  You have{' '}
+                  <strong className="font-semibold text-text">
+                    {freeMocksRemaining} of 2 free timed{' '}
+                    {freeMocksRemaining === 1 ? 'exam' : 'exams'}
+                  </strong>{' '}
+                  left.
+                </>
+              )}
             </p>
 
             <dl className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -262,29 +379,157 @@ export function App(): React.JSX.Element {
             </div>
           </section>
 
-          <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
-            <div className="flex items-start gap-3">
-              <BookCheck
-                className="mt-0.5 h-6 w-6 shrink-0 text-primary"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
+          {upgradePrompt !== null && (
+            <SeasonPassUpgradeCard
+              reason={upgradePrompt.reason}
+              customMessage={upgradePrompt.message}
+              onDismiss={() => setUpgradePrompt(null)}
+            />
+          )}
+
+          {upgradePrompt === null && !hasActivePass && freeMocksRemaining === 0 && (
+            <SeasonPassUpgradeCard reason="free_limit" />
+          )}
+
+          {startedAttempt !== null && (
+            <section
+              role="status"
+              className="rounded-lg border border-success bg-[var(--ep-color-success-bg)] p-5"
+            >
+              <h2 className="text-[1.125rem] font-semibold text-success">
+                {startedAttempt.mode === 'TIMED' ? 'Exam Mode Started' : 'Practice Mode Started'}
+              </h2>
+              <p className="mt-1 text-[0.875rem] text-text">
+                {startedAttempt.mode === 'TIMED'
+                  ? 'Your timed session is active. Answers remain hidden until you submit or time runs out (50% pass mark).'
+                  : 'Your untimed practice session is active with instant Correct / Wrong feedback.'}
+              </p>
+            </section>
+          )}
+
+          {attemptError !== null && (
+            <div
+              role="alert"
+              className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-4 text-[0.875rem] text-danger"
+            >
+              {attemptError}
+            </div>
+          )}
+
+          <section
+            aria-labelledby="mock-exams-heading"
+            className="rounded-lg border border-border bg-surface p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-[1.25rem] font-semibold leading-[1.35] text-text">
-                  Ready to prepare
+                <h2 id="mock-exams-heading" className="text-[1.25rem] font-semibold text-text">
+                  Mock Exams &amp; Practice Mode
                 </h2>
-                <p className="mt-1 text-[1rem] leading-[1.5] text-muted">
-                  Exam Mode follows the 50% national pass mark. Practice Mode and offline study
-                  packs unlock with a Season Pass.
+                <p className="mt-1 text-[0.875rem] text-muted">
+                  Exam Mode is timed (50% pass mark). Practice Mode unlocks with a Season Pass.
                 </p>
               </div>
+
+              <button
+                type="button"
+                disabled={startingAttempt}
+                onClick={() => void handleStartAttempt('TUTOR')}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface-alt px-4 text-[0.875rem] font-semibold text-text hover:bg-surface disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <BookCheck
+                  className="h-5 w-5 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>Start Practice Mode</span>
+              </button>
             </div>
 
-            <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+            {mocksLoading && (
+              <div className="mt-4 space-y-3" aria-label="Loading mock exams">
+                <div className="h-24 rounded-md bg-surface-alt" />
+                <div className="h-24 rounded-md bg-surface-alt" />
+              </div>
+            )}
+
+            {!mocksLoading && mocksError !== null && (
+              <div
+                role="alert"
+                className="mt-4 space-y-3 rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-4 text-[0.875rem] text-danger"
+              >
+                <p>{mocksError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadMocks()}
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-danger bg-surface px-4 font-semibold text-danger hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <RefreshCw className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            )}
+
+            {!mocksLoading && mocksError === null && mocks.length === 0 && (
+              <p className="mt-4 rounded-md border border-border bg-surface-alt p-4 text-[0.875rem] text-muted">
+                No published mock exams are available for this department yet. Please check back
+                soon.
+              </p>
+            )}
+
+            {!mocksLoading && mocksError === null && mocks.length > 0 && (
+              <ul className="mt-4 space-y-3">
+                {mocks.map((mock) => (
+                  <li key={mock.id} className="rounded-md border border-border bg-surface-alt p-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <h3 className="text-[1.125rem] font-semibold text-text">{mock.title}</h3>
+                        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.875rem] text-muted">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                            <span>{mock.durationMinutes} min</span>
+                          </span>
+                          <span>{mock.questionCount} questions</span>
+                          <span>
+                            {mock.isFreeEligible ? 'Free exam eligible' : 'Season Pass exam'}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <button
+                          type="button"
+                          disabled={startingAttempt}
+                          onClick={() => void handleStartAttempt('TIMED', mock.id)}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          <Play
+                            className="h-4 w-4 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>Start Exam Mode</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={startingAttempt}
+                          onClick={() => void handleStartAttempt('TUTOR', mock.id)}
+                          className="inline-flex min-h-[48px] items-center justify-center rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          Practice Mode
+                        </button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-5 flex flex-col gap-3 border-t border-border pt-4 sm:flex-row">
               <button
                 type="button"
                 onClick={() => navigate('help')}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface-alt px-4 text-[0.875rem] font-semibold text-text hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <HelpCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>Read How to Use &amp; FAQ</span>
@@ -294,7 +539,7 @@ export function App(): React.JSX.Element {
                 href={telegramUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>Message @{telegramHandle} on Telegram</span>

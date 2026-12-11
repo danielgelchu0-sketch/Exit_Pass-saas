@@ -59,7 +59,7 @@
 
 ## Phase P3: Timed CBT Exam Engine & Free-Tier Paywall (Prerequisites: P1, P2)
 
-- [ ] **P3-01 Mock Exam, Practice Mode & 2-Free-Mock Paywall Gate**
+- [x] **P3-01 Mock Exam, Practice Mode & 2-Free-Mock Paywall Gate**
   - **Goal:** Implement `GET /v1/exams/mocks` and `POST /v1/exams/attempts` supporting both `TIMED` (Exam Mode) and `TUTOR` (Practice Mode, optionally filtered by `blueprintModuleId` + `questionLimit` for Topic Practice). Enforce `BR-004`: free users get 2 full timed mocks lifetime; 3rd mock or Practice Mode/Topic Practice requires an `ACTIVE` Season Pass (`403 ENTITLEMENT_REQUIRED` translated in UI to plain English).
   - **Satisfies:** `FR-004`, `FR-005`, `BR-004`
   - **Acceptance Criteria:** 3rd free timed mock or unpaid Practice Mode attempt returns `403 ENTITLEMENT_REQUIRED`, and the UI displays the plain-English Season Pass upgrade card (never showing raw `403 ENTITLEMENT_REQUIRED` to users).

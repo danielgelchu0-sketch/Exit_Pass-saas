@@ -12,6 +12,8 @@ import { createPrismaCatalogRepository } from './catalog/catalog-repository.ts';
 import { createCatalogService } from './catalog/catalog-service.ts';
 import { loadApiConfig } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
+import { createPrismaExamRepository } from './exams/exam-repository.ts';
+import { createExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
 import { createPrismaProfileRepository } from './profile/profile-repository.ts';
 import { createProfileService } from './profile/profile-service.ts';
@@ -73,6 +75,11 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: profileRepository,
     logger,
   });
+  const examRepository = createPrismaExamRepository(prisma);
+  const examService = createExamService({
+    repository: examRepository,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -84,6 +91,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     tokenService,
     catalogService,
     profileService,
+    examService,
   });
 
   await app.listen({ port: config.port, host: config.host });

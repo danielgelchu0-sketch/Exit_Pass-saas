@@ -50,20 +50,59 @@ export interface UpdateProfilePayload {
   readonly dataSaverPref?: boolean | undefined;
 }
 
-export type ErrorContext = 'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'general';
+export type ExamAttemptMode = 'TIMED' | 'TUTOR';
+
+export interface MockExamItem {
+  readonly id: string;
+  readonly disciplineId: string;
+  readonly blueprintId: string;
+  readonly title: string;
+  readonly isFreeEligible: boolean;
+  readonly durationMinutes: number;
+  readonly questionCount: number;
+}
+
+export interface ListMocksResponse {
+  readonly mocks: readonly MockExamItem[];
+  readonly freeMocksRemaining: number;
+  readonly hasActivePass: boolean;
+}
+
+export interface StartAttemptPayload {
+  readonly mode: ExamAttemptMode;
+  readonly mockExamId?: string | undefined;
+  readonly blueprintModuleId?: string | undefined;
+  readonly questionLimit?: number | undefined;
+}
+
+export interface StartAttemptResponse {
+  readonly attemptId: string;
+  readonly startedAt: string;
+  readonly expiresAt: string | null;
+  readonly mode: ExamAttemptMode;
+}
+
+export type ErrorContext =
+  'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'general';
 
 export class ClientRequestError extends Error {
   public readonly status: number | undefined;
+  public readonly code: string | undefined;
   public readonly userMessage: string;
   public readonly requiresReauth: boolean;
 
   public constructor(
     userMessage: string,
-    options?: { status?: number | undefined; requiresReauth?: boolean | undefined },
+    options?: {
+      status?: number | undefined;
+      code?: string | undefined;
+      requiresReauth?: boolean | undefined;
+    },
   ) {
     super(userMessage);
     this.name = 'ClientRequestError';
     this.status = options?.status;
+    this.code = options?.code;
     this.userMessage = userMessage;
     this.requiresReauth = options?.requiresReauth ?? false;
   }
@@ -144,6 +183,8 @@ export interface ExitPassApiClient {
   listDisciplines(launchedOnly?: boolean): Promise<readonly DisciplineItem[]>;
   listInstitutions(type?: InstitutionType): Promise<readonly InstitutionItem[]>;
   updateProfile(accessToken: string, payload: UpdateProfilePayload): Promise<LearnerUser>;
+  listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse>;
+  startAttempt(accessToken: string, payload: StartAttemptPayload): Promise<StartAttemptResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -194,6 +235,7 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
       const message = toPlainEnglishErrorMessage(response.status, errorCode, context);
       throw new ClientRequestError(message, {
         status: response.status,
+        code: errorCode,
         requiresReauth: response.status === 401 && context !== 'otp-verify',
       });
     }
@@ -304,6 +346,39 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         'profile',
       );
       return data.user;
+    },
+
+    async listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse> {
+      const qs =
+        disciplineId !== undefined ? `?disciplineId=${encodeURIComponent(disciplineId)}` : '';
+      return requestJson<ListMocksResponse>(
+        `/v1/exams/mocks${qs}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'exam',
+      );
+    },
+
+    async startAttempt(
+      accessToken: string,
+      payload: StartAttemptPayload,
+    ): Promise<StartAttemptResponse> {
+      return requestJson<StartAttemptResponse>(
+        '/v1/exams/attempts',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify(payload),
+        },
+        'exam',
+      );
     },
   };
 }
