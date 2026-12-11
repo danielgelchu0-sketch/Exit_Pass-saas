@@ -10,6 +10,10 @@
     "test": "node --test --experimental-strip-types 'src/**/*.test.ts'"
   },
   "devDependencies": {
+    "@types/katex": "^0.16.8",
     "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "katex": "^0.19.1"
   }
 }

@@ -50,7 +50,7 @@
   - **Goal:** Implement content repository supporting `Question`, `QuestionOption`, `Explanation` (with optional `amharicConceptNotes`), provenance/licence status (`ORIGINAL_OWNED` / `LICENSED_PARTNER`), `versionNumber` increments, and direct `ADMIN` publish (`DRAFT` → `PUBLISHED`) without multi-role peer-review gates.
   - **Satisfies:** `FR-024`
   - **Acceptance Criteria:** Only `PUBLISHED` items with verified `licenceStatus` reach learners; edits do not mutate historical `AttemptResponse` snapshots.
-- [ ] **P2-03 Pre-Rendered KaTeX Pipeline**
+- [x] **P2-03 Pre-Rendered KaTeX Pipeline**
   - **Goal:** Pre-render KaTeX math in stems/options/rationales during save/publish into static HTML so client math renders with zero layout shift.
   - **Satisfies:** `NFR-001`, `NFR-002`, `NFR-009`, `NFR-010`
   - **Acceptance Criteria:** Published math stems render with `CLS = 0` on 360px viewport and scroll cleanly inside math containers.

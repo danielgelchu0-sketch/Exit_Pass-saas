@@ -2,6 +2,7 @@
 @import '@fontsource/inter/latin-600.css';
 @import '@fontsource/noto-sans-ethiopic/ethiopic-400.css';
 @import '@fontsource/noto-sans-ethiopic/ethiopic-600.css';
+@import 'katex/dist/katex.min.css';
 @import './tokens.css';
 @tailwind base;
 @tailwind components;
@@ -21,4 +22,37 @@ html {
 [lang='am'] * {
   font-family: var(--ep-font-ethiopic);
   line-height: var(--ep-leading-amharic);
+}
+
+/* Pre-rendered KaTeX & table horizontal scroll containment for 360px viewports (docs/02 §5.3). */
+.ep-rendered-content {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.ep-rendered-content p + p {
+  margin-top: 0.75rem;
+}
+
+.ep-math-inline {
+  font-size: var(--ep-math-inline-size);
+}
+
+.ep-math-block {
+  font-size: var(--ep-math-display-size);
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  padding-block: 0.5rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ep-math-block .katex-display {
+  margin: 0;
+}
+
+.ep-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }

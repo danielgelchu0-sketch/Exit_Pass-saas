@@ -100,6 +100,7 @@ function createInMemoryQuestionDb() {
           authorId: string;
           versionNumber: number;
           stemMarkdown: string;
+          stemRenderedHtml?: string | null;
           mediaObjectKey: string | null;
           mediaAltText: string | null;
           provenanceNote: string;
@@ -111,12 +112,14 @@ function createInMemoryQuestionDb() {
               optionIndex: number;
               label: string;
               bodyMarkdown: string;
+              bodyRenderedHtml?: string | null;
               isCorrect: boolean;
             }>;
           };
           explanation: {
             create: {
               rationaleMarkdown: string;
+              rationaleHtml?: string | null;
               amharicConceptNotes: string | null;
               reviewStatus: ReviewStatus;
               amharicReviewStatus: ReviewStatus;
@@ -133,7 +136,7 @@ function createInMemoryQuestionDb() {
           authorId: args.data.authorId,
           versionNumber: args.data.versionNumber,
           stemMarkdown: args.data.stemMarkdown,
-          stemRenderedHtml: null,
+          stemRenderedHtml: args.data.stemRenderedHtml ?? null,
           mediaObjectKey: args.data.mediaObjectKey,
           mediaAltText: args.data.mediaAltText,
           provenanceNote: args.data.provenanceNote,
@@ -151,7 +154,7 @@ function createInMemoryQuestionDb() {
             optionIndex: opt.optionIndex,
             label: opt.label,
             bodyMarkdown: opt.bodyMarkdown,
-            bodyRenderedHtml: null,
+            bodyRenderedHtml: opt.bodyRenderedHtml ?? null,
             isCorrect: opt.isCorrect,
           });
         }
@@ -159,7 +162,7 @@ function createInMemoryQuestionDb() {
           id: randomUUID(),
           questionId: id,
           rationaleMarkdown: args.data.explanation.create.rationaleMarkdown,
-          rationaleHtml: null,
+          rationaleHtml: args.data.explanation.create.rationaleHtml ?? null,
           amharicConceptNotes: args.data.explanation.create.amharicConceptNotes,
           reviewStatus: args.data.explanation.create.reviewStatus,
           amharicReviewStatus: args.data.explanation.create.amharicReviewStatus,
@@ -182,7 +185,12 @@ function createInMemoryQuestionDb() {
     questionOption: {
       async update(args: {
         where: { id: string };
-        data: { label: string; bodyMarkdown: string; isCorrect: boolean };
+        data: {
+          label: string;
+          bodyMarkdown: string;
+          bodyRenderedHtml?: string | null;
+          isCorrect: boolean;
+        };
       }) {
         const idx = options.findIndex((o) => o.id === args.where.id);
         const cur = options[idx];
@@ -196,12 +204,13 @@ function createInMemoryQuestionDb() {
           optionIndex: number;
           label: string;
           bodyMarkdown: string;
+          bodyRenderedHtml?: string | null;
           isCorrect: boolean;
         };
       }) {
         const created: StoredOption = {
           id: randomUUID(),
-          bodyRenderedHtml: null,
+          bodyRenderedHtml: args.data.bodyRenderedHtml ?? null,
           ...args.data,
         };
         options.push(created);
@@ -472,6 +481,59 @@ test('QuestionRepository increments versionNumber on edit without mutating histo
     0,
   );
   assert.ok(db.auditLogs.length >= 3);
+});
+
+test('QuestionRepository pre-renders KaTeX HTML on create/update and rejects malformed TeX', async () => {
+  const db = createInMemoryQuestionDb();
+  const repo = createPrismaQuestionRepository(db.prisma);
+  const t0 = new Date('2026-12-11T10:00:00Z');
+
+  const created = await repo.createQuestion({
+    authorId: ADMIN_ID,
+    disciplineId: DISCIPLINE_ID,
+    blueprintModuleId: MODULE_ID,
+    stemMarkdown: 'Evaluate $$\\int_0^1 x^2\\,dx$$.',
+    mediaObjectKey: null,
+    mediaAltText: null,
+    provenanceNote: 'Original SME math item',
+    licenceStatus: 'ORIGINAL_OWNED',
+    options: [
+      { optionIndex: 0, label: 'A', bodyMarkdown: '$\\frac{1}{3}$', isCorrect: true },
+      { optionIndex: 1, label: 'B', bodyMarkdown: '$\\frac{1}{2}$', isCorrect: false },
+    ],
+    explanation: {
+      rationaleMarkdown: 'The antiderivative is $\\frac{x^3}{3}$.',
+      amharicConceptNotes: null,
+    },
+    publishNow: true,
+    now: t0,
+  });
+
+  assert.ok(created.stemRenderedHtml?.includes('<div class="ep-math-block">'));
+  assert.ok(created.stemRenderedHtml?.includes('class="katex"'));
+  assert.ok(created.options[0]?.bodyRenderedHtml?.includes('<span class="ep-math-inline">'));
+  assert.ok(created.explanation?.rationaleHtml?.includes('class="katex"'));
+
+  const updated = await repo.updateQuestion({
+    questionId: created.id,
+    actorUserId: ADMIN_ID,
+    stemMarkdown: 'Evaluate $2x$ at $x=3$.',
+    now: new Date('2026-12-11T10:05:00Z'),
+  });
+  assert.equal(updated.versionNumber, 2);
+  assert.ok(updated.stemRenderedHtml?.includes('<span class="ep-math-inline">'));
+  assert.equal(updated.stemRenderedHtml?.includes('ep-math-block'), false);
+
+  await assert.rejects(
+    async () =>
+      repo.updateQuestion({
+        questionId: created.id,
+        actorUserId: ADMIN_ID,
+        stemMarkdown: 'Broken $x + \\frac{1$',
+        now: new Date('2026-12-11T10:10:00Z'),
+      }),
+    (err: unknown) => err instanceof AppError && err.code === 'VALIDATION_ERROR',
+  );
 });
 
 test('QuestionRepository rejects module from different discipline', async () => {

@@ -1,6 +1,9 @@
 import type { LicenceStatus, Prisma, PrismaClient, ReviewStatus } from '@prisma/client';
 import {
+  ContentSchemaValidationError,
   isVerifiedLicenceStatus,
+  renderKatexMarkdown,
+  renderQuestionContentHtml,
   type ValidatedQuestionExplanationInput,
   type ValidatedQuestionOptionInput,
 } from '@exit-pass/content-schema';
@@ -227,10 +230,22 @@ function toLearnerQuestionItem(
   };
 }
 
+function runKatexPreRender<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (err: unknown) {
+    if (err instanceof ContentSchemaValidationError) {
+      throw new AppError('VALIDATION_ERROR', err.message, { issues: err.issues });
+    }
+    throw err;
+  }
+}
+
 /**
  * Prisma-backed content repository supporting single-operator Question/Option/Explanation
- * authoring, version increments without mutating historical AttemptResponse snapshots,
- * direct ADMIN publish, and strict PUBLISHED + verified-licence learner queries.
+ * authoring, KaTeX HTML pre-rendering on save/publish, version increments without mutating
+ * historical AttemptResponse snapshots, direct ADMIN publish, and strict PUBLISHED +
+ * verified-licence learner queries.
  */
 export function createPrismaQuestionRepository(
   prisma: Pick<PrismaClient, '$transaction' | 'question'>,
@@ -243,6 +258,14 @@ export function createPrismaQuestionRepository(
           'Cannot publish a question without verified ORIGINAL_OWNED or LICENSED_PARTNER licenceStatus',
         );
       }
+
+      const rendered = runKatexPreRender(() =>
+        renderQuestionContentHtml({
+          stemMarkdown: input.stemMarkdown,
+          options: input.options,
+          rationaleMarkdown: input.explanation.rationaleMarkdown,
+        }),
+      );
 
       return prisma.$transaction(async (tx) => {
         const mod = await tx.blueprintModule.findUnique({
@@ -269,6 +292,7 @@ export function createPrismaQuestionRepository(
             authorId: input.authorId,
             versionNumber: 1,
             stemMarkdown: input.stemMarkdown,
+            stemRenderedHtml: rendered.stemRenderedHtml,
             mediaObjectKey: input.mediaObjectKey,
             mediaAltText: input.mediaAltText,
             provenanceNote: input.provenanceNote,
@@ -280,12 +304,14 @@ export function createPrismaQuestionRepository(
                 optionIndex: opt.optionIndex,
                 label: opt.label,
                 bodyMarkdown: opt.bodyMarkdown,
+                bodyRenderedHtml: rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
                 isCorrect: opt.isCorrect,
               })),
             },
             explanation: {
               create: {
                 rationaleMarkdown: input.explanation.rationaleMarkdown,
+                rationaleHtml: rendered.rationaleHtml,
                 amharicConceptNotes: input.explanation.amharicConceptNotes,
                 reviewStatus,
                 amharicReviewStatus:
@@ -356,6 +382,47 @@ export function createPrismaQuestionRepository(
         const nextReviewStatus: ReviewStatus = shouldDemote ? 'DRAFT' : existing.reviewStatus;
         const nextPublishedAt = shouldDemote ? null : existing.publishedAt;
 
+        const nextStemRenderedHtml =
+          input.stemMarkdown !== undefined
+            ? runKatexPreRender(() =>
+                renderKatexMarkdown(input.stemMarkdown as string, {
+                  path: 'question.stemMarkdown',
+                }),
+              )
+            : undefined;
+
+        const nextOptionHtmlByIndex =
+          input.options !== undefined
+            ? runKatexPreRender(() => {
+                const map = new Map<number, string>();
+                const opts = input.options ?? [];
+                for (let i = 0; i < opts.length; i += 1) {
+                  const opt = opts[i];
+                  if (opt === undefined) continue;
+                  map.set(
+                    opt.optionIndex,
+                    renderKatexMarkdown(opt.bodyMarkdown, {
+                      path: `question.options[${i}].bodyMarkdown`,
+                      inlineContainer: true,
+                    }),
+                  );
+                }
+                return map;
+              })
+            : undefined;
+
+        const nextRationaleHtml =
+          input.explanation !== undefined
+            ? runKatexPreRender(() =>
+                renderKatexMarkdown(
+                  (input.explanation as ValidatedQuestionExplanationInput).rationaleMarkdown,
+                  {
+                    path: 'question.explanation.rationaleMarkdown',
+                  },
+                ),
+              )
+            : undefined;
+
         if (input.options !== undefined) {
           const existingByIndex = new Map(existing.options.map((opt) => [opt.optionIndex, opt]));
           const incomingIndexes = new Set(input.options.map((opt) => opt.optionIndex));
@@ -380,6 +447,7 @@ export function createPrismaQuestionRepository(
           }
 
           for (const opt of input.options) {
+            const bodyRenderedHtml = nextOptionHtmlByIndex?.get(opt.optionIndex) ?? null;
             const matched = existingByIndex.get(opt.optionIndex);
             if (matched !== undefined) {
               await tx.questionOption.update({
@@ -387,6 +455,7 @@ export function createPrismaQuestionRepository(
                 data: {
                   label: opt.label,
                   bodyMarkdown: opt.bodyMarkdown,
+                  bodyRenderedHtml,
                   isCorrect: opt.isCorrect,
                 },
               });
@@ -397,6 +466,7 @@ export function createPrismaQuestionRepository(
                   optionIndex: opt.optionIndex,
                   label: opt.label,
                   bodyMarkdown: opt.bodyMarkdown,
+                  bodyRenderedHtml,
                   isCorrect: opt.isCorrect,
                 },
               });
@@ -410,6 +480,7 @@ export function createPrismaQuestionRepository(
               where: { id: existing.explanation.id },
               data: {
                 rationaleMarkdown: input.explanation.rationaleMarkdown,
+                rationaleHtml: nextRationaleHtml ?? null,
                 amharicConceptNotes: input.explanation.amharicConceptNotes,
                 reviewStatus: nextReviewStatus,
                 amharicReviewStatus:
@@ -421,6 +492,7 @@ export function createPrismaQuestionRepository(
               data: {
                 questionId: existing.id,
                 rationaleMarkdown: input.explanation.rationaleMarkdown,
+                rationaleHtml: nextRationaleHtml ?? null,
                 amharicConceptNotes: input.explanation.amharicConceptNotes,
                 reviewStatus: nextReviewStatus,
                 amharicReviewStatus:
@@ -446,6 +518,9 @@ export function createPrismaQuestionRepository(
               ? { blueprintModuleId: input.blueprintModuleId }
               : {}),
             ...(input.stemMarkdown !== undefined ? { stemMarkdown: input.stemMarkdown } : {}),
+            ...(nextStemRenderedHtml !== undefined
+              ? { stemRenderedHtml: nextStemRenderedHtml }
+              : {}),
             ...(input.mediaObjectKey !== undefined ? { mediaObjectKey: input.mediaObjectKey } : {}),
             ...(input.mediaAltText !== undefined ? { mediaAltText: input.mediaAltText } : {}),
             ...(input.provenanceNote !== undefined ? { provenanceNote: input.provenanceNote } : {}),
@@ -502,18 +577,55 @@ export function createPrismaQuestionRepository(
         }
 
         const beforeRecord = toAdminQuestionRecord(existing);
+        const existingExplanation = existing.explanation;
+        const backfilledStemHtml =
+          existing.stemRenderedHtml ??
+          runKatexPreRender(() =>
+            renderKatexMarkdown(existing.stemMarkdown, { path: 'question.stemMarkdown' }),
+          );
+        const backfilledRationaleHtml =
+          existingExplanation.rationaleHtml ??
+          runKatexPreRender(() =>
+            renderKatexMarkdown(existingExplanation.rationaleMarkdown, {
+              path: 'question.explanation.rationaleMarkdown',
+            }),
+          );
+
+        for (let i = 0; i < existing.options.length; i += 1) {
+          const opt = existing.options[i];
+          if (opt !== undefined && opt.bodyRenderedHtml === null) {
+            const renderedOptHtml = runKatexPreRender(() =>
+              renderKatexMarkdown(opt.bodyMarkdown, {
+                path: `question.options[${i}].bodyMarkdown`,
+                inlineContainer: true,
+              }),
+            );
+            await tx.questionOption.update({
+              where: { id: opt.id },
+              data: {
+                label: opt.label,
+                bodyMarkdown: opt.bodyMarkdown,
+                bodyRenderedHtml: renderedOptHtml,
+                isCorrect: opt.isCorrect,
+              },
+            });
+          }
+        }
+
         await tx.explanation.update({
-          where: { id: existing.explanation.id },
+          where: { id: existingExplanation.id },
           data: {
+            rationaleHtml: backfilledRationaleHtml,
             reviewStatus: 'PUBLISHED',
             amharicReviewStatus:
-              existing.explanation.amharicConceptNotes !== null ? 'PUBLISHED' : 'DRAFT',
+              existingExplanation.amharicConceptNotes !== null ? 'PUBLISHED' : 'DRAFT',
           },
         });
 
         const published = await tx.question.update({
           where: { id: existing.id },
           data: {
+            stemRenderedHtml: backfilledStemHtml,
             reviewStatus: 'PUBLISHED',
             publishedAt: input.now,
           },

@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
+  renderQuestionContentHtml,
   validateSeedCatalogBundle,
   type ValidatedSeedCatalogBundle,
 } from '@exit-pass/content-schema';
@@ -238,12 +239,19 @@ export async function seedCatalogBundle(
             throw new Error(`Missing module ${q.moduleCode} in blueprint`);
           }
 
+          const rendered = renderQuestionContentHtml({
+            stemMarkdown: q.stemMarkdown,
+            options: q.options,
+            rationaleMarkdown: q.explanation.rationaleMarkdown,
+          });
+
           const createdQuestion = await tx.question.create({
             data: {
               disciplineId,
               blueprintModuleId,
               authorId: operatorUser.id,
               stemMarkdown: q.stemMarkdown,
+              stemRenderedHtml: rendered.stemRenderedHtml,
               provenanceNote: q.provenanceNote,
               licenceStatus: q.licenceStatus,
               reviewStatus: q.reviewStatus,
@@ -253,12 +261,14 @@ export async function seedCatalogBundle(
                   optionIndex: opt.optionIndex,
                   label: opt.label,
                   bodyMarkdown: opt.bodyMarkdown,
+                  bodyRenderedHtml: rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
                   isCorrect: opt.isCorrect,
                 })),
               },
               explanation: {
                 create: {
                   rationaleMarkdown: q.explanation.rationaleMarkdown,
+                  rationaleHtml: rendered.rationaleHtml,
                   amharicConceptNotes: q.explanation.amharicConceptNotes,
                   reviewStatus: q.reviewStatus,
                   amharicReviewStatus:
