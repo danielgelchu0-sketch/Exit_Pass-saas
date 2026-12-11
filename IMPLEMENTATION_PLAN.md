@@ -21,7 +21,7 @@
 
 ## Phase P1: Identity, Auth & Learner Profile (Prerequisites: P0)
 
-- [ ] **P1-01 Phone Normalization & OTP Challenge Service**
+- [x] **P1-01 Phone Normalization & OTP Challenge Service**
   - **Goal:** Implement `POST /v1/auth/otp/request` with Ethiopian E.164 normalization (`+2519...`/`+2517...`), consent capture, hashed expiring `OtpChallenge`, 60s resend cooldown, and provider-agnostic `SmsGateway` adapter (mock adapter locally until `OQ-05` key is supplied).
   - **Satisfies:** `FR-001`
   - **Acceptance Criteria:** Raw OTP is hashed before DB insert and never logged; invalid phone formats reject `400`; 60s cooldown enforced.

@@ -1,5 +1,8 @@
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+export type SmsProvider = 'mock';
+
+const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
 
 export interface ApiConfig {
   readonly databaseUrl: string;
@@ -9,6 +12,10 @@ export interface ApiConfig {
   readonly logLevel: LogLevel;
   readonly corsAllowedOrigins: readonly string[];
   readonly cspConnectSrc: readonly string[];
+  readonly otpTtlSec: number;
+  readonly otpCooldownSec: number;
+  readonly otpHashPepper: string;
+  readonly smsProvider: SmsProvider;
 }
 
 const VALID_NODE_ENVS: ReadonlySet<string> = new Set(['development', 'test', 'production']);
@@ -82,6 +89,48 @@ function parseOriginList(raw: string | undefined, varName: string): readonly str
   return origins;
 }
 
+function parsePositiveInt(
+  raw: string | undefined,
+  defaultValue: number,
+  varName: string,
+  min: number,
+  max: number,
+): number {
+  if (raw === undefined || raw.trim().length === 0) {
+    return defaultValue;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid ${varName}: "${raw}"`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${varName} out of range (${min}-${max}): "${raw}"`);
+  }
+  return value;
+}
+
+function parseOtpHashPepper(raw: string | undefined, nodeEnv: NodeEnv): string {
+  const trimmed = raw?.trim();
+  if (trimmed !== undefined && trimmed.length > 0) {
+    return trimmed;
+  }
+  if (nodeEnv === 'production') {
+    throw new Error('OTP_HASH_PEPPER is required in production');
+  }
+  return DEV_ONLY_OTP_PEPPER;
+}
+
+function parseSmsProvider(raw: string | undefined): SmsProvider {
+  const value = raw?.trim().toLowerCase() || 'mock';
+  if (value !== 'mock') {
+    throw new Error(
+      `Unsupported SMS_PROVIDER "${raw}": only "mock" is available until OQ-05 live provider is provisioned`,
+    );
+  }
+  return value;
+}
+
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const rawEnv = env['NODE_ENV']?.trim() || 'development';
   if (!VALID_NODE_ENVS.has(rawEnv)) {
@@ -113,5 +162,9 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     logLevel,
     corsAllowedOrigins,
     cspConnectSrc: parseOriginList(env['CSP_CONNECT_SRC'], 'CSP_CONNECT_SRC'),
+    otpTtlSec: parsePositiveInt(env['OTP_TTL_SEC'], 300, 'OTP_TTL_SEC', 60, 1800),
+    otpCooldownSec: parsePositiveInt(env['OTP_COOLDOWN_SEC'], 60, 'OTP_COOLDOWN_SEC', 10, 600),
+    otpHashPepper: parseOtpHashPepper(env['OTP_HASH_PEPPER'], nodeEnv),
+    smsProvider: parseSmsProvider(env['SMS_PROVIDER']),
   };
 }

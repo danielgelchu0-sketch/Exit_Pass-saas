@@ -9,6 +9,8 @@ import Fastify, {
 } from 'fastify';
 import type { Logger } from 'pino';
 import { AppError, toErrorEnvelope } from '@exit-pass/shared';
+import { registerOtpRoutes } from './auth/otp-routes.ts';
+import type { OtpChallengeService } from './auth/otp-service.ts';
 import type { ApiConfig } from './config.ts';
 import type { DatabaseHealthCheck } from './db.ts';
 import { createLogger } from './observability/logger.ts';
@@ -18,7 +20,8 @@ export type ApiAppInstance = FastifyInstance<Server, IncomingMessage, ServerResp
 export interface BuildAppDeps {
   readonly config: ApiConfig;
   readonly checkDbHealth: DatabaseHealthCheck;
-  readonly logger?: Logger;
+  readonly logger?: Logger | undefined;
+  readonly otpService?: OtpChallengeService | undefined;
 }
 
 export interface HealthResponse {
@@ -88,6 +91,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
       reply: FastifyReply,
     ): Promise<void> => {
       if (error instanceof AppError) {
+        const retryAfterSec = error.details?.['retryAfterSec'];
+        if (error.statusCode === 429 && typeof retryAfterSec === 'number') {
+          void reply.header('Retry-After', String(retryAfterSec));
+        }
         await reply.code(error.statusCode).send(toErrorEnvelope(error));
         return;
       }
@@ -136,6 +143,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
       return payload;
     },
   );
+
+  if (deps.otpService !== undefined) {
+    registerOtpRoutes(app, deps.otpService);
+  }
 
   return app;
 }

@@ -13,6 +13,10 @@ test('loadApiConfig parses valid environment and applies safe defaults', () => {
   assert.equal(cfg.logLevel, 'info');
   assert.deepEqual(cfg.corsAllowedOrigins, ['http://localhost:5173']);
   assert.deepEqual(cfg.cspConnectSrc, []);
+  assert.equal(cfg.otpTtlSec, 300);
+  assert.equal(cfg.otpCooldownSec, 60);
+  assert.equal(cfg.smsProvider, 'mock');
+  assert.ok(cfg.otpHashPepper.length > 0);
 });
 
 test('loadApiConfig normalizes CORS and CSP origins and respects explicit port', () => {
@@ -24,6 +28,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
     LOG_LEVEL: 'warn',
     CORS_ALLOWED_ORIGINS: 'https://exitpass.et/, https://admin.exitpass.et',
     CSP_CONNECT_SRC: 'https://api.exitpass.et',
+    OTP_HASH_PEPPER: 'prod_pepper_secret_value',
+    OTP_TTL_SEC: '240',
+    OTP_COOLDOWN_SEC: '90',
   });
 
   assert.equal(cfg.port, 8080);
@@ -32,6 +39,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
   assert.equal(cfg.logLevel, 'warn');
   assert.deepEqual(cfg.corsAllowedOrigins, ['https://exitpass.et', 'https://admin.exitpass.et']);
   assert.deepEqual(cfg.cspConnectSrc, ['https://api.exitpass.et']);
+  assert.equal(cfg.otpHashPepper, 'prod_pepper_secret_value');
+  assert.equal(cfg.otpTtlSec, 240);
+  assert.equal(cfg.otpCooldownSec, 90);
 });
 
 test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omission', () => {
@@ -60,5 +70,30 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
         NODE_ENV: 'production',
       }),
     /CORS_ALLOWED_ORIGINS is required in production/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        NODE_ENV: 'production',
+        CORS_ALLOWED_ORIGINS: 'https://exitpass.et',
+      }),
+    /OTP_HASH_PEPPER is required in production/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        SMS_PROVIDER: 'afromessage',
+      }),
+    /Unsupported SMS_PROVIDER/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        OTP_TTL_SEC: '10',
+      }),
+    /OTP_TTL_SEC out of range/,
   );
 });

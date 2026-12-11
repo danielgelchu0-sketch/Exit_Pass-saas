@@ -1,8 +1,12 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp, type ApiAppInstance } from './app.ts';
+import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
+import { createOtpChallengeService } from './auth/otp-service.ts';
+import { createMockSmsGateway } from './auth/sms-gateway.ts';
 import { loadApiConfig } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
+import { createLogger } from './observability/logger.ts';
 
 export const PACKAGE_NAME = 'api' as const;
 
@@ -21,9 +25,22 @@ export async function startApiServer(): Promise<StartedApiServer> {
   const prisma = createPrismaClient(config.databaseUrl);
   await prisma.$connect();
 
+  const logger = createLogger(undefined, config.logLevel);
+  const smsGateway = createMockSmsGateway({ logger });
+  const otpService = createOtpChallengeService({
+    repository: createPrismaOtpChallengeRepository(prisma),
+    smsGateway,
+    otpHashPepper: config.otpHashPepper,
+    otpTtlSec: config.otpTtlSec,
+    resendCooldownSec: config.otpCooldownSec,
+    logger,
+  });
+
   const app = await buildApp({
     config,
     checkDbHealth: createDatabaseHealthCheck(prisma),
+    logger,
+    otpService,
   });
 
   await app.listen({ port: config.port, host: config.host });
