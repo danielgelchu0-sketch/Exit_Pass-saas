@@ -21,6 +21,15 @@ test('toPlainEnglishErrorMessage translates internal error codes without leaking
 
   const networkTimeout = toPlainEnglishErrorMessage(undefined);
   assert.equal(networkTimeout, 'Connection is slow. Please try again.');
+
+  const lockedMsg = toPlainEnglishErrorMessage(409, 'ATTEMPT_LOCKED', 'exam');
+  assert.ok(lockedMsg.includes('time has ended'));
+  assert.equal(lockedMsg.includes('ATTEMPT_LOCKED'), false);
+  assert.equal(lockedMsg.includes('409'), false);
+
+  const notSubmittedMsg = toPlainEnglishErrorMessage(409, 'NOT_SUBMITTED', 'exam');
+  assert.ok(notSubmittedMsg.includes('still in progress'));
+  assert.equal(notSubmittedMsg.includes('NOT_SUBMITTED'), false);
 });
 
 test('createApiClient calls catalog and profile endpoints and maps errors to ClientRequestError', async () => {
@@ -146,4 +155,150 @@ test('createApiClient calls catalog and profile endpoints and maps errors to Cli
   assert.equal(calls[1]?.auth, 'Bearer jwt-token');
   assert.equal(calls[2]?.url, 'https://api.example.test/v1/exams/mocks?disciplineId=disc-1');
   assert.equal(calls[3]?.method, 'POST');
+});
+
+test('createApiClient handles exam items, TUTOR response feedback, submit, result, and 409 ATTEMPT_LOCKED', async () => {
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+
+    if (url.endsWith('/v1/exams/attempts/att-1/items?offset=0&limit=50')) {
+      return new Response(
+        JSON.stringify({
+          attemptId: 'att-1',
+          mode: 'TUTOR',
+          status: 'IN_PROGRESS',
+          totalCount: 1,
+          offset: 0,
+          limit: 50,
+          items: [
+            {
+              questionId: 'q-1',
+              sortOrder: 1,
+              blueprintModuleId: 'mod-1',
+              versionNumber: 1,
+              stemMarkdown: '2 + 2 = ?',
+              stemRenderedHtml: null,
+              mediaObjectKey: null,
+              mediaAltText: null,
+              selectedOptionId: null,
+              isFlagged: false,
+              options: [],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/exams/attempts/att-1/responses') && init?.method === 'PUT') {
+      return new Response(
+        JSON.stringify({
+          savedCount: 1,
+          serverTime: '2026-12-11T10:05:00.000Z',
+          feedback: [
+            {
+              questionId: 'q-1',
+              selectedOptionId: 'opt-b',
+              isCorrect: true,
+              correctOptionId: 'opt-b',
+              explanation: {
+                rationaleMarkdown: '2 + 2 equals 4.',
+                rationaleHtml: null,
+                amharicConceptNotes: null,
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/exams/attempts/att-locked/responses')) {
+      return new Response(
+        JSON.stringify({
+          error: { code: 'ATTEMPT_LOCKED', message: 'Attempt expired' },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/exams/attempts/att-1/submit') && init?.method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          attemptId: 'att-1',
+          status: 'SUBMITTED',
+          scoreCorrect: 1,
+          scoreTotal: 1,
+          scorePercent: 100,
+          passMarkPercent: 50,
+          passed: true,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/exams/attempts/att-1/result')) {
+      return new Response(
+        JSON.stringify({
+          attempt: {
+            id: 'att-1',
+            mode: 'TUTOR',
+            status: 'SUBMITTED',
+            verificationStatus: 'VERIFIED_ONLINE',
+            startedAt: '2026-12-11T10:00:00.000Z',
+            expiresAt: null,
+            submittedAt: '2026-12-11T10:06:00.000Z',
+            scoreCorrect: 1,
+            scoreTotal: 1,
+            scorePercent: 100,
+          },
+          passed: true,
+          passMarkPercent: 50,
+          moduleBreakdown: [],
+          itemsWithRationales: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({}), { status: 404 });
+  };
+
+  const client = createApiClient({
+    baseUrl: 'https://api.example.test',
+    fetchFn: mockFetch,
+  });
+
+  const itemsRes = await client.getAttemptItems('jwt', 'att-1', { offset: 0, limit: 50 });
+  assert.equal(itemsRes.items.length, 1);
+  assert.equal(itemsRes.mode, 'TUTOR');
+
+  const saveRes = await client.saveAttemptResponses('jwt', 'att-1', [
+    { questionId: 'q-1', selectedOptionId: 'opt-b', isFlagged: false, timeSpentSeconds: 12 },
+  ]);
+  assert.equal(saveRes.savedCount, 1);
+  assert.equal(saveRes.feedback?.[0]?.isCorrect, true);
+
+  await assert.rejects(
+    async () => {
+      await client.saveAttemptResponses('jwt', 'att-locked', [
+        { questionId: 'q-1', selectedOptionId: 'opt-a' },
+      ]);
+    },
+    (err: unknown) => {
+      if (!(err instanceof ClientRequestError)) return false;
+      assert.equal(err.status, 409);
+      assert.equal(err.code, 'ATTEMPT_LOCKED');
+      assert.equal(err.userMessage.includes('ATTEMPT_LOCKED'), false);
+      return true;
+    },
+  );
+
+  const submitRes = await client.submitAttempt('jwt', 'att-1');
+  assert.equal(submitRes.passed, true);
+  assert.equal(submitRes.passMarkPercent, 50);
+
+  const resultRes = await client.getAttemptResult('jwt', 'att-1');
+  assert.equal(resultRes.passed, true);
+  assert.equal(resultRes.attempt.scorePercent, 100);
 });

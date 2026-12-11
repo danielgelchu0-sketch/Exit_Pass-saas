@@ -51,6 +51,7 @@ export interface UpdateProfilePayload {
 }
 
 export type ExamAttemptMode = 'TIMED' | 'TUTOR';
+export type ExamAttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'EXPIRED_SUBMITTED' | 'CANCELLED';
 
 export interface MockExamItem {
   readonly id: string;
@@ -80,6 +81,126 @@ export interface StartAttemptResponse {
   readonly startedAt: string;
   readonly expiresAt: string | null;
   readonly mode: ExamAttemptMode;
+}
+
+export interface AttemptQuestionOption {
+  readonly id: string;
+  readonly optionIndex: number;
+  readonly label: string;
+  readonly bodyMarkdown: string;
+  readonly bodyRenderedHtml: string | null;
+  readonly isCorrect?: boolean | undefined;
+}
+
+export interface AttemptQuestionExplanation {
+  readonly rationaleMarkdown: string;
+  readonly rationaleHtml: string | null;
+  readonly amharicConceptNotes: string | null;
+}
+
+export interface AttemptDeliveryItem {
+  readonly questionId: string;
+  readonly sortOrder: number;
+  readonly blueprintModuleId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly selectedOptionId: string | null;
+  readonly isFlagged: boolean;
+  readonly options: readonly AttemptQuestionOption[];
+  readonly explanation?: AttemptQuestionExplanation | null | undefined;
+}
+
+export interface GetAttemptItemsResponse {
+  readonly attemptId: string;
+  readonly mode: ExamAttemptMode;
+  readonly status: ExamAttemptStatus;
+  readonly totalCount: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly items: readonly AttemptDeliveryItem[];
+}
+
+export interface SaveResponseInput {
+  readonly questionId: string;
+  readonly selectedOptionId?: string | null | undefined;
+  readonly isFlagged?: boolean | undefined;
+  readonly timeSpentSeconds?: number | undefined;
+}
+
+export interface TutorResponseFeedback {
+  readonly questionId: string;
+  readonly selectedOptionId: string | null;
+  readonly isCorrect: boolean | null;
+  readonly correctOptionId: string | null;
+  readonly explanation: AttemptQuestionExplanation | null;
+}
+
+export interface SaveAttemptResponsesResponse {
+  readonly savedCount: number;
+  readonly serverTime: string;
+  readonly feedback?: readonly TutorResponseFeedback[] | undefined;
+}
+
+export interface SubmitAttemptResponse {
+  readonly attemptId: string;
+  readonly status: ExamAttemptStatus;
+  readonly scoreCorrect: number;
+  readonly scoreTotal: number;
+  readonly scorePercent: number;
+  readonly passMarkPercent: number;
+  readonly passed: boolean;
+}
+
+export interface ModuleBreakdownItem {
+  readonly blueprintModuleId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly totalCount: number;
+  readonly correctCount: number;
+  readonly accuracyPercent: number;
+}
+
+export interface AttemptReviewItem {
+  readonly questionId: string;
+  readonly sortOrder: number;
+  readonly blueprintModuleId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly selectedOptionId: string | null;
+  readonly correctOptionId: string | null;
+  readonly isCorrect: boolean;
+  readonly isFlagged: boolean;
+  readonly timeSpentSeconds: number;
+  readonly options: readonly AttemptQuestionOption[];
+  readonly explanation: AttemptQuestionExplanation | null;
+}
+
+export interface AttemptResultSummary {
+  readonly id: string;
+  readonly mode: ExamAttemptMode;
+  readonly status: ExamAttemptStatus;
+  readonly verificationStatus: string;
+  readonly startedAt: string;
+  readonly expiresAt: string | null;
+  readonly submittedAt: string | null;
+  readonly scoreCorrect: number;
+  readonly scoreTotal: number;
+  readonly scorePercent: number;
+}
+
+export interface GetAttemptResultResponse {
+  readonly attempt: AttemptResultSummary;
+  readonly passed: boolean;
+  readonly passMarkPercent: number;
+  readonly moduleBreakdown: readonly ModuleBreakdownItem[];
+  readonly itemsWithRationales: readonly AttemptReviewItem[];
 }
 
 export type ErrorContext =
@@ -119,6 +240,12 @@ export function toPlainEnglishErrorMessage(
 ): string {
   if (code === 'ENTITLEMENT_REQUIRED') {
     return 'Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study.';
+  }
+  if (code === 'ATTEMPT_LOCKED') {
+    return 'Your exam time has ended. Loading your results now.';
+  }
+  if (code === 'NOT_SUBMITTED') {
+    return 'This exam is still in progress. Finish and submit to view your results.';
   }
   if (code === 'RATE_LIMITED' || status === 429) {
     return 'Too many tries. Please wait 1 minute and try again.';
@@ -185,6 +312,18 @@ export interface ExitPassApiClient {
   updateProfile(accessToken: string, payload: UpdateProfilePayload): Promise<LearnerUser>;
   listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse>;
   startAttempt(accessToken: string, payload: StartAttemptPayload): Promise<StartAttemptResponse>;
+  getAttemptItems(
+    accessToken: string,
+    attemptId: string,
+    options?: { readonly offset?: number | undefined; readonly limit?: number | undefined },
+  ): Promise<GetAttemptItemsResponse>;
+  saveAttemptResponses(
+    accessToken: string,
+    attemptId: string,
+    responses: readonly SaveResponseInput[],
+  ): Promise<SaveAttemptResponsesResponse>;
+  submitAttempt(accessToken: string, attemptId: string): Promise<SubmitAttemptResponse>;
+  getAttemptResult(accessToken: string, attemptId: string): Promise<GetAttemptResultResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -376,6 +515,82 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
             Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify(payload),
+        },
+        'exam',
+      );
+    },
+
+    async getAttemptItems(
+      accessToken: string,
+      attemptId: string,
+      options?: { readonly offset?: number | undefined; readonly limit?: number | undefined },
+    ): Promise<GetAttemptItemsResponse> {
+      const params = new URLSearchParams();
+      if (options?.offset !== undefined) {
+        params.set('offset', String(options.offset));
+      }
+      if (options?.limit !== undefined) {
+        params.set('limit', String(options.limit));
+      }
+      const qs = params.toString();
+      const suffix = qs.length > 0 ? `?${qs}` : '';
+      return requestJson<GetAttemptItemsResponse>(
+        `/v1/exams/attempts/${encodeURIComponent(attemptId)}/items${suffix}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'exam',
+      );
+    },
+
+    async saveAttemptResponses(
+      accessToken: string,
+      attemptId: string,
+      responses: readonly SaveResponseInput[],
+    ): Promise<SaveAttemptResponsesResponse> {
+      return requestJson<SaveAttemptResponsesResponse>(
+        `/v1/exams/attempts/${encodeURIComponent(attemptId)}/responses`,
+        {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ responses }),
+        },
+        'exam',
+      );
+    },
+
+    async submitAttempt(accessToken: string, attemptId: string): Promise<SubmitAttemptResponse> {
+      return requestJson<SubmitAttemptResponse>(
+        `/v1/exams/attempts/${encodeURIComponent(attemptId)}/submit`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({}),
+        },
+        'exam',
+      );
+    },
+
+    async getAttemptResult(
+      accessToken: string,
+      attemptId: string,
+    ): Promise<GetAttemptResultResponse> {
+      return requestJson<GetAttemptResultResponse>(
+        `/v1/exams/attempts/${encodeURIComponent(attemptId)}/result`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
         },
         'exam',
       );

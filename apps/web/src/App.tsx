@@ -25,9 +25,15 @@ import {
   type ExamAttemptMode,
   type InstitutionItem,
   type MockExamItem,
-  type StartAttemptResponse,
 } from './lib/api-client.ts';
+import {
+  loadActiveAttemptSession,
+  saveActiveAttemptSession,
+  type ActiveAttemptSession,
+} from './lib/exam-session.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
+import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
+import { ExamReviewPage } from './pages/ExamReviewPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { OnboardingPage } from './pages/OnboardingPage.tsx';
@@ -36,6 +42,8 @@ function routeFromPathname(pathname: string): AppRoute {
   if (pathname === '/help') return 'help';
   if (pathname === '/onboarding') return 'onboarding';
   if (pathname === '/login') return 'login';
+  if (pathname === '/exam') return 'exam';
+  if (pathname === '/review') return 'review';
   return 'home';
 }
 
@@ -64,7 +72,10 @@ export function App(): React.JSX.Element {
     readonly reason: UpgradePromptReason;
     readonly message?: string | undefined;
   } | null>(null);
-  const [startedAttempt, setStartedAttempt] = useState<StartAttemptResponse | null>(null);
+  const [activeAttempt, setActiveAttempt] = useState<ActiveAttemptSession | null>(() =>
+    loadActiveAttemptSession(),
+  );
+  const [reviewAttemptId, setReviewAttemptId] = useState<string | null>(null);
 
   const navigate = useCallback((nextRoute: AppRoute): void => {
     setRequestedRoute(nextRoute);
@@ -97,7 +108,11 @@ export function App(): React.JSX.Element {
         ? 'login'
         : needsOnboarding || requestedRoute === 'onboarding'
           ? 'onboarding'
-          : 'home';
+          : requestedRoute === 'exam' && activeAttempt !== null
+            ? 'exam'
+            : requestedRoute === 'review' && reviewAttemptId !== null
+              ? 'review'
+              : 'home';
 
   const withTokenRefresh = useCallback(
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
@@ -198,7 +213,9 @@ export function App(): React.JSX.Element {
     (nextSession: AuthSession): void => {
       saveStoredSession(nextSession);
       setSession(nextSession);
-      setStartedAttempt(null);
+      saveActiveAttemptSession(null);
+      setActiveAttempt(null);
+      setReviewAttemptId(null);
       setUpgradePrompt(null);
       if (nextSession.user.disciplineId === null || nextSession.user.institutionId === null) {
         navigate('onboarding');
@@ -212,8 +229,10 @@ export function App(): React.JSX.Element {
   const handleSignOut = useCallback((): void => {
     const current = session;
     saveStoredSession(null);
+    saveActiveAttemptSession(null);
     setSession(null);
-    setStartedAttempt(null);
+    setActiveAttempt(null);
+    setReviewAttemptId(null);
     setUpgradePrompt(null);
     navigate('login');
     if (current !== null) {
@@ -239,7 +258,9 @@ export function App(): React.JSX.Element {
         saveStoredSession(nextSession);
         return nextSession;
       });
-      setStartedAttempt(null);
+      saveActiveAttemptSession(null);
+      setActiveAttempt(null);
+      setReviewAttemptId(null);
       setUpgradePrompt(null);
       navigate('home');
     },
@@ -247,7 +268,7 @@ export function App(): React.JSX.Element {
   );
 
   const handleStartAttempt = useCallback(
-    async (mode: ExamAttemptMode, mockExamId?: string): Promise<void> => {
+    async (mode: ExamAttemptMode, mockExamId?: string, mockTitle?: string): Promise<void> => {
       setStartingAttempt(true);
       setAttemptError(null);
       setUpgradePrompt(null);
@@ -259,8 +280,18 @@ export function App(): React.JSX.Element {
             ...(mockExamId !== undefined ? { mockExamId } : {}),
           }),
         );
-        setStartedAttempt(result);
-        await loadMocks();
+        const attemptSession: ActiveAttemptSession = {
+          attemptId: result.attemptId,
+          mode: result.mode,
+          startedAt: result.startedAt,
+          expiresAt: result.expiresAt,
+          title: mockTitle ?? (mode === 'TIMED' ? 'Timed Mock Exam' : 'Practice Mode'),
+        };
+        saveActiveAttemptSession(attemptSession);
+        setActiveAttempt(attemptSession);
+        setReviewAttemptId(null);
+        navigate('exam');
+        void loadMocks();
       } catch (err: unknown) {
         if (err instanceof ClientRequestError) {
           if (err.code === 'ENTITLEMENT_REQUIRED') {
@@ -278,17 +309,30 @@ export function App(): React.JSX.Element {
         setStartingAttempt(false);
       }
     },
-    [apiClient, loadMocks, withTokenRefresh],
+    [apiClient, loadMocks, navigate, withTokenRefresh],
+  );
+
+  const handleAttemptCompleted = useCallback(
+    (completedAttemptId: string): void => {
+      saveActiveAttemptSession(null);
+      setActiveAttempt(null);
+      setReviewAttemptId(completedAttemptId);
+      navigate('review');
+      void loadMocks();
+    },
+    [loadMocks, navigate],
   );
 
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
 
   return (
     <AppShell
       route={activeRoute}
       isAuthenticated={session !== null}
-      isTimedExamActive={false}
+      isTimedExamActive={isTimedExamActive}
+      hideChrome={activeRoute === 'exam'}
       onNavigate={navigate}
       onSignOut={session !== null ? handleSignOut : undefined}
     >
@@ -314,6 +358,33 @@ export function App(): React.JSX.Element {
           isFirstSetup={needsOnboarding}
           onSaveProfile={handleSaveProfile}
           onCancel={!needsOnboarding ? () => navigate('home') : undefined}
+        />
+      )}
+
+      {activeRoute === 'exam' && session !== null && activeAttempt !== null && (
+        <ExamPlayerPage
+          apiClient={apiClient}
+          attempt={activeAttempt}
+          dataSaverPref={session.user.dataSaverPref}
+          withTokenRefresh={withTokenRefresh}
+          onAttemptCompleted={handleAttemptCompleted}
+          onExitToHome={() => {
+            saveActiveAttemptSession(null);
+            setActiveAttempt(null);
+            navigate('home');
+          }}
+        />
+      )}
+
+      {activeRoute === 'review' && session !== null && reviewAttemptId !== null && (
+        <ExamReviewPage
+          apiClient={apiClient}
+          attemptId={reviewAttemptId}
+          withTokenRefresh={withTokenRefresh}
+          onBackHome={() => {
+            setReviewAttemptId(null);
+            navigate('home');
+          }}
         />
       )}
 
@@ -391,19 +462,24 @@ export function App(): React.JSX.Element {
             <SeasonPassUpgradeCard reason="free_limit" />
           )}
 
-          {startedAttempt !== null && (
+          {activeAttempt !== null && (
             <section
               role="status"
-              className="rounded-lg border border-success bg-[var(--ep-color-success-bg)] p-5"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-4"
             >
-              <h2 className="text-[1.125rem] font-semibold text-success">
-                {startedAttempt.mode === 'TIMED' ? 'Exam Mode Started' : 'Practice Mode Started'}
-              </h2>
-              <p className="mt-1 text-[0.875rem] text-text">
-                {startedAttempt.mode === 'TIMED'
-                  ? 'Your timed session is active. Answers remain hidden until you submit or time runs out (50% pass mark).'
-                  : 'Your untimed practice session is active with instant Correct / Wrong feedback.'}
-              </p>
+              <div>
+                <h2 className="text-[1rem] font-semibold text-text">
+                  You have an exam in progress
+                </h2>
+                <p className="text-[0.875rem] text-muted">{activeAttempt.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('exam')}
+                className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                Resume
+              </button>
             </section>
           )}
 
@@ -499,7 +575,7 @@ export function App(): React.JSX.Element {
                         <button
                           type="button"
                           disabled={startingAttempt}
-                          onClick={() => void handleStartAttempt('TIMED', mock.id)}
+                          onClick={() => void handleStartAttempt('TIMED', mock.id, mock.title)}
                           className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                         >
                           <Play
@@ -513,7 +589,7 @@ export function App(): React.JSX.Element {
                         <button
                           type="button"
                           disabled={startingAttempt}
-                          onClick={() => void handleStartAttempt('TUTOR', mock.id)}
+                          onClick={() => void handleStartAttempt('TUTOR', mock.id, mock.title)}
                           className="inline-flex min-h-[48px] items-center justify-center rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                         >
                           Practice Mode

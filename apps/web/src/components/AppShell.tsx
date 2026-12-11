@@ -2,12 +2,13 @@ import type { ReactNode } from 'react';
 import { BookOpen, HelpCircle, LogOut, MessageCircle, Settings } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
-export type AppRoute = 'home' | 'login' | 'onboarding' | 'help';
+export type AppRoute = 'home' | 'login' | 'onboarding' | 'help' | 'exam' | 'review';
 
 export interface AppShellProps {
   readonly route: AppRoute;
   readonly isAuthenticated: boolean;
   readonly isTimedExamActive?: boolean | undefined;
+  readonly hideChrome?: boolean | undefined;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onSignOut?: (() => void) | undefined;
   readonly children: ReactNode;
@@ -19,8 +20,20 @@ export interface AppShellProps {
  */
 export function AppShell(props: AppShellProps): React.JSX.Element {
   const timedExamActive = props.isTimedExamActive === true;
+  const hideChrome = props.hideChrome === true;
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+
+  if (hideChrome) {
+    return (
+      <div
+        className="min-h-screen bg-bg text-text"
+        data-exam-mode={timedExamActive ? 'timed' : undefined}
+      >
+        {props.children}
+      </div>
+    );
+  }
 
   return (
     <div

@@ -75,7 +75,7 @@
   - **Goal:** Implement `POST /v1/exams/attempts/:attemptId/submit` and `GET /v1/exams/attempts/:attemptId/result` computing total score (`scoreCorrect / scoreTotal`, `scorePercent`), `passed` (`scorePercent >= passMarkPercent`, default 50%), topic breakdown, per-question `isCorrect` + right option + written rationale, and immediate single-question answer check in `TUTOR` (Practice) mode.
   - **Satisfies:** `FR-007`
   - **Acceptance Criteria:** Repeat submit calls are idempotent; unit tests verify exact scoring, `50%` pass/fail boundary, and auto-submit on timeout.
-- [ ] **P3-05 Mobile & Desktop Exam Player & Review UI**
+- [x] **P3-05 Mobile & Desktop Exam Player & Review UI**
   - **Goal:** Build `apps/web` exam player & review screens implementing `docs/02 §5 & §8`: Exam Mode (56px top bar, ≥ 48px option rows, navigator sheet, `0ms` animations), Practice Mode (immediate `Correct`/`Wrong` + explanation below question), and Post-Exam Review showing score out of total, **`Passed`** (≥ 50%) or **`Failed`** (< 50%), **`Correct`/`Wrong`** below every question, and **`All | Wrong Only | Flagged`** filter tabs using plain English everywhere.
   - **Satisfies:** `NFR-009`, `NFR-010`, `docs/02 §5, §8`
   - **Acceptance Criteria:** Zero horizontal overflow at `360px`; all touch targets ≥ 48px; zero animations in `TIMED` mode; post-submit & timeout results display `Passed`/`Failed`, per-question `Correct`/`Wrong`, and `Wrong Only` filtering.
