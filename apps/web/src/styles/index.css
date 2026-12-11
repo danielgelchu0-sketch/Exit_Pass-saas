@@ -1,0 +1,24 @@
+@import '@fontsource/inter/latin-400.css';
+@import '@fontsource/inter/latin-600.css';
+@import '@fontsource/noto-sans-ethiopic/ethiopic-400.css';
+@import '@fontsource/noto-sans-ethiopic/ethiopic-600.css';
+@import './tokens.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html {
+  font-family: var(--ep-font-sans);
+  font-size: var(--ep-text-base);
+  line-height: var(--ep-leading-latin);
+  background: var(--ep-color-bg);
+  color: var(--ep-color-text);
+}
+
+/* Amharic / Ethiopic script needs 1.75 line-height so diacritics are not clipped (NFR-010). */
+:lang(am),
+[lang='am'],
+[lang='am'] * {
+  font-family: var(--ep-font-ethiopic);
+  line-height: var(--ep-leading-amharic);
+}

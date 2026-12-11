@@ -1,0 +1,1000 @@
+// Exit_Pass — Database Schema Specification (PostgreSQL 16 + Prisma)
+// Status: APPROVED
+// NOTE: Specification only. Do not run prisma migrate or generate in Phase 1.
+//
+// ============================================================================
+// STATE TRANSITION RULES (BR-001, BR-002, BR-003, BR-005, BR-006)
+// ============================================================================
+//
+// 1. OrderStatus transitions:
+//    - PENDING -> PAID       : Allowed ONLY inside atomic TX after Chapa server-side
+//                              verify confirms matching tx_ref, amount_minor,
+//                              currency ("ETB"), and status ("success").
+//    - PENDING -> FAILED     : Chapa verify explicitly returns failed/cancelled.
+//    - PENDING -> EXPIRED    : Reconciliation worker expires unpaid order past 24h TTL.
+//    - PAID    -> REFUNDED   : Ops Admin approves & executes Chapa refund (AuditLog required).
+//    - PAID    -> DISPUTED   : Chargeback/dispute opened pending Ops review.
+//    - DISPUTED -> REFUNDED | PAID : Resolved by Ops Admin (AuditLog required).
+//
+// 2. PaymentStatus transitions:
+//    - INITIATED -> VERIFIED_PAID : Server-side Chapa verify succeeds.
+//    - INITIATED -> FAILED        : Chapa verify confirms failure.
+//    - INITIATED -> EXPIRED       : Stale payment intent closed by reconciliation worker.
+//    - VERIFIED_PAID -> REFUNDED  : Refund settled with Chapa.
+//
+// 3. EntitlementStatus transitions (BR-001 exact enum):
+//    - PENDING  -> ACTIVE    : Atomic TX on Payment VERIFIED_PAID OR atomic SeatCode redemption.
+//    - PENDING  -> REVOKED   : Order expired/failed or admin cancelled before activation.
+//    - ACTIVE   -> EXPIRED   : Server UTC NOW() > Entitlement.valid_until (from ExamSitting).
+//    - ACTIVE   -> REFUNDED  : Linked Order refunded per BR-006 (AuditLog required).
+//    - ACTIVE   -> REVOKED   : Abuse, fraud, chargeback, or seat-code misuse (AuditLog required).
+//    - Terminal states: EXPIRED, REFUNDED, REVOKED (no transitions out).
+//
+// 4. Money invariant (BR-007):
+//    - All currency values are Int minor units in ETB (santim: 100 = 1.00 ETB).
+//    - Floating point types (Float/Decimal for money) are forbidden.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ----------------------------------------------------------------------------
+// Enums
+// ----------------------------------------------------------------------------
+
+enum UserRole {
+  LEARNER
+  GROUP_ADMIN
+  CONTENT_AUTHOR
+  CONTENT_REVIEWER
+  OPS_ADMIN
+  SUPER_ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  ERASED
+}
+
+enum InstitutionType {
+  PUBLIC
+  PRIVATE
+}
+
+enum ReviewStatus {
+  DRAFT
+  IN_REVIEW
+  CHANGES_REQUESTED
+  APPROVED
+  PUBLISHED
+  ARCHIVED
+}
+
+enum LicenceStatus {
+  UNVERIFIED
+  ORIGINAL_OWNED
+  LICENSED_PARTNER
+  REJECTED
+}
+
+enum ReviewDecision {
+  APPROVED
+  CHANGES_REQUESTED
+  REJECTED
+}
+
+enum AttemptMode {
+  TIMED
+  TUTOR
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED_SUBMITTED
+  CANCELLED
+}
+
+enum AttemptVerificationStatus {
+  VERIFIED_ONLINE
+  UNVERIFIED_OFFLINE
+}
+
+enum ReadinessBand {
+  NOT_YET
+  BORDERLINE
+  ON_TRACK
+}
+
+enum ProductType {
+  SEASON_PASS
+  GROUP_SEAT_PACK
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+  DISPUTED
+}
+
+enum PaymentProvider {
+  CHAPA
+}
+
+enum PaymentStatus {
+  INITIATED
+  VERIFIED_PAID
+  FAILED
+  EXPIRED
+  REFUNDED
+}
+
+enum EntitlementStatus {
+  PENDING
+  ACTIVE
+  EXPIRED
+  REFUNDED
+  REVOKED
+}
+
+enum EntitlementSourceType {
+  DIRECT_ORDER
+  SEAT_REDEMPTION
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  PROCESSING
+  COMPLETED
+  REJECTED
+  FAILED
+}
+
+enum SeatCodeStatus {
+  ACTIVE
+  REDEEMED
+  REVOKED
+  EXPIRED
+}
+
+enum SupportTicketCategory {
+  PAYMENT_ISSUE
+  REFUND_REQUEST
+  OTP_ACCESS
+  CONTENT_REPORT
+  DATA_RIGHTS
+  OTHER
+}
+
+enum SupportTicketStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_USER
+  RESOLVED
+  CLOSED
+}
+
+enum OfflinePackStatus {
+  BUILDING
+  READY
+  DEPRECATED
+}
+
+// ----------------------------------------------------------------------------
+// Identity, Auth & Devices
+// ----------------------------------------------------------------------------
+
+model User {
+  id              String     @id @default(uuid()) @db.Uuid
+  role            UserRole   @default(LEARNER)
+  status          UserStatus @default(ACTIVE)
+  displayName     String?    @map("display_name") @db.VarChar(120)
+  disciplineId    String?    @map("discipline_id") @db.Uuid
+  institutionId   String?    @map("institution_id") @db.Uuid
+  freeMocksUsed   Int        @default(0) @map("free_mocks_used")
+  freeTutorUsed   Int        @default(0) @map("free_tutor_used")
+  dataSaverPref   Boolean    @default(false) @map("data_saver_pref")
+  consentAt       DateTime?  @map("consent_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  discipline         Discipline?        @relation(fields: [disciplineId], references: [id])
+  institution        Institution?       @relation(fields: [institutionId], references: [id])
+  phoneIdentity      PhoneIdentity?
+  devices            Device[]
+  sessions           Session[]
+  attempts           Attempt[]
+  masterySnapshots   MasterySnapshot[]
+  readinessReports   ReadinessReport[]
+  orders             Order[]
+  entitlements       Entitlement[]
+  groupPurchases     GroupPurchase[]
+  seatRedemptions    SeatRedemption[]
+  tutorSessions      TutorSession[]
+  tutorUsageLedger   TutorUsageLedger[]
+  authoredQuestions  Question[]         @relation("QuestionAuthor")
+  contentReviews     ContentReview[]
+  auditLogsAsActor   AuditLog[]
+  supportTickets     SupportTicket[]
+  offlinePackLeases  OfflinePackLease[]
+  requestedRefunds   Refund[]           @relation("RefundRequester")
+  processedRefunds   Refund[]           @relation("RefundProcessor")
+
+  @@index([disciplineId])
+  @@index([institutionId])
+  @@map("users")
+}
+
+model PhoneIdentity {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @unique @map("user_id") @db.Uuid
+  e164Phone   String    @unique @map("e164_phone") @db.VarChar(20)
+  verifiedAt  DateTime? @map("verified_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("phone_identities")
+}
+
+model OtpChallenge {
+  id            String    @id @default(uuid()) @db.Uuid
+  e164Phone     String    @map("e164_phone") @db.VarChar(20)
+  codeHash      String    @map("code_hash") @db.VarChar(128)
+  attemptCount  Int       @default(0) @map("attempt_count")
+  maxAttempts   Int       @default(5) @map("max_attempts")
+  requestIpHash String    @map("request_ip_hash") @db.VarChar(128)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt    DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([e164Phone, createdAt])
+  @@index([expiresAt])
+  @@map("otp_challenges")
+}
+
+model Device {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  deviceFingerprint String    @map("device_fingerprint") @db.VarChar(128)
+  platformLabel     String?   @map("platform_label") @db.VarChar(80)
+  publicKeyJwk      Json?     @map("public_key_jwk")
+  lastSeenAt        DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessions          Session[]
+  attemptEvents     AttemptEvent[]
+  offlinePackLeases OfflinePackLease[]
+
+  @@unique([userId, deviceFingerprint])
+  @@index([userId])
+  @@map("devices")
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  deviceId         String    @map("device_id") @db.Uuid
+  tokenFamilyId    String    @map("token_family_id") @db.Uuid
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.VarChar(128)
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([deviceId])
+  @@index([tokenFamilyId])
+  @@map("sessions")
+}
+
+// ----------------------------------------------------------------------------
+// Academic Catalog, Sittings & Blueprints
+// ----------------------------------------------------------------------------
+
+model Institution {
+  id        String          @id @default(uuid()) @db.Uuid
+  name      String          @unique @db.VarChar(160)
+  shortCode String?         @map("short_code") @db.VarChar(24)
+  type      InstitutionType
+  region    String?         @db.VarChar(80)
+  isActive  Boolean         @default(true) @map("is_active")
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  users User[]
+
+  @@map("institutions")
+}
+
+model Discipline {
+  id                    String   @id @default(uuid()) @db.Uuid
+  code                  String   @unique @db.VarChar(40)
+  name                  String   @db.VarChar(160)
+  amharicName           String?  @map("amharic_name") @db.VarChar(160)
+  isLaunched            Boolean  @default(false) @map("is_launched")
+  examQuestionCount     Int?     @map("exam_question_count")
+  examDurationMinutes   Int?     @map("exam_duration_minutes")
+  permittedAidsJson     Json?    @map("permitted_aids_json")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  users            User[]
+  blueprints       Blueprint[]
+  questions        Question[]
+  mockExams        MockExam[]
+  attempts         Attempt[]
+  readinessReports ReadinessReport[]
+  products         Product[]
+  groupPurchases   GroupPurchase[]
+  offlinePacks     OfflinePack[]
+
+  @@map("disciplines")
+}
+
+model ExamSitting {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(40)
+  label           String   @db.VarChar(120)
+  examWindowStart DateTime @map("exam_window_start") @db.Timestamptz(3)
+  examWindowEnd   DateTime @map("exam_window_end") @db.Timestamptz(3)
+  passValidFrom   DateTime @map("pass_valid_from") @db.Timestamptz(3)
+  passValidUntil  DateTime @map("pass_valid_until") @db.Timestamptz(3)
+  passMarkPercent Int      @default(50) @map("pass_mark_percent")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  products       Product[]
+  entitlements   Entitlement[]
+  groupPurchases GroupPurchase[]
+  seatCodes      SeatCode[]
+
+  @@map("exam_sittings")
+}
+
+model Blueprint {
+  id            String       @id @default(uuid()) @db.Uuid
+  disciplineId  String       @map("discipline_id") @db.Uuid
+  versionNumber Int          @map("version_number")
+  sourceRef     String       @map("source_ref") @db.VarChar(255)
+  reviewStatus  ReviewStatus @default(DRAFT) @map("review_status")
+  effectiveFrom DateTime?    @map("effective_from") @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  discipline       Discipline        @relation(fields: [disciplineId], references: [id])
+  modules          BlueprintModule[]
+  mockExams        MockExam[]
+  readinessReports ReadinessReport[]
+
+  @@unique([disciplineId, versionNumber])
+  @@index([disciplineId])
+  @@map("blueprints")
+}
+
+model BlueprintModule {
+  id            String   @id @default(uuid()) @db.Uuid
+  blueprintId   String   @map("blueprint_id") @db.Uuid
+  code          String   @db.VarChar(40)
+  title         String   @db.VarChar(160)
+  amharicTitle  String?  @map("amharic_title") @db.VarChar(160)
+  weightPercent Int      @map("weight_percent")
+  sortOrder     Int      @default(0) @map("sort_order")
+
+  blueprint        Blueprint         @relation(fields: [blueprintId], references: [id], onDelete: Cascade)
+  questions        Question[]
+  masterySnapshots MasterySnapshot[]
+
+  @@unique([blueprintId, code])
+  @@index([blueprintId])
+  @@map("blueprint_modules")
+}
+
+// ----------------------------------------------------------------------------
+// Exam Content, Versioning & Review Workflow
+// ----------------------------------------------------------------------------
+
+model Question {
+  id                String        @id @default(uuid()) @db.Uuid
+  disciplineId      String        @map("discipline_id") @db.Uuid
+  blueprintModuleId String        @map("blueprint_module_id") @db.Uuid
+  authorId          String        @map("author_id") @db.Uuid
+  versionNumber     Int           @default(1) @map("version_number")
+  stemMarkdown      String        @map("stem_markdown") @db.Text
+  stemRenderedHtml  String?       @map("stem_rendered_html") @db.Text
+  mediaObjectKey    String?       @map("media_object_key") @db.VarChar(255)
+  mediaAltText      String?       @map("media_alt_text") @db.VarChar(255)
+  provenanceNote    String        @map("provenance_note") @db.Text
+  licenceStatus     LicenceStatus @default(UNVERIFIED) @map("licence_status")
+  reviewStatus      ReviewStatus  @default(DRAFT) @map("review_status")
+  publishedAt       DateTime?     @map("published_at") @db.Timestamptz(3)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  discipline       Discipline        @relation(fields: [disciplineId], references: [id])
+  blueprintModule  BlueprintModule   @relation(fields: [blueprintModuleId], references: [id])
+  author           User              @relation("QuestionAuthor", fields: [authorId], references: [id])
+  options          QuestionOption[]
+  explanation      Explanation?
+  mockExamItems    MockExamItem[]
+  attemptResponses AttemptResponse[]
+  tutorSessions    TutorSession[]
+  contentReviews   ContentReview[]
+
+  @@index([disciplineId])
+  @@index([blueprintModuleId])
+  @@index([authorId])
+  @@index([reviewStatus, licenceStatus])
+  @@map("questions")
+}
+
+model QuestionOption {
+  id               String  @id @default(uuid()) @db.Uuid
+  questionId       String  @map("question_id") @db.Uuid
+  optionIndex      Int     @map("option_index")
+  label            String  @db.VarChar(8)
+  bodyMarkdown     String  @map("body_markdown") @db.Text
+  bodyRenderedHtml String? @map("body_rendered_html") @db.Text
+  isCorrect        Boolean @map("is_correct")
+
+  question         Question          @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  attemptResponses AttemptResponse[]
+
+  @@unique([questionId, optionIndex])
+  @@index([questionId])
+  @@map("question_options")
+}
+
+model Explanation {
+  id                   String       @id @default(uuid()) @db.Uuid
+  questionId           String       @unique @map("question_id") @db.Uuid
+  rationaleMarkdown    String       @map("rationale_markdown") @db.Text
+  rationaleHtml        String?      @map("rationale_html") @db.Text
+  amharicConceptNotes  String?      @map("amharic_concept_notes") @db.Text
+  amharicReviewStatus  ReviewStatus @default(DRAFT) @map("amharic_review_status")
+  reviewStatus         ReviewStatus @default(DRAFT) @map("review_status")
+  updatedAt            DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@map("explanations")
+}
+
+model ContentReview {
+  id          String         @id @default(uuid()) @db.Uuid
+  questionId  String         @map("question_id") @db.Uuid
+  reviewerId  String         @map("reviewer_id") @db.Uuid
+  decision    ReviewDecision
+  notes       String?        @db.Text
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  reviewer User     @relation(fields: [reviewerId], references: [id])
+
+  @@index([questionId])
+  @@index([reviewerId])
+  @@map("content_reviews")
+}
+
+// ----------------------------------------------------------------------------
+// Mock Exams, Attempts & Offline Sync
+// ----------------------------------------------------------------------------
+
+model MockExam {
+  id              String       @id @default(uuid()) @db.Uuid
+  disciplineId    String       @map("discipline_id") @db.Uuid
+  blueprintId     String       @map("blueprint_id") @db.Uuid
+  title           String       @db.VarChar(160)
+  isFreeEligible  Boolean      @default(false) @map("is_free_eligible")
+  durationMinutes Int          @map("duration_minutes")
+  questionCount   Int          @map("question_count")
+  reviewStatus    ReviewStatus @default(DRAFT) @map("review_status")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  discipline Discipline     @relation(fields: [disciplineId], references: [id])
+  blueprint  Blueprint      @relation(fields: [blueprintId], references: [id])
+  items      MockExamItem[]
+  attempts   Attempt[]
+
+  @@index([disciplineId])
+  @@index([blueprintId])
+  @@map("mock_exams")
+}
+
+model MockExamItem {
+  id         String @id @default(uuid()) @db.Uuid
+  mockExamId String @map("mock_exam_id") @db.Uuid
+  questionId String @map("question_id") @db.Uuid
+  sortOrder  Int    @map("sort_order")
+
+  mockExam MockExam @relation(fields: [mockExamId], references: [id], onDelete: Cascade)
+  question Question @relation(fields: [questionId], references: [id])
+
+  @@unique([mockExamId, sortOrder])
+  @@unique([mockExamId, questionId])
+  @@index([mockExamId])
+  @@index([questionId])
+  @@map("mock_exam_items")
+}
+
+model Attempt {
+  id                 String                    @id @default(uuid()) @db.Uuid
+  userId             String                    @map("user_id") @db.Uuid
+  disciplineId       String                    @map("discipline_id") @db.Uuid
+  mockExamId         String?                   @map("mock_exam_id") @db.Uuid
+  mode               AttemptMode
+  status             AttemptStatus             @default(IN_PROGRESS)
+  verificationStatus AttemptVerificationStatus @default(VERIFIED_ONLINE) @map("verification_status")
+  isFreeQuotaCounted Boolean                   @default(false) @map("is_free_quota_counted")
+  startedAt          DateTime                  @map("started_at") @db.Timestamptz(3)
+  expiresAt          DateTime?                 @map("expires_at") @db.Timestamptz(3)
+  submittedAt        DateTime?                 @map("submitted_at") @db.Timestamptz(3)
+  scoreCorrect       Int?                      @map("score_correct")
+  scoreTotal         Int?                      @map("score_total")
+  scorePercent       Int?                      @map("score_percent")
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user      User              @relation(fields: [userId], references: [id])
+  discipline Discipline       @relation(fields: [disciplineId], references: [id])
+  mockExam  MockExam?         @relation(fields: [mockExamId], references: [id])
+  responses AttemptResponse[]
+  events    AttemptEvent[]
+
+  @@index([userId])
+  @@index([disciplineId])
+  @@index([mockExamId])
+  @@map("attempts")
+}
+
+model AttemptResponse {
+  id               String   @id @default(uuid()) @db.Uuid
+  attemptId        String   @map("attempt_id") @db.Uuid
+  questionId       String   @map("question_id") @db.Uuid
+  questionVersion  Int      @map("question_version")
+  selectedOptionId String?  @map("selected_option_id") @db.Uuid
+  isFlagged        Boolean  @default(false) @map("is_flagged")
+  isCorrect        Boolean? @map("is_correct")
+  timeSpentSeconds Int      @default(0) @map("time_spent_seconds")
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  attempt        Attempt         @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question       Question        @relation(fields: [questionId], references: [id])
+  selectedOption QuestionOption? @relation(fields: [selectedOptionId], references: [id])
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+  @@index([questionId])
+  @@index([selectedOptionId])
+  @@map("attempt_responses")
+}
+
+model AttemptEvent {
+  id              String   @id @default(uuid()) @db.Uuid
+  attemptId       String   @map("attempt_id") @db.Uuid
+  deviceId        String   @map("device_id") @db.Uuid
+  clientEventId   String   @map("client_event_id") @db.Uuid
+  eventType       String   @map("event_type") @db.VarChar(48)
+  payloadJson     Json     @map("payload_json")
+  clientOccurredAt DateTime @map("client_occurred_at") @db.Timestamptz(3)
+  receivedAt      DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  attempt Attempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  device  Device  @relation(fields: [deviceId], references: [id])
+
+  @@unique([deviceId, clientEventId])
+  @@index([attemptId])
+  @@index([deviceId])
+  @@map("attempt_events")
+}
+
+// ----------------------------------------------------------------------------
+// Offline Packs (Dorm Mode)
+// ----------------------------------------------------------------------------
+
+model OfflinePack {
+  id              String            @id @default(uuid()) @db.Uuid
+  disciplineId    String            @map("discipline_id") @db.Uuid
+  packVersion     Int               @map("pack_version")
+  objectKey       String            @map("object_key") @db.VarChar(255)
+  sha256Checksum  String            @map("sha256_checksum") @db.VarChar(64)
+  sizeBytes       Int               @map("size_bytes")
+  questionCount   Int               @map("question_count")
+  status          OfflinePackStatus @default(BUILDING)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  discipline Discipline         @relation(fields: [disciplineId], references: [id])
+  leases     OfflinePackLease[]
+
+  @@unique([disciplineId, packVersion])
+  @@index([disciplineId])
+  @@map("offline_packs")
+}
+
+model OfflinePackLease {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  deviceId         String    @map("device_id") @db.Uuid
+  offlinePackId    String    @map("offline_pack_id") @db.Uuid
+  entitlementId    String    @map("entitlement_id") @db.Uuid
+  wrappedCek       String    @map("wrapped_cek") @db.Text
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user        User        @relation(fields: [userId], references: [id])
+  device      Device      @relation(fields: [deviceId], references: [id])
+  offlinePack OfflinePack @relation(fields: [offlinePackId], references: [id])
+  entitlement Entitlement @relation(fields: [entitlementId], references: [id])
+
+  @@index([userId])
+  @@index([deviceId])
+  @@index([offlinePackId])
+  @@index([entitlementId])
+  @@map("offline_pack_leases")
+}
+
+// ----------------------------------------------------------------------------
+// Readiness & Mastery Analytics (BR-008: No numeric pass probability)
+// ----------------------------------------------------------------------------
+
+model MasterySnapshot {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  blueprintModuleId String   @map("blueprint_module_id") @db.Uuid
+  answeredCount     Int      @map("answered_count")
+  correctCount      Int      @map("correct_count")
+  accuracyPercent   Int      @map("accuracy_percent")
+  includesOffline   Boolean  @default(false) @map("includes_offline")
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  blueprintModule BlueprintModule @relation(fields: [blueprintModuleId], references: [id])
+
+  @@unique([userId, blueprintModuleId])
+  @@index([userId])
+  @@index([blueprintModuleId])
+  @@map("mastery_snapshots")
+}
+
+model ReadinessReport {
+  id                String        @id @default(uuid()) @db.Uuid
+  userId            String        @map("user_id") @db.Uuid
+  disciplineId      String        @map("discipline_id") @db.Uuid
+  blueprintId       String        @map("blueprint_id") @db.Uuid
+  band              ReadinessBand
+  weightedScoreBand Int           @map("weighted_score_band")
+  weakModulesJson   Json          @map("weak_modules_json")
+  includesOffline   Boolean       @default(false) @map("includes_offline")
+  computedAt        DateTime      @default(now()) @map("computed_at") @db.Timestamptz(3)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  discipline Discipline @relation(fields: [disciplineId], references: [id])
+  blueprint  Blueprint  @relation(fields: [blueprintId], references: [id])
+
+  @@index([userId])
+  @@index([disciplineId])
+  @@index([blueprintId])
+  @@map("readiness_reports")
+}
+
+// ----------------------------------------------------------------------------
+// Products, Pricing, Orders, Payments, Entitlements & Refunds
+// ----------------------------------------------------------------------------
+
+model Product {
+  id            String      @id @default(uuid()) @db.Uuid
+  code          String      @unique @db.VarChar(64)
+  name          String      @db.VarChar(160)
+  type          ProductType
+  disciplineId  String?     @map("discipline_id") @db.Uuid
+  examSittingId String      @map("exam_sitting_id") @db.Uuid
+  dailyTutorCap Int         @default(30) @map("daily_tutor_cap")
+  isActive      Boolean     @default(true) @map("is_active")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  discipline    Discipline?    @relation(fields: [disciplineId], references: [id])
+  examSitting   ExamSitting    @relation(fields: [examSittingId], references: [id])
+  priceVersions PriceVersion[]
+  orders        Order[]
+
+  @@index([disciplineId])
+  @@index([examSittingId])
+  @@map("products")
+}
+
+model PriceVersion {
+  id                String    @id @default(uuid()) @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  currency          String    @default("ETB") @db.VarChar(3)
+  amountMinor       Int       @map("amount_minor")
+  taxMinor          Int       @default(0) @map("tax_minor")
+  isTaxInclusive    Boolean   @default(true) @map("is_tax_inclusive")
+  effectiveFrom     DateTime  @map("effective_from") @db.Timestamptz(3)
+  effectiveUntil    DateTime? @map("effective_until") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  product Product @relation(fields: [productId], references: [id])
+  orders  Order[]
+
+  @@index([productId])
+  @@map("price_versions")
+}
+
+model Order {
+  id              String      @id @default(uuid()) @db.Uuid
+  userId          String      @map("user_id") @db.Uuid
+  productId       String      @map("product_id") @db.Uuid
+  priceVersionId  String      @map("price_version_id") @db.Uuid
+  quantity        Int         @default(1)
+  currency        String      @default("ETB") @db.VarChar(3)
+  totalAmountMinor Int        @map("total_amount_minor")
+  taxAmountMinor  Int         @default(0) @map("tax_amount_minor")
+  fiscalIrn       String?     @map("fiscal_irn") @db.VarChar(128)
+  fiscalQrPayload String?     @map("fiscal_qr_payload") @db.Text
+  status          OrderStatus @default(PENDING)
+  idempotencyKey  String?     @unique @map("idempotency_key") @db.VarChar(128)
+  paidAt          DateTime?   @map("paid_at") @db.Timestamptz(3)
+  expiresAt       DateTime    @map("expires_at") @db.Timestamptz(3)
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user           User            @relation(fields: [userId], references: [id])
+  product        Product         @relation(fields: [productId], references: [id])
+  priceVersion   PriceVersion    @relation(fields: [priceVersionId], references: [id])
+  payments       Payment[]
+  entitlements   Entitlement[]
+  refunds        Refund[]
+  groupPurchase  GroupPurchase?
+  supportTickets SupportTicket[]
+
+  @@index([userId])
+  @@index([productId])
+  @@index([priceVersionId])
+  @@index([status, createdAt])
+  @@map("orders")
+}
+
+model Payment {
+  id                  String          @id @default(uuid()) @db.Uuid
+  orderId             String          @map("order_id") @db.Uuid
+  provider            PaymentProvider @default(CHAPA)
+  txRef               String          @unique @map("tx_ref") @db.VarChar(80)
+  providerRef         String?         @map("provider_ref") @db.VarChar(120)
+  checkoutUrl         String?         @map("checkout_url") @db.Text
+  currency            String          @default("ETB") @db.VarChar(3)
+  expectedAmountMinor Int             @map("expected_amount_minor")
+  verifiedAmountMinor Int?            @map("verified_amount_minor")
+  paymentChannel      String?         @map("payment_channel") @db.VarChar(48)
+  status              PaymentStatus   @default(INITIATED)
+  verifiedAt          DateTime?       @map("verified_at") @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  order  Order          @relation(fields: [orderId], references: [id])
+  events PaymentEvent[]
+
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model PaymentEvent {
+  id              String    @id @default(uuid()) @db.Uuid
+  paymentId       String?   @map("payment_id") @db.Uuid
+  txRef           String?   @map("tx_ref") @db.VarChar(80)
+  eventType       String    @map("event_type") @db.VarChar(64)
+  rawHeadersJson  Json      @map("raw_headers_json")
+  rawBodyText     String    @map("raw_body_text") @db.Text
+  signatureValid  Boolean   @map("signature_valid")
+  processedAt     DateTime? @map("processed_at") @db.Timestamptz(3)
+  processingError String?   @map("processing_error") @db.Text
+  receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([paymentId])
+  @@index([txRef])
+  @@map("payment_events")
+}
+
+model Entitlement {
+  id             String                @id @default(uuid()) @db.Uuid
+  userId         String                @map("user_id") @db.Uuid
+  examSittingId  String                @map("exam_sitting_id") @db.Uuid
+  sourceType     EntitlementSourceType @map("source_type")
+  sourceOrderId  String?               @map("source_order_id") @db.Uuid
+  status         EntitlementStatus     @default(PENDING)
+  validFrom      DateTime              @map("valid_from") @db.Timestamptz(3)
+  validUntil     DateTime              @map("valid_until") @db.Timestamptz(3)
+  revokedReason  String?               @map("revoked_reason") @db.VarChar(255)
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user              User               @relation(fields: [userId], references: [id])
+  examSitting       ExamSitting        @relation(fields: [examSittingId], references: [id])
+  sourceOrder       Order?             @relation(fields: [sourceOrderId], references: [id])
+  seatRedemption    SeatRedemption?
+  offlinePackLeases OfflinePackLease[]
+
+  @@index([userId, status])
+  @@index([examSittingId])
+  @@index([sourceOrderId])
+  @@map("entitlements")
+}
+
+model Refund {
+  id                  String       @id @default(uuid()) @db.Uuid
+  orderId             String       @map("order_id") @db.Uuid
+  requestedById       String       @map("requested_by_id") @db.Uuid
+  processedById       String?      @map("processed_by_id") @db.Uuid
+  refundAmountMinor   Int          @map("refund_amount_minor")
+  currency            String       @default("ETB") @db.VarChar(3)
+  reason              String       @db.Text
+  providerRefundRef   String?      @map("provider_refund_ref") @db.VarChar(120)
+  status              RefundStatus @default(REQUESTED)
+  completedAt         DateTime?    @map("completed_at") @db.Timestamptz(3)
+  createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  order       Order @relation(fields: [orderId], references: [id])
+  requestedBy User  @relation("RefundRequester", fields: [requestedById], references: [id])
+  processedBy User? @relation("RefundProcessor", fields: [processedById], references: [id])
+
+  @@index([orderId])
+  @@index([requestedById])
+  @@index([processedById])
+  @@map("refunds")
+}
+
+// ----------------------------------------------------------------------------
+// Group Purchases & Seat Codes (BR-005)
+// ----------------------------------------------------------------------------
+
+model GroupPurchase {
+  id               String   @id @default(uuid()) @db.Uuid
+  buyerUserId      String   @map("buyer_user_id") @db.Uuid
+  orderId          String   @unique @map("order_id") @db.Uuid
+  disciplineId     String   @map("discipline_id") @db.Uuid
+  examSittingId    String   @map("exam_sitting_id") @db.Uuid
+  organizationName String   @map("organization_name") @db.VarChar(160)
+  seatCount        Int      @map("seat_count")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  buyerUser   User        @relation(fields: [buyerUserId], references: [id])
+  order       Order       @relation(fields: [orderId], references: [id])
+  discipline  Discipline  @relation(fields: [disciplineId], references: [id])
+  examSitting ExamSitting @relation(fields: [examSittingId], references: [id])
+  seatCodes   SeatCode[]
+
+  @@index([buyerUserId])
+  @@index([disciplineId])
+  @@index([examSittingId])
+  @@map("group_purchases")
+}
+
+model SeatCode {
+  id              String         @id @default(uuid()) @db.Uuid
+  groupPurchaseId String         @map("group_purchase_id") @db.Uuid
+  examSittingId   String         @map("exam_sitting_id") @db.Uuid
+  codeHash        String         @unique @map("code_hash") @db.VarChar(128)
+  codeHint        String         @map("code_hint") @db.VarChar(16)
+  assignedLabel   String?        @map("assigned_label") @db.VarChar(120)
+  status          SeatCodeStatus @default(ACTIVE)
+  revokedReason   String?        @map("revoked_reason") @db.VarChar(255)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  groupPurchase GroupPurchase   @relation(fields: [groupPurchaseId], references: [id], onDelete: Cascade)
+  examSitting   ExamSitting     @relation(fields: [examSittingId], references: [id])
+  redemption    SeatRedemption?
+
+  @@index([groupPurchaseId])
+  @@index([examSittingId])
+  @@map("seat_codes")
+}
+
+model SeatRedemption {
+  id            String   @id @default(uuid()) @db.Uuid
+  seatCodeId    String   @unique @map("seat_code_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  entitlementId String   @unique @map("entitlement_id") @db.Uuid
+  redeemedAt    DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(3)
+
+  seatCode    SeatCode    @relation(fields: [seatCodeId], references: [id])
+  user        User        @relation(fields: [userId], references: [id])
+  entitlement Entitlement @relation(fields: [entitlementId], references: [id])
+
+  @@index([userId])
+  @@map("seat_redemptions")
+}
+
+// ----------------------------------------------------------------------------
+// AI Tutor, Support & Audit Logs
+// ----------------------------------------------------------------------------
+
+model TutorSession {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  questionId      String   @map("question_id") @db.Uuid
+  includeAmharic  Boolean  @default(false) @map("include_amharic")
+  providerName    String   @map("provider_name") @db.VarChar(64)
+  modelName       String   @map("model_name") @db.VarChar(80)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user        User               @relation(fields: [userId], references: [id])
+  question    Question           @relation(fields: [questionId], references: [id])
+  usageLedger TutorUsageLedger[]
+
+  @@index([userId])
+  @@index([questionId])
+  @@map("tutor_sessions")
+}
+
+model TutorUsageLedger {
+  id                 String   @id @default(uuid()) @db.Uuid
+  tutorSessionId     String   @map("tutor_session_id") @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  inputTokens        Int      @map("input_tokens")
+  outputTokens       Int      @map("output_tokens")
+  estimatedCostMinor Int      @map("estimated_cost_minor")
+  latencyMs          Int      @map("latency_ms")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tutorSession TutorSession @relation(fields: [tutorSessionId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([tutorSessionId])
+  @@index([userId, createdAt])
+  @@map("tutor_usage_ledger")
+}
+
+model SupportTicket {
+  id           String                @id @default(uuid()) @db.Uuid
+  userId       String                @map("user_id") @db.Uuid
+  orderId      String?               @map("order_id") @db.Uuid
+  category     SupportTicketCategory
+  subject      String                @db.VarChar(160)
+  description  String                @db.Text
+  status       SupportTicketStatus   @default(OPEN)
+  resolution   String?               @db.Text
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user  User   @relation(fields: [userId], references: [id])
+  order Order? @relation(fields: [orderId], references: [id])
+
+  @@index([userId])
+  @@index([orderId])
+  @@index([status, createdAt])
+  @@map("support_tickets")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(80)
+  targetType  String   @map("target_type") @db.VarChar(64)
+  targetId    String   @map("target_id") @db.VarChar(64)
+  reason      String?  @db.Text
+  beforeJson  Json?    @map("before_json")
+  afterJson   Json?    @map("after_json")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation(fields: [actorUserId], references: [id])
+
+  @@index([actorUserId])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

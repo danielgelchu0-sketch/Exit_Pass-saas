@@ -1,0 +1,97 @@
+/* Exit_Pass design tokens — source: docs/02_DESIGN_SYSTEM.md §7. Do not edit values without updating the spec. */
+
+:root {
+  /* Colors — Light */
+  --ep-color-bg: #f8f9fa;
+  --ep-color-surface: #ffffff;
+  --ep-color-surface-alt: #f1f3f5;
+  --ep-color-text: #111827;
+  --ep-color-text-muted: #4b5563;
+  --ep-color-border: #d1d5db;
+  --ep-color-primary: #0f5c4d;
+  --ep-color-primary-hover: #0a4237;
+  --ep-color-on-primary: #ffffff;
+  --ep-color-accent: #b45309;
+  --ep-color-success: #166534;
+  --ep-color-success-bg: #ecfdf5;
+  --ep-color-warning: #92400e;
+  --ep-color-warning-bg: #fffbeb;
+  --ep-color-danger: #b91c1c;
+  --ep-color-danger-bg: #fef2f2;
+  --ep-color-info: #1e40af;
+  --ep-color-info-bg: #eff6ff;
+
+  /* Typography */
+  --ep-font-sans:
+    'Inter', 'Noto Sans Ethiopic', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ep-font-ethiopic: 'Noto Sans Ethiopic', 'Nyala', 'Abyssinica SIL', sans-serif;
+  --ep-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ep-text-sm: 0.875rem; /* 14px minimum */
+  --ep-text-base: 1rem; /* 16px body */
+  --ep-text-lg: 1.125rem; /* 18px */
+  --ep-text-xl: 1.25rem; /* 20px */
+  --ep-text-2xl: 1.5rem; /* 24px */
+  --ep-leading-latin: 1.5;
+  --ep-leading-amharic: 1.75;
+  --ep-math-inline-size: 1em;
+  --ep-math-display-size: 1.15em;
+
+  /* Spacing & Radii */
+  --ep-space-xs: 0.25rem;
+  --ep-space-sm: 0.5rem;
+  --ep-space-md: 0.75rem;
+  --ep-space-base: 1rem;
+  --ep-space-lg: 1.5rem;
+  --ep-space-xl: 2rem;
+  --ep-space-2xl: 3rem;
+  --ep-radius-sm: 0.25rem;
+  --ep-radius-md: 0.5rem;
+  --ep-radius-lg: 0.75rem;
+
+  /* Elevation & Motion */
+  --ep-shadow-none: none;
+  --ep-shadow-sheet: 0 -4px 16px rgba(0, 0, 0, 0.12);
+  --ep-motion-fast: 150ms cubic-bezier(0.2, 0, 0, 1);
+
+  /* Exam Player Layout Tokens */
+  --ep-topbar-height: 3.5rem;
+  --ep-bottombar-height: 4rem;
+  --ep-touch-min: 3rem; /* 48px minimum hit target */
+  --ep-nav-width: 18rem; /* 288px desktop navigator rail */
+  --ep-stem-max-width: 68ch;
+  --ep-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+[data-theme='dark'] {
+  --ep-color-bg: #0b0f14;
+  --ep-color-surface: #131a22;
+  --ep-color-surface-alt: #1b2430;
+  --ep-color-text: #f3f4f6;
+  --ep-color-text-muted: #9ca3af;
+  --ep-color-border: #2d3748;
+  --ep-color-primary: #34d399;
+  --ep-color-primary-hover: #10b981;
+  --ep-color-on-primary: #052e16;
+  --ep-color-accent: #fbbf24;
+  --ep-color-success: #4ade80;
+  --ep-color-success-bg: #052e16;
+  --ep-color-warning: #fbbf24;
+  --ep-color-warning-bg: #451a03;
+  --ep-color-danger: #f87171;
+  --ep-color-danger-bg: #450a0a;
+  --ep-color-info: #60a5fa;
+  --ep-color-info-bg: #172554;
+  --ep-shadow-sheet: 0 -4px 20px rgba(0, 0, 0, 0.45);
+}
+
+[data-exam-mode='timed'],
+[data-exam-mode='timed'] * {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ep-motion-fast: 0ms;
+  }
+}

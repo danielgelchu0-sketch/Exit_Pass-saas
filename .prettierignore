@@ -1,0 +1,6 @@
+docs/
+CLAUDE.md
+IMPLEMENTATION_PLAN.md
+node_modules/
+dist/
+infra/db/schema.prisma

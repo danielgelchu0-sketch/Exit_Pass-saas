@@ -1,0 +1,187 @@
+# Exit_Pass — MVP Implementation Plan (v1.0)
+
+**Status:** APPROVED (v1.0 Lean Offline-Capable MVP Scope)  
+**Execution Rule:** Build **ONLY Phases `P0`–`P8`** below. Everything under **Version 2 (v2.0) Backlog** is explicitly **out of MVP scope**—do not implement v2 routes, UI, or jobs even if unused tables exist in `infra/db/schema.prisma`.  
+**Single-Operator Rule:** The founder operates the entire platform (`SUPER_ADMIN` / `OPS_ADMIN`). Do not build multi-role content peer-review gates (`CONTENT_AUTHOR`/`CONTENT_REVIEWER` separation) or `GROUP_ADMIN` dashboards in MVP.
+
+---
+
+## Phase P0: Foundation (Complete Remaining Wiring)
+
+- [x] **P0-01 Monorepo & Package Layout** *(Scaffolded: `apps/*`, `packages/*`, strict TS config, root scripts)*
+- [x] **P0-02 Tooling, Design Tokens & Font Assets** *(Scaffolded: ESLint, Prettier, Tailwind, `tokens.css`, Inter + Noto Sans Ethiopic)*
+- [x] **P0-03 CI Skeleton & Bundle Budget Gate** *(Scaffolded: `.github/workflows/ci.yml`, `scripts/check-bundle-budget.mjs` ≤ 250 KB)*
+- [ ] **P0-04 Environment Config, Database & Worker Wiring**
+  - **Goal:** Finish wiring `apps/api` (Fastify bootstrap, `/health`, Prisma client, CORS/CSP headers), `apps/worker` (`pg-boss` bootstrap), and `packages/shared` (ETB minor-unit money helpers, error codes, `Africa/Addis_Ababa` + Ge'ez date helpers). *(S3/MinIO optional in MVP if encrypted offline packs are served directly via API/CDN.)*
+  - **Satisfies:** `NFR-005`, `NFR-007`, `NFR-011`, `docs/03 §1, §6`
+  - **Acceptance Criteria:** `apps/api` and `apps/worker` start cleanly against Postgres 16, `/health` returns `200`, and `npm run typecheck` passes.
+- [x] **P0-05 Observability & PII-Scrubbed Logging Baseline** *(Implemented in `apps/api/src/observability/logger.ts` + tests; wire into Fastify instance in `P0-04`)*
+
+---
+
+## Phase P1: Identity, Auth & Learner Profile (Prerequisites: P0)
+
+- [ ] **P1-01 Phone Normalization & OTP Challenge Service**
+  - **Goal:** Implement `POST /v1/auth/otp/request` with Ethiopian E.164 normalization (`+2519...`/`+2517...`), consent capture, hashed expiring `OtpChallenge`, 60s resend cooldown, and provider-agnostic `SmsGateway` adapter (mock adapter locally until `OQ-05` key is supplied).
+  - **Satisfies:** `FR-001`
+  - **Acceptance Criteria:** Raw OTP is hashed before DB insert and never logged; invalid phone formats reject `400`; 60s cooldown enforced.
+- [ ] **P1-02 OTP Verification, Throttling & Device Binding**
+  - **Goal:** Implement `POST /v1/auth/otp/verify` with max-5 attempt enforcement, IP/phone rate throttling, `Device` registration (max 3 active devices), and `User`/`PhoneIdentity` upsert.
+  - **Satisfies:** `FR-002`, `NFR-007`
+  - **Acceptance Criteria:** 6th wrong OTP returns `423`/`429` and invalidates challenge; valid OTP issues access JWT (15m) + refresh token.
+- [ ] **P1-03 Rotating Refresh Tokens & Session Management**
+  - **Goal:** Implement `POST /v1/auth/refresh` with token-family replay revocation and `POST /v1/auth/logout`.
+  - **Satisfies:** `FR-002`, `NFR-007`
+  - **Acceptance Criteria:** Reusing a rotated refresh token revokes the entire `token_family_id` and returns `401`.
+- [ ] **P1-04 Learner Profile, Catalog Selection, Auth UI & Static How-to-Use/FAQ**
+  - **Goal:** Implement `GET /v1/catalog/disciplines`, `GET /v1/catalog/institutions`, `PATCH /v1/me/profile`, mobile-first login + onboarding screens (`apps/web`), a concise static **"How to Use / FAQ"** page (`/help`, works offline, explains the 4 steps, Exam vs Practice mode, 50% pass mark, offline study, and payment help), and an easily accessible **Help / Telegram DM (`https://t.me/<VITE_SUPPORT_TELEGRAM_HANDLE>`)** link on login and navigation/footer (hidden during active `TIMED` exams).
+  - **Satisfies:** `FR-003`, `FR-027`
+  - **Acceptance Criteria:** Learner signs in with phone OTP, picks an active discipline + institution, persists `dataSaverPref`, can read `/help` FAQ in plain English, and can open `@Exit_pass` Telegram support from login, FAQ, or app shell navigation.
+
+---
+
+## Phase P2: Single-Owner Content Store & KaTeX (Prerequisites: P0, P1)
+
+- [ ] **P2-01 Academic Catalog, Blueprints & Sittings Validation**
+  - **Goal:** Implement `packages/content-schema` validation for `Discipline`, `Blueprint`, `BlueprintModule` (weights summing to 100%), and `ExamSitting`, plus a seed/import CLI script for initial Wave-1 disciplines.
+  - **Satisfies:** `FR-003`, `FR-025`, `NFR-011`
+  - **Acceptance Criteria:** Schema rejects blueprints whose module weights do not sum to 100%; seed script loads valid sample catalog & mock exam cleanly.
+- [ ] **P2-02 Question, Option, Explanation & Direct Publish Repository**
+  - **Goal:** Implement content repository supporting `Question`, `QuestionOption`, `Explanation` (with optional `amharicConceptNotes`), provenance/licence status (`ORIGINAL_OWNED` / `LICENSED_PARTNER`), `versionNumber` increments, and direct `ADMIN` publish (`DRAFT` → `PUBLISHED`) without multi-role peer-review gates.
+  - **Satisfies:** `FR-024`
+  - **Acceptance Criteria:** Only `PUBLISHED` items with verified `licenceStatus` reach learners; edits do not mutate historical `AttemptResponse` snapshots.
+- [ ] **P2-03 Pre-Rendered KaTeX Pipeline**
+  - **Goal:** Pre-render KaTeX math in stems/options/rationales during save/publish into static HTML so client math renders with zero layout shift.
+  - **Satisfies:** `NFR-001`, `NFR-002`, `NFR-009`, `NFR-010`
+  - **Acceptance Criteria:** Published math stems render with `CLS = 0` on 360px viewport and scroll cleanly inside math containers.
+
+---
+
+## Phase P3: Timed CBT Exam Engine & Free-Tier Paywall (Prerequisites: P1, P2)
+
+- [ ] **P3-01 Mock Exam, Practice Mode & 2-Free-Mock Paywall Gate**
+  - **Goal:** Implement `GET /v1/exams/mocks` and `POST /v1/exams/attempts` supporting both `TIMED` (Exam Mode) and `TUTOR` (Practice Mode, optionally filtered by `blueprintModuleId` + `questionLimit` for Topic Practice). Enforce `BR-004`: free users get 2 full timed mocks lifetime; 3rd mock or Practice Mode/Topic Practice requires an `ACTIVE` Season Pass (`403 ENTITLEMENT_REQUIRED` translated in UI to plain English).
+  - **Satisfies:** `FR-004`, `FR-005`, `BR-004`
+  - **Acceptance Criteria:** 3rd free timed mock or unpaid Practice Mode attempt returns `403 ENTITLEMENT_REQUIRED`, and the UI displays the plain-English Season Pass upgrade card (never showing raw `403 ENTITLEMENT_REQUIRED` to users).
+- [ ] **P3-02 Per-Session Question Delivery & Answer Protection**
+  - **Goal:** Implement `GET /v1/exams/attempts/:attemptId/items` with per-session delivery, lightweight user/device watermarking, and strict omission of `isCorrect`/`Explanation` in `TIMED` mode.
+  - **Satisfies:** `FR-005`, `docs/03 §5`
+  - **Acceptance Criteria:** Network payload during `TIMED` attempt contains zero answer keys or rationales.
+- [ ] **P3-03 Server-Side Timing & Response Persistence**
+  - **Goal:** Implement `PUT /v1/exams/attempts/:attemptId/responses` enforcing `expiresAt + 30s` server UTC cutoff and atomic response upserts.
+  - **Satisfies:** `FR-006`
+  - **Acceptance Criteria:** Submissions past `expiresAt + 30s` return `409 ATTEMPT_LOCKED` and auto-finalize the attempt.
+- [ ] **P3-04 Deterministic Scoring & Post-Submit / Practice Review**
+  - **Goal:** Implement `POST /v1/exams/attempts/:attemptId/submit` and `GET /v1/exams/attempts/:attemptId/result` computing total score (`scoreCorrect / scoreTotal`, `scorePercent`), `passed` (`scorePercent >= passMarkPercent`, default 50%), topic breakdown, per-question `isCorrect` + right option + written rationale, and immediate single-question answer check in `TUTOR` (Practice) mode.
+  - **Satisfies:** `FR-007`
+  - **Acceptance Criteria:** Repeat submit calls are idempotent; unit tests verify exact scoring, `50%` pass/fail boundary, and auto-submit on timeout.
+- [ ] **P3-05 Mobile & Desktop Exam Player & Review UI**
+  - **Goal:** Build `apps/web` exam player & review screens implementing `docs/02 §5 & §8`: Exam Mode (56px top bar, ≥ 48px option rows, navigator sheet, `0ms` animations), Practice Mode (immediate `Correct`/`Wrong` + explanation below question), and Post-Exam Review showing score out of total, **`Passed`** (≥ 50%) or **`Failed`** (< 50%), **`Correct`/`Wrong`** below every question, and **`All | Wrong Only | Flagged`** filter tabs using plain English everywhere.
+  - **Satisfies:** `NFR-009`, `NFR-010`, `docs/02 §5, §8`
+  - **Acceptance Criteria:** Zero horizontal overflow at `360px`; all touch targets ≥ 48px; zero animations in `TIMED` mode; post-submit & timeout results display `Passed`/`Failed`, per-question `Correct`/`Wrong`, and `Wrong Only` filtering.
+
+---
+
+## Phase P4: Chapa Payments, Entitlements & Reconciliation (Prerequisites: P1, P2)
+
+- [ ] **P4-01 Product Catalog, Price Versions & Order Creation**
+  - **Goal:** Implement `GET /v1/catalog/products` and `POST /v1/orders` using server-side `PriceVersion.amountMinor` (ETB integer minor units) and `Idempotency-Key`.
+  - **Satisfies:** `FR-008`, `BR-007`
+  - **Acceptance Criteria:** Client-supplied price fields are ignored; duplicate `Idempotency-Key` returns original `PENDING` order.
+- [ ] **P4-02 Chapa Checkout Initialization**
+  - **Goal:** Implement `POST /v1/payments/chapa/initialize` generating unique `tx_ref` and calling Chapa `/v1/transaction/initialize` (`docs/05`), reusing valid active `checkout_url` on duplicate taps.
+  - **Satisfies:** `FR-009`
+  - **Acceptance Criteria:** Unique `tx_ref` persisted; duplicate taps reuse active `checkout_url`; sandbox/mock tests pass.
+- [ ] **P4-03 Hardened Chapa Webhook & Server-Side Verify Activation**
+  - **Goal:** Implement `POST /v1/payments/chapa/webhook` (raw body capture, constant-time HMAC check, `PaymentEvent` persistence before `200`, mandatory `/transaction/verify/<tx_ref>` verifying `tx_ref`, `amount`, `currency === "ETB"`, `status === "success"`, and atomic `Payment`/`Order`/`Entitlement` TX).
+  - **Satisfies:** `FR-010`, `FR-011`, `BR-001`, `BR-002`
+  - **Acceptance Criteria:** Signed-fixture, concurrent replay, and amount/currency mismatch tests pass; client redirect never grants access.
+- [ ] **P4-04 pg-boss Payment Reconciliation Worker**
+  - **Goal:** Implement 2-minute `pg-boss` cron verifying `PENDING` orders > 5 min old against Chapa, expiring orders > 24h old, and marking mismatches `DISPUTED`.
+  - **Satisfies:** `FR-012`, `BR-002`
+  - **Acceptance Criteria:** Integration tests verify recovery of missed-webhook orders, expiration of stale orders, and mismatch flagging.
+- [ ] **P4-05 Entitlements, Expiry & Checkout Status UI**
+  - **Goal:** Implement `GET /v1/entitlements/me`, `GET /v1/orders/:orderId`, `GET /v1/orders/me`, server-UTC `valid_until` expiry evaluation, and `/checkout` + `/checkout/status` polling UI in plain English (`"Checking your payment..."` → `"Pass Active"`) with a prominent **"Contact Support on Telegram (`@Exit_pass`)"** button + 1-tap **"Copy Payment Reference"** helper (no support hours shown).
+  - **Satisfies:** `FR-004`, `FR-011`, `FR-013`, `BR-001`, `BR-003`
+  - **Acceptance Criteria:** Entitlements expire automatically at server `valid_until` while respecting in-flight attempts (`EC-03`); Season Pass paywall converts free user to paid user; pending/failed checkout displays plain-English status, Telegram DM button, and copyable reference.
+
+---
+
+## Phase P5: Lean Offline Dorm Mode & Data-Saver PWA (Prerequisites: P3, P4)
+
+- [ ] **P5-01 Workbox Service Worker & Safe Reload Prompt**
+  - **Goal:** Configure `vite-plugin-pwa` (Workbox) app-shell caching so the PWA loads offline and prompts for updates without ever reloading during an active `IN_PROGRESS` exam.
+  - **Satisfies:** `FR-026`, `NFR-001`, `NFR-002`
+  - **Acceptance Criteria:** SW waiting state never interrupts or reloads an active exam; prompts only outside active attempts.
+- [ ] **P5-02 Paid-Only Encrypted Offline Pack API & Builder**
+  - **Goal:** Implement `GET /v1/offline/packs` and `POST /v1/offline/packs/:packId/lease` (strictly gated to `ACTIVE` entitlements; `403 ENTITLEMENT_REQUIRED` for free tier) delivering versioned discipline packs encrypted with AES-GCM-256 and a short-lived (max 7-day, capped at `Entitlement.valid_until`) device-bound session key.
+  - **Satisfies:** `FR-014`, `NFR-004`, `BR-004`
+  - **Acceptance Criteria:** Free-tier requests return `403`; paid user receives encrypted pack payload + checksum + bounded key lease; pack contains zero plaintext answers at rest.
+- [ ] **P5-03 Dexie Encrypted Storage, Offline Exam/Practice & Clock-Tamper Guard**
+  - **Goal:** Implement `apps/web` Dexie.js storage keeping encrypted pack blobs at rest, in-memory per-item decryption for offline Exam Mode, Practice Mode, and Topic Practice, non-blocking `"Studying Offline"` badge, and monotonic elapsed-time vs `last_known_server_utc` clock-rollback lock (> 5 min rollback or > 7 day lease).
+  - **Satisfies:** `FR-015`, `EC-04`, `docs/03 §4`
+  - **Acceptance Criteria:** Inspecting IndexedDB shows ciphertext blobs only (no plaintext answer keys); paid user can run offline timed mocks, topic practice, and `Correct`/`Wrong` review; rolling clock back locks new offline attempts and prompts online re-sync in plain English.
+- [ ] **P5-04 Idempotent Offline Attempt Sync**
+  - **Goal:** Implement `POST /v1/sync/attempts` and client Dexie outbox flusher syncing completed offline attempts/responses idempotently by `(device_id, client_event_id)`, honoring a 24h post-expiry sync grace window, and flagging synced attempts `UNVERIFIED_OFFLINE`.
+  - **Satisfies:** `FR-016`, `EC-05`, `EC-11`
+  - **Acceptance Criteria:** Replayed/duplicate/out-of-order sync batches produce zero duplicate rows; offline attempts appear in history/readiness tagged `UNVERIFIED_OFFLINE`.
+- [ ] **P5-05 Data-Saver Mode**
+  - **Goal:** Implement Data-Saver toggle (auto-enabled when `navigator.connection.saveData === true`) blocking non-essential image downloads and rendering accessible alt-text placeholders with an on-demand "Load image" button.
+  - **Satisfies:** `FR-027`, `NFR-012`
+  - **Acceptance Criteria:** Zero image network requests fire when Data-Saver is active until user taps "Load image".
+
+---
+
+## Phase P6: Pass Readiness (Prerequisites: P3, P5)
+
+- [ ] **P6-01 Blueprint Mastery Aggregation & Readiness API**
+  - **Goal:** Update `MasterySnapshot` on online submit and offline sync per `(userId, blueprintModuleId)` and implement `GET /v1/readiness/me` computing qualitative band (`Not yet` / `Borderline` / `On track`) + top 3 weak modules + method summary (`BR-008`, strictly zero numeric pass probability).
+  - **Satisfies:** `FR-017`, `BR-008`
+  - **Acceptance Criteria:** Minimum sample threshold enforced before issuing `On track`; response never contains numeric pass probability; unit tests cover edge cases.
+- [ ] **P6-02 Readiness Dashboard UI**
+  - **Goal:** Build learner Readiness view showing plain-English band (`"Needs More Practice"` / `"Almost Ready"` / `"Ready to Pass"`), per-topic progress bars, top 3 weakest topics with a **"Practice This Topic"** button, offline-data note (`"Includes offline practice"`), and method/limits disclosure.
+  - **Satisfies:** `FR-017`, `BR-008`, `docs/02 §8`
+  - **Acceptance Criteria:** Topic progress bars, plain-English labels, and method/limits disclosure render clearly; zero unverified probability percentages in DOM.
+
+---
+
+## Phase P7: Single-Operator Admin Dashboard (Prerequisites: P2, P4)
+
+- [ ] **P7-01 Single-Admin Auth Guard & Catalog / Sitting / Pricing Manager**
+  - **Goal:** Gate `/admin` and `/v1/admin/*` to `SUPER_ADMIN` / `OPS_ADMIN` (single operator) and build straightforward CRUD UI + endpoints for `Discipline`, `Blueprint`, `ExamSitting` (`Africa/Addis_Ababa`), and ETB `PriceVersion`s.
+  - **Satisfies:** `FR-025`, `BR-007`
+  - **Acceptance Criteria:** Owner can launch a discipline, edit blueprint weights (100%), set exam sitting dates, and publish new ETB prices without altering past orders.
+- [ ] **P7-02 Question, Mock Exam & Bulk Import Manager**
+  - **Goal:** Build straightforward Admin UI + endpoints (`/v1/admin/questions*`, `/v1/admin/mocks*`, bulk JSON import) allowing the solo owner to create, edit, preview KaTeX, assign custom metadata fields, and directly publish questions and mock exams (`DRAFT` → `PUBLISHED`).
+  - **Satisfies:** `FR-024`
+  - **Acceptance Criteria:** Owner can create/import questions, preview rendered math, and publish mocks directly to learners and offline packs.
+- [ ] **P7-03 Order Lookup & Manual Chapa Re-Verify**
+  - **Goal:** Build Admin Orders screen (`GET /v1/admin/orders`, `GET /v1/admin/orders/:orderId`, `POST /v1/admin/orders/:orderId/reverify`) to inspect `PaymentEvent`s and manually trigger Chapa verification for stuck student payments.
+  - **Satisfies:** `FR-023`
+  - **Acceptance Criteria:** Owner can look up a student's order by phone/`tx_ref` and re-verify against Chapa idempotently.
+
+---
+
+## Phase P8: MVP Verification & Launch Gate (Prerequisites: P1–P7)
+
+- [ ] **P8-01 Core Automated Test Gate & Bundle Budget Check**
+  - **Goal:** Verify full test suite passes (Chapa signed webhook/verify/mismatch/reconcile, exam scoring, 2-mock paywall, offline sync deduplication, clock-tamper guard, PII log redaction) and `apps/web` gzipped initial shell ≤ 250 KB.
+  - **Satisfies:** `NFR-002`, `NFR-008`, `CLAUDE.md §10`
+  - **Acceptance Criteria:** `npm run lint && npm run format && npm run typecheck && npm test --workspaces --if-present && npm run build && npm run budget` all pass green.
+- [ ] **P8-02 Staging Smoke Test, Mobile Viewport Check & Backup Runbook**
+  - **Goal:** Document `infra/` deploy + Postgres PITR backup/restore steps, test full learner flow on Chapa sandbox and `360×800` mobile Chrome viewport, and verify plain-English copy, `/help` How-to-Use/FAQ page, and `@Exit_pass` Telegram DM links across login, app shell, and checkout status (without appearing during `TIMED` exams).
+  - **Satisfies:** `NFR-001`, `NFR-006`, `docs/02 §8`
+  - **Acceptance Criteria:** End-to-end flow (OTP login → `/help` FAQ → 2 free mocks + `Passed`/`Failed` review → paywall → Chapa sandbox checkout → offline Study & Topic Practice → online sync → readiness) and Telegram links verified on 360px viewport.
+
+---
+
+## Version 2 (v2.0) Backlog — DO NOT IMPLEMENT IN MVP
+
+> Explicitly excluded from v1.0 to fit the 1-month Claude Code Pro token budget. Unused schema tables in `infra/db/schema.prisma` remain untouched for clean v2 activation.
+
+- **[v2.0] AI Tutor & Amharic LLM Gateway** (former `P7`: `LlmGateway`, SSE streaming, `TutorSession`, `TutorUsageLedger`, 50-item Amharic bake-off `OQ-06`).
+- **[v2.0] Group Purchases & Seat Codes** (former `P8`: `GroupPurchase`, `SeatCode`, `SeatRedemption`, `SELECT ... FOR UPDATE` redemption, seat revocation).
+- **[v2.0] Google Play Store TWA Wrapper & Companion Mode** (former `P5-07` & `P1-05`: Bubblewrap `.aab`, `assetlinks.json`, TWA purchase suppression `OQ-15`, standalone `/delete-account` & DSR export `FR-028`, `FR-029`).
+- **[v2.0] Multi-Role Content Authoring & Peer-Review Workflow** (former `P2-03` `SELF_REVIEW_FORBIDDEN`, separate `CONTENT_AUTHOR` / `CONTENT_REVIEWER` dashboards).
+- **[v2.0] In-App Support Ticketing & Programmatic Chapa Refund UI** (former `P9-03`, `P9-04`: `SupportTicket` portal and `POST /v1/admin/refunds` — handle via direct support link + Chapa dashboard in v1).
+- **[v2.0] Enterprise Scale & Compliance Automation** (former `P10`: k6 load testing, external pen-test, Playwright throttled 3G CI matrix, full Prometheus/OTel dashboards, formal Proclamation No. 1321/2024 ECA filing package).
