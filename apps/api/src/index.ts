@@ -1,1 +1,74 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildApp, type ApiAppInstance } from './app.ts';
+import { loadApiConfig } from './config.ts';
+import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
+
 export const PACKAGE_NAME = 'api' as const;
+
+export { buildApp, type ApiAppInstance } from './app.ts';
+export { loadApiConfig, type ApiConfig } from './config.ts';
+export { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
+
+export interface StartedApiServer {
+  readonly app: ApiAppInstance;
+  stop(): Promise<void>;
+}
+
+export async function startApiServer(): Promise<StartedApiServer> {
+  await import('dotenv/config');
+  const config = loadApiConfig();
+  const prisma = createPrismaClient(config.databaseUrl);
+  await prisma.$connect();
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: createDatabaseHealthCheck(prisma),
+  });
+
+  await app.listen({ port: config.port, host: config.host });
+
+  let stopped = false;
+  return {
+    app,
+    stop: async (): Promise<void> => {
+      if (stopped) return;
+      stopped = true;
+      await app.close();
+      await prisma.$disconnect();
+    },
+  };
+}
+
+const isMainModule =
+  process.argv[1] !== undefined &&
+  resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1]);
+
+if (isMainModule) {
+  startApiServer()
+    .then((server) => {
+      const shutdown = async (signal: string): Promise<void> => {
+        server.app.log.info({ event: 'shutdown_signal', signal });
+        await server.stop();
+        process.exit(0);
+      };
+      process.once('SIGINT', () => {
+        void shutdown('SIGINT');
+      });
+      process.once('SIGTERM', () => {
+        void shutdown('SIGTERM');
+      });
+    })
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : 'Unknown error';
+      console.error(
+        JSON.stringify({
+          service: 'exit-pass-api',
+          level: 'fatal',
+          event: 'api_boot_failed',
+          message,
+        }),
+      );
+      process.exit(1);
+    });
+}

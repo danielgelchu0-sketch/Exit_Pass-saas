@@ -11,7 +11,7 @@
 - [x] **P0-01 Monorepo & Package Layout** *(Scaffolded: `apps/*`, `packages/*`, strict TS config, root scripts)*
 - [x] **P0-02 Tooling, Design Tokens & Font Assets** *(Scaffolded: ESLint, Prettier, Tailwind, `tokens.css`, Inter + Noto Sans Ethiopic)*
 - [x] **P0-03 CI Skeleton & Bundle Budget Gate** *(Scaffolded: `.github/workflows/ci.yml`, `scripts/check-bundle-budget.mjs` ≤ 250 KB)*
-- [ ] **P0-04 Environment Config, Database & Worker Wiring**
+- [x] **P0-04 Environment Config, Database & Worker Wiring**
   - **Goal:** Finish wiring `apps/api` (Fastify bootstrap, `/health`, Prisma client, CORS/CSP headers), `apps/worker` (`pg-boss` bootstrap), and `packages/shared` (ETB minor-unit money helpers, error codes, `Africa/Addis_Ababa` + Ge'ez date helpers). *(S3/MinIO optional in MVP if encrypted offline packs are served directly via API/CDN.)*
   - **Satisfies:** `NFR-005`, `NFR-007`, `NFR-011`, `docs/03 §1, §6`
   - **Acceptance Criteria:** `apps/api` and `apps/worker` start cleanly against Postgres 16, `/health` returns `200`, and `npm run typecheck` passes.

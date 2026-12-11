@@ -1,0 +1,141 @@
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import Fastify, {
+  type FastifyError,
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from 'fastify';
+import type { Logger } from 'pino';
+import { AppError, toErrorEnvelope } from '@exit-pass/shared';
+import type { ApiConfig } from './config.ts';
+import type { DatabaseHealthCheck } from './db.ts';
+import { createLogger } from './observability/logger.ts';
+
+export type ApiAppInstance = FastifyInstance<Server, IncomingMessage, ServerResponse, Logger>;
+
+export interface BuildAppDeps {
+  readonly config: ApiConfig;
+  readonly checkDbHealth: DatabaseHealthCheck;
+  readonly logger?: Logger;
+}
+
+export interface HealthResponse {
+  readonly status: 'ok' | 'degraded';
+  readonly db: 'ok' | 'error';
+  readonly timestamp: string;
+}
+
+const HEALTH_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['status', 'db', 'timestamp'],
+  properties: {
+    status: { type: 'string', enum: ['ok', 'degraded'] },
+    db: { type: 'string', enum: ['ok', 'error'] },
+    timestamp: { type: 'string' },
+  },
+} as const;
+
+export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
+  const logger = deps.logger ?? createLogger(undefined, deps.config.logLevel);
+  const app = Fastify<Server, IncomingMessage, ServerResponse, Logger>({
+    loggerInstance: logger,
+    requestIdHeader: 'x-request-id',
+  });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        fontSrc: ["'self'"],
+        connectSrc: ["'self'", ...deps.config.cspConnectSrc],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+      },
+    },
+    frameguard: { action: 'deny' },
+    hsts:
+      deps.config.nodeEnv === 'production'
+        ? { maxAge: 31_536_000, includeSubDomains: true }
+        : false,
+  });
+
+  const allowedOrigins = new Set(deps.config.corsAllowedOrigins);
+  await app.register(cors, {
+    origin: (origin, cb): void => {
+      if (origin === undefined || allowedOrigins.has(origin)) {
+        cb(null, true);
+        return;
+      }
+      cb(null, false);
+    },
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Request-Id'],
+    credentials: false,
+  });
+
+  app.setErrorHandler(
+    async (
+      error: FastifyError | Error,
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ): Promise<void> => {
+      if (error instanceof AppError) {
+        await reply.code(error.statusCode).send(toErrorEnvelope(error));
+        return;
+      }
+
+      const maybeValidation = error as FastifyError;
+      if (maybeValidation.validation !== undefined) {
+        await reply.code(400).send({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Invalid request',
+          },
+        });
+        return;
+      }
+
+      request.log.error({ errName: error.name, message: error.message }, 'unhandled_api_error');
+      await reply.code(500).send({
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'Internal server error',
+        },
+      });
+    },
+  );
+
+  app.get(
+    '/health',
+    {
+      schema: {
+        response: {
+          200: HEALTH_RESPONSE_SCHEMA,
+          503: HEALTH_RESPONSE_SCHEMA,
+        },
+      },
+    },
+    async (_request: FastifyRequest, reply: FastifyReply): Promise<HealthResponse> => {
+      const dbOk = await deps.checkDbHealth();
+      const payload: HealthResponse = {
+        status: dbOk ? 'ok' : 'degraded',
+        db: dbOk ? 'ok' : 'error',
+        timestamp: new Date().toISOString(),
+      };
+      if (!dbOk) {
+        void reply.code(503);
+      }
+      return payload;
+    },
+  );
+
+  return app;
+}
