@@ -39,6 +39,7 @@ interface StoredAttempt {
   mockExamId: string | null;
   mode: AttemptMode;
   status: AttemptStatus;
+  verificationStatus: string;
   startedAt: Date;
   expiresAt: Date | null;
   submittedAt: Date | null;
@@ -64,12 +65,22 @@ interface StoredEntitlement {
   status: EntitlementStatus;
   validFrom: Date;
   validUntil: Date;
+  examSitting?: { passMarkPercent: number } | null;
+}
+
+interface StoredExamSitting {
+  id: string;
+  passMarkPercent: number;
+  isActive: boolean;
+  passValidFrom: Date;
 }
 
 function createExamTestSetup(options?: {
   readonly attemptsPerHour?: number;
   readonly itemsPerMin?: number;
   readonly responsesPerMin?: number;
+  readonly submitPerMin?: number;
+  readonly resultPerMin?: number;
   readonly now?: () => Date;
 }) {
   const config = loadApiConfig({
@@ -94,10 +105,42 @@ function createExamTestSetup(options?: {
     [UNLAUNCHED_DISCIPLINE_ID, { id: UNLAUNCHED_DISCIPLINE_ID, isLaunched: false }],
   ]);
 
-  const modules = new Map<string, { id: string; disciplineId: string }>([
-    [MODULE_ID, { id: MODULE_ID, disciplineId: DISCIPLINE_ID }],
-    [OTHER_MODULE_ID, { id: OTHER_MODULE_ID, disciplineId: DISCIPLINE_ID }],
+  const modules = new Map<
+    string,
+    {
+      id: string;
+      disciplineId: string;
+      code: string;
+      title: string;
+      amharicTitle: string | null;
+      sortOrder: number;
+    }
+  >([
+    [
+      MODULE_ID,
+      {
+        id: MODULE_ID,
+        disciplineId: DISCIPLINE_ID,
+        code: 'MOD_1',
+        title: 'Foundations & Logic',
+        amharicTitle: 'መሰረታዊ ሎጂክ',
+        sortOrder: 1,
+      },
+    ],
+    [
+      OTHER_MODULE_ID,
+      {
+        id: OTHER_MODULE_ID,
+        disciplineId: DISCIPLINE_ID,
+        code: 'MOD_2',
+        title: 'Algorithms',
+        amharicTitle: null,
+        sortOrder: 2,
+      },
+    ],
   ]);
+
+  const examSittings: StoredExamSitting[] = [];
 
   const mockExams = [
     {
@@ -378,6 +421,21 @@ function createExamTestSetup(options?: {
             e.validUntil.getTime() > args.where.validUntil.gt.getTime(),
         ).length;
       },
+      async findFirst(args: { where: { userId: string; status: EntitlementStatus } }) {
+        const matched = entitlements
+          .filter((e) => e.userId === args.where.userId && e.status === args.where.status)
+          .sort((a, b) => b.validUntil.getTime() - a.validUntil.getTime())[0];
+        if (matched === undefined) return null;
+        return { examSitting: matched.examSitting ?? null };
+      },
+    },
+    examSitting: {
+      async findFirst(args: { where: { isActive: boolean } }) {
+        const matched = examSittings
+          .filter((s) => s.isActive === args.where.isActive)
+          .sort((a, b) => b.passValidFrom.getTime() - a.passValidFrom.getTime())[0];
+        return matched === undefined ? null : { passMarkPercent: matched.passMarkPercent };
+      },
     },
     mockExam: {
       async findMany(args: { where: { disciplineId: string; reviewStatus: ReviewStatus } }) {
@@ -420,7 +478,14 @@ function createExamTestSetup(options?: {
         };
         skip?: number;
         take?: number;
-        include?: { question: { include: { explanation?: boolean } } };
+        include?: {
+          question: {
+            include: {
+              blueprintModule?: unknown;
+              explanation?: boolean;
+            };
+          };
+        };
       }) {
         const allowed = new Set(args.where.question.licenceStatus.in);
         const filtered = mockExamItems
@@ -450,10 +515,14 @@ function createExamTestSetup(options?: {
           if (q === undefined) {
             throw new Error(`Missing question ${item.questionId}`);
           }
+          const mod = modules.get(q.blueprintModuleId);
           return {
             ...item,
             question: {
               ...q,
+              ...(args.include?.question.include.blueprintModule !== undefined && mod !== undefined
+                ? { blueprintModule: mod }
+                : {}),
               ...(args.include?.question.include.explanation === true
                 ? { explanation: q.explanation }
                 : {}),
@@ -479,17 +548,20 @@ function createExamTestSetup(options?: {
     question: {
       async findMany(args: {
         where: {
-          disciplineId: string;
+          id?: { in: string[] };
+          disciplineId?: string;
           blueprintModuleId?: string;
           reviewStatus: ReviewStatus;
           licenceStatus: { in: LicenceStatus[] };
         };
         take?: number;
+        include?: { options?: unknown; explanation?: boolean };
       }) {
         const allowed = new Set(args.where.licenceStatus.in);
         const filtered = questions.filter(
           (q) =>
-            q.disciplineId === args.where.disciplineId &&
+            (args.where.id === undefined || args.where.id.in.includes(q.id)) &&
+            (args.where.disciplineId === undefined || q.disciplineId === args.where.disciplineId) &&
             (args.where.blueprintModuleId === undefined ||
               q.blueprintModuleId === args.where.blueprintModuleId) &&
             q.reviewStatus === args.where.reviewStatus &&
@@ -538,6 +610,7 @@ function createExamTestSetup(options?: {
         const created: StoredAttempt = {
           id: randomUUID(),
           ...args.data,
+          verificationStatus: 'VERIFIED_ONLINE',
           submittedAt: null,
           scoreCorrect: null,
           scoreTotal: null,
@@ -672,7 +745,14 @@ function createExamTestSetup(options?: {
         };
         skip?: number;
         take?: number;
-        include?: { question: { include: { explanation?: boolean } } };
+        include?: {
+          question: {
+            include: {
+              blueprintModule?: unknown;
+              explanation?: boolean;
+            };
+          };
+        };
       }) {
         const filtered = attemptResponses.filter((resp) => {
           if (resp.attemptId !== args.where.attemptId) return false;
@@ -703,10 +783,14 @@ function createExamTestSetup(options?: {
           if (q === undefined) {
             throw new Error(`Missing question ${resp.questionId}`);
           }
+          const mod = modules.get(q.blueprintModuleId);
           return {
             ...resp,
             question: {
               ...q,
+              ...(args.include?.question.include.blueprintModule !== undefined && mod !== undefined
+                ? { blueprintModule: mod }
+                : {}),
               ...(args.include?.question.include.explanation === true
                 ? { explanation: q.explanation }
                 : {}),
@@ -751,6 +835,22 @@ function createExamTestSetup(options?: {
           }),
         }
       : {}),
+    ...(options?.submitPerMin !== undefined
+      ? {
+          submitRateLimiter: createSlidingWindowRateLimiter({
+            maxRequests: options.submitPerMin,
+            windowSec: 60,
+          }),
+        }
+      : {}),
+    ...(options?.resultPerMin !== undefined
+      ? {
+          resultRateLimiter: createSlidingWindowRateLimiter({
+            maxRequests: options.resultPerMin,
+            windowSec: 60,
+          }),
+        }
+      : {}),
   });
 
   const accessToken = tokenService.signAccessToken({
@@ -768,6 +868,7 @@ function createExamTestSetup(options?: {
     accessToken,
     otherUserAccessToken,
     entitlements,
+    examSittings,
     attempts,
     attemptResponses,
     questions,
@@ -1483,6 +1584,314 @@ test('PUT /v1/exams/attempts/:attemptId/responses past expiresAt + 30s returns 4
     });
     assert.equal(rateLimited.statusCode, 429);
     assert.equal(rateLimited.json<{ error: { code: string } }>().error.code, 'RATE_LIMITED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /submit and GET /result compute deterministic score, 50% pass boundary, module breakdown, and idempotent repeat submit', async () => {
+  let now = new Date('2026-12-11T10:00:00Z');
+  const { appPromise, accessToken, otherUserAccessToken, examSittings, questions, q1Id, q2Id } =
+    createExamTestSetup({ submitPerMin: 2, resultPerMin: 1, now: () => now });
+  const app = await appPromise;
+
+  try {
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    const { attemptId } = startRes.json<{ attemptId: string }>();
+
+    // GET /result before submit -> 409 NOT_SUBMITTED
+    const preSubmitResult = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/result`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(preSubmitResult.statusCode, 409);
+    assert.equal(preSubmitResult.json<{ error: { code: string } }>().error.code, 'NOT_SUBMITTED');
+
+    // Save 1 correct answer out of 2 questions (exact 50% boundary; leave q2 unanswered)
+    const q1CorrectOptionId = questions[0]?.options[1]?.id ?? '';
+    const q2CorrectOptionId = questions[1]?.options[0]?.id ?? '';
+    await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: q1CorrectOptionId,
+            isFlagged: true,
+            timeSpentSeconds: 35,
+          },
+        ],
+      },
+    });
+
+    // Unauthenticated & non-owner checks on submit
+    const unauthSubmit = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+    });
+    assert.equal(unauthSubmit.statusCode, 401);
+
+    const otherSubmit = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${otherUserAccessToken}` },
+    });
+    assert.equal(otherSubmit.statusCode, 403);
+
+    // Submit (accepts empty JSON {} and scores 1/2 = 50% >= 50% -> passed: true)
+    now = new Date('2026-12-11T10:15:00Z');
+    const submit1 = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {},
+    });
+    assert.equal(submit1.statusCode, 200);
+    assert.deepEqual(submit1.json(), {
+      attemptId,
+      status: 'SUBMITTED',
+      scoreCorrect: 1,
+      scoreTotal: 2,
+      scorePercent: 50,
+      passMarkPercent: 50,
+      passed: true,
+    });
+
+    // Repeat submit is idempotent (returns 200 without altering score)
+    now = new Date('2026-12-11T10:16:00Z');
+    const submit2 = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(submit2.statusCode, 200);
+    assert.deepEqual(submit2.json(), submit1.json());
+
+    // Verify GET /result returns full review payload + moduleBreakdown + watermarked items
+    const resultRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/result`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(resultRes.statusCode, 200);
+    const resultBody = resultRes.json<{
+      attempt: {
+        id: string;
+        status: string;
+        submittedAt: string | null;
+        scoreCorrect: number;
+        scoreTotal: number;
+        scorePercent: number;
+      };
+      passed: boolean;
+      passMarkPercent: number;
+      moduleBreakdown: Array<{
+        blueprintModuleId: string;
+        code: string;
+        totalCount: number;
+        correctCount: number;
+        accuracyPercent: number;
+      }>;
+      itemsWithRationales: Array<{
+        questionId: string;
+        stemMarkdown: string;
+        selectedOptionId: string | null;
+        correctOptionId: string | null;
+        isCorrect: boolean;
+        isFlagged: boolean;
+        explanation: { rationaleMarkdown: string; amharicConceptNotes: string | null } | null;
+      }>;
+    }>();
+
+    assert.equal(resultBody.attempt.status, 'SUBMITTED');
+    assert.equal(resultBody.attempt.submittedAt, '2026-12-11T10:15:00.000Z');
+    assert.equal(resultBody.passed, true);
+    assert.equal(resultBody.passMarkPercent, 50);
+    assert.deepEqual(resultBody.moduleBreakdown, [
+      {
+        blueprintModuleId: MODULE_ID,
+        code: 'MOD_1',
+        title: 'Foundations & Logic',
+        amharicTitle: 'መሰረታዊ ሎጂክ',
+        totalCount: 2,
+        correctCount: 1,
+        accuracyPercent: 50,
+      },
+    ]);
+    assert.equal(resultBody.itemsWithRationales.length, 2);
+    assert.equal(resultBody.itemsWithRationales[0]?.questionId, q1Id);
+    assert.equal(resultBody.itemsWithRationales[0]?.isCorrect, true);
+    assert.equal(resultBody.itemsWithRationales[0]?.selectedOptionId, q1CorrectOptionId);
+    assert.equal(resultBody.itemsWithRationales[0]?.correctOptionId, q1CorrectOptionId);
+    assert.equal(resultBody.itemsWithRationales[0]?.isFlagged, true);
+    assert.equal(
+      resultBody.itemsWithRationales[0]?.explanation?.rationaleMarkdown,
+      '3 squared equals 9.',
+    );
+    assert.equal(
+      extractWatermarkTagFromText(resultBody.itemsWithRationales[0]?.stemMarkdown ?? ''),
+      createWatermarkTag(USER_ID, DEVICE_ID),
+    );
+    // Unanswered q2 -> isCorrect: false, correctOptionId present, explanation present
+    assert.equal(resultBody.itemsWithRationales[1]?.questionId, q2Id);
+    assert.equal(resultBody.itemsWithRationales[1]?.selectedOptionId, null);
+    assert.equal(resultBody.itemsWithRationales[1]?.correctOptionId, q2CorrectOptionId);
+    assert.equal(resultBody.itemsWithRationales[1]?.isCorrect, false);
+    assert.equal(
+      resultBody.itemsWithRationales[1]?.explanation?.rationaleMarkdown,
+      'AND requires every input to be 1.',
+    );
+
+    // If ExamSitting passMarkPercent is 60%, 50% fails -> passed: false
+    examSittings.push({
+      id: randomUUID(),
+      passMarkPercent: 60,
+      isActive: true,
+      passValidFrom: new Date('2026-12-01T00:00:00Z'),
+    });
+    const submitHigherBar = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {},
+    });
+    assert.equal(submitHigherBar.statusCode, 200);
+    assert.equal(submitHigherBar.json<{ passed: boolean }>().passed, false);
+
+    // 3rd submit within the 10:16 window hits 429 RATE_LIMITED
+    const submitRateLimited = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(submitRateLimited.statusCode, 429);
+
+    // 2nd result call within the 10:16 window hits 429 RATE_LIMITED
+    const resultRateLimited = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/result`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(resultRateLimited.statusCode, 429);
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /submit auto-submits as EXPIRED_SUBMITTED on timeout and TUTOR PUT /responses gives immediate single-question feedback', async () => {
+  let now = new Date('2026-12-11T10:00:00Z');
+  const { appPromise, accessToken, entitlements, questions, q1Id } = createExamTestSetup({
+    now: () => now,
+  });
+  const app = await appPromise;
+
+  try {
+    // 1) Timeout auto-submit via POST /submit when expiresAt + 30s has elapsed
+    const timedStart = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    const { attemptId: timedId, expiresAt } = timedStart.json<{
+      attemptId: string;
+      expiresAt: string;
+    }>();
+
+    // Save 0 correct (1 wrong answer -> 0% < 50% -> Failed)
+    await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${timedId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: questions[0]?.options[0]?.id ?? '',
+            isFlagged: false,
+            timeSpentSeconds: 10,
+          },
+        ],
+      },
+    });
+
+    now = new Date(Date.parse(expiresAt) + 60_000);
+    const timeoutSubmit = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${timedId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {},
+    });
+    assert.equal(timeoutSubmit.statusCode, 200);
+    assert.deepEqual(timeoutSubmit.json(), {
+      attemptId: timedId,
+      status: 'EXPIRED_SUBMITTED',
+      scoreCorrect: 0,
+      scoreTotal: 2,
+      scorePercent: 0,
+      passMarkPercent: 50,
+      passed: false,
+    });
+
+    // 2) TUTOR mode immediate single-question answer check via PUT /responses
+    entitlements.push({
+      id: randomUUID(),
+      userId: USER_ID,
+      status: 'ACTIVE',
+      validFrom: new Date('2026-12-01T00:00:00Z'),
+      validUntil: new Date('2027-07-01T00:00:00Z'),
+    });
+
+    const tutorStart = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TUTOR', blueprintModuleId: MODULE_ID, questionLimit: 2 },
+    });
+    const { attemptId: tutorId } = tutorStart.json<{ attemptId: string }>();
+
+    const tutorCheckRes = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${tutorId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: questions[0]?.options[0]?.id ?? '',
+            isFlagged: false,
+            timeSpentSeconds: 15,
+          },
+        ],
+      },
+    });
+    assert.equal(tutorCheckRes.statusCode, 200);
+    const tutorCheckBody = tutorCheckRes.json<{
+      savedCount: number;
+      feedback?: Array<{
+        questionId: string;
+        selectedOptionId: string | null;
+        isCorrect: boolean | null;
+        correctOptionId: string | null;
+        explanation: { rationaleMarkdown: string } | null;
+      }>;
+    }>();
+    assert.equal(tutorCheckBody.savedCount, 1);
+    assert.equal(tutorCheckBody.feedback?.length, 1);
+    assert.equal(tutorCheckBody.feedback?.[0]?.isCorrect, false);
+    assert.equal(tutorCheckBody.feedback?.[0]?.correctOptionId, questions[0]?.options[1]?.id ?? '');
+    assert.equal(
+      tutorCheckBody.feedback?.[0]?.explanation?.rationaleMarkdown,
+      '3 squared equals 9.',
+    );
   } finally {
     await app.close();
   }

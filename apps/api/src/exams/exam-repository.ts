@@ -5,6 +5,7 @@ export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 2;
 export const DEFAULT_TOPIC_PRACTICE_LIMIT = 20;
 export const MAX_TOPIC_PRACTICE_LIMIT = 100;
 export const RESPONSE_GRACE_WINDOW_MS = 30_000;
+export const DEFAULT_PASS_MARK_PERCENT = 50;
 
 export interface MockExamCatalogItem {
   readonly id: string;
@@ -106,9 +107,89 @@ export interface SaveAttemptResponsesRepoInput {
   readonly now: Date;
 }
 
+export interface TutorResponseFeedbackItem {
+  readonly questionId: string;
+  readonly selectedOptionId: string | null;
+  readonly isCorrect: boolean | null;
+  readonly correctOptionId: string | null;
+  readonly explanation: AttemptQuestionExplanationView | null;
+}
+
 export interface SaveAttemptResponsesRepoResult {
   readonly savedCount: number;
   readonly serverTime: string;
+  readonly feedback?: readonly TutorResponseFeedbackItem[] | undefined;
+}
+
+export interface SubmitAttemptRepoInput {
+  readonly userId: string;
+  readonly attemptId: string;
+  readonly now: Date;
+}
+
+export interface SubmitAttemptRepoResult {
+  readonly attemptId: string;
+  readonly status: AttemptStatus;
+  readonly scoreCorrect: number;
+  readonly scoreTotal: number;
+  readonly scorePercent: number;
+  readonly passMarkPercent: number;
+  readonly passed: boolean;
+}
+
+export interface GetAttemptResultRepoInput {
+  readonly userId: string;
+  readonly attemptId: string;
+  readonly now: Date;
+}
+
+export interface AttemptResultSummary {
+  readonly id: string;
+  readonly mode: AttemptMode;
+  readonly status: AttemptStatus;
+  readonly verificationStatus: string;
+  readonly startedAt: string;
+  readonly expiresAt: string | null;
+  readonly submittedAt: string | null;
+  readonly scoreCorrect: number;
+  readonly scoreTotal: number;
+  readonly scorePercent: number;
+}
+
+export interface ModuleBreakdownItem {
+  readonly blueprintModuleId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly totalCount: number;
+  readonly correctCount: number;
+  readonly accuracyPercent: number;
+}
+
+export interface AttemptReviewItem {
+  readonly questionId: string;
+  readonly sortOrder: number;
+  readonly blueprintModuleId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly selectedOptionId: string | null;
+  readonly correctOptionId: string | null;
+  readonly isCorrect: boolean;
+  readonly isFlagged: boolean;
+  readonly timeSpentSeconds: number;
+  readonly options: readonly AttemptQuestionOptionView[];
+  readonly explanation: AttemptQuestionExplanationView | null;
+}
+
+export interface GetAttemptResultRepoResult {
+  readonly attempt: AttemptResultSummary;
+  readonly passed: boolean;
+  readonly passMarkPercent: number;
+  readonly moduleBreakdown: readonly ModuleBreakdownItem[];
+  readonly itemsWithRationales: readonly AttemptReviewItem[];
 }
 
 export interface ExamRepository {
@@ -118,6 +199,8 @@ export interface ExamRepository {
   saveAttemptResponses(
     input: SaveAttemptResponsesRepoInput,
   ): Promise<SaveAttemptResponsesRepoResult>;
+  submitAttempt(input: SubmitAttemptRepoInput): Promise<SubmitAttemptRepoResult>;
+  getAttemptResult(input: GetAttemptResultRepoInput): Promise<GetAttemptResultRepoResult>;
 }
 
 type ExamTx = Pick<
@@ -126,6 +209,7 @@ type ExamTx = Pick<
   | 'discipline'
   | 'blueprintModule'
   | 'entitlement'
+  | 'examSitting'
   | 'mockExam'
   | 'mockExamItem'
   | 'question'
@@ -157,6 +241,34 @@ interface DeliveryQuestionRecord {
     readonly reviewStatus: string;
     readonly amharicReviewStatus: string;
   } | null;
+}
+
+function toPublishedExplanation(
+  rawExplanation:
+    | {
+        readonly rationaleMarkdown: string;
+        readonly rationaleHtml: string | null;
+        readonly amharicConceptNotes: string | null;
+        readonly reviewStatus: string;
+        readonly amharicReviewStatus: string;
+      }
+    | null
+    | undefined,
+): AttemptQuestionExplanationView | null {
+  if (rawExplanation === null || rawExplanation === undefined) {
+    return null;
+  }
+  if (rawExplanation.reviewStatus !== 'PUBLISHED') {
+    return null;
+  }
+  return {
+    rationaleMarkdown: rawExplanation.rationaleMarkdown,
+    rationaleHtml: rawExplanation.rationaleHtml,
+    amharicConceptNotes:
+      rawExplanation.amharicReviewStatus === 'PUBLISHED'
+        ? rawExplanation.amharicConceptNotes
+        : null,
+  };
 }
 
 function mapQuestionToDeliveryItem(input: {
@@ -192,19 +304,6 @@ function mapQuestionToDeliveryItem(input: {
     };
   }
 
-  const rawExplanation = question.explanation ?? null;
-  const publishedExplanation: AttemptQuestionExplanationView | null =
-    rawExplanation !== null && rawExplanation.reviewStatus === 'PUBLISHED'
-      ? {
-          rationaleMarkdown: rawExplanation.rationaleMarkdown,
-          rationaleHtml: rawExplanation.rationaleHtml,
-          amharicConceptNotes:
-            rawExplanation.amharicReviewStatus === 'PUBLISHED'
-              ? rawExplanation.amharicConceptNotes
-              : null,
-        }
-      : null;
-
   return {
     questionId: question.id,
     sortOrder,
@@ -217,7 +316,7 @@ function mapQuestionToDeliveryItem(input: {
     selectedOptionId,
     isFlagged,
     options,
-    explanation: publishedExplanation,
+    explanation: toPublishedExplanation(question.explanation),
   };
 }
 
@@ -250,11 +349,79 @@ const PUBLISHED_VERIFIED_QUESTION_FILTER = {
   licenceStatus: { in: ['ORIGINAL_OWNED' as const, 'LICENSED_PARTNER' as const] },
 };
 
-async function finalizeExpiredTimedAttempt(
+async function resolvePassMarkPercent(tx: ExamTx, userId: string): Promise<number> {
+  const entitlement = await tx.entitlement.findFirst({
+    where: { userId, status: 'ACTIVE' },
+    orderBy: { validUntil: 'desc' },
+    select: {
+      examSitting: {
+        select: { passMarkPercent: true },
+      },
+    },
+  });
+  if (entitlement?.examSitting?.passMarkPercent !== undefined) {
+    return entitlement.examSitting.passMarkPercent;
+  }
+
+  const sitting = await tx.examSitting.findFirst({
+    where: { isActive: true },
+    orderBy: { passValidFrom: 'desc' },
+    select: { passMarkPercent: true },
+  });
+  return sitting?.passMarkPercent ?? DEFAULT_PASS_MARK_PERCENT;
+}
+
+async function requireOwnedAttemptAndActiveUser(tx: ExamTx, attemptId: string, userId: string) {
+  const attempt = await tx.attempt.findUnique({
+    where: { id: attemptId },
+    select: {
+      id: true,
+      userId: true,
+      disciplineId: true,
+      mockExamId: true,
+      mode: true,
+      status: true,
+      verificationStatus: true,
+      startedAt: true,
+      expiresAt: true,
+      submittedAt: true,
+      scoreCorrect: true,
+      scoreTotal: true,
+      scorePercent: true,
+    },
+  });
+  if (attempt === null) {
+    throw new AppError('NOT_FOUND', 'Attempt not found');
+  }
+  if (attempt.userId !== userId) {
+    throw new AppError('FORBIDDEN', 'You do not have access to this attempt');
+  }
+
+  const user = await tx.user.findUnique({
+    where: { id: userId },
+    select: { id: true, status: true },
+  });
+  if (user === null) {
+    throw new AppError('NOT_FOUND', 'User not found');
+  }
+  if (user.status !== 'ACTIVE') {
+    throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+  }
+
+  return { attempt, user };
+}
+
+async function finalizeAndScoreAttempt(
   tx: ExamTx,
   attempt: { readonly id: string; readonly mockExamId: string | null },
+  targetStatus: 'SUBMITTED' | 'EXPIRED_SUBMITTED',
   now: Date,
-): Promise<void> {
+): Promise<{
+  readonly status: AttemptStatus;
+  readonly scoreCorrect: number;
+  readonly scoreTotal: number;
+  readonly scorePercent: number;
+}> {
   const scoreTotal =
     attempt.mockExamId !== null
       ? await tx.mockExamItem.count({
@@ -264,7 +431,10 @@ async function finalizeExpiredTimedAttempt(
           },
         })
       : await tx.attemptResponse.count({
-          where: { attemptId: attempt.id },
+          where: {
+            attemptId: attempt.id,
+            question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+          },
         });
 
   const savedResponses = await tx.attemptResponse.findMany({
@@ -321,19 +491,46 @@ async function finalizeExpiredTimedAttempt(
   const scoreCorrect = correctResponseIds.length;
   const scorePercent = scoreTotal > 0 ? Math.round((scoreCorrect * 100) / scoreTotal) : 0;
 
-  await tx.attempt.updateMany({
+  const updated = await tx.attempt.updateMany({
     where: {
       id: attempt.id,
       status: 'IN_PROGRESS',
     },
     data: {
-      status: 'EXPIRED_SUBMITTED',
+      status: targetStatus,
       submittedAt: now,
       scoreCorrect,
       scoreTotal,
       scorePercent,
     },
   });
+
+  if (updated.count === 0) {
+    const current = await tx.attempt.findUnique({
+      where: { id: attempt.id },
+      select: {
+        status: true,
+        scoreCorrect: true,
+        scoreTotal: true,
+        scorePercent: true,
+      },
+    });
+    if (current !== null) {
+      return {
+        status: current.status,
+        scoreCorrect: current.scoreCorrect ?? scoreCorrect,
+        scoreTotal: current.scoreTotal ?? scoreTotal,
+        scorePercent: current.scorePercent ?? scorePercent,
+      };
+    }
+  }
+
+  return {
+    status: targetStatus,
+    scoreCorrect,
+    scoreTotal,
+    scorePercent,
+  };
 }
 
 /**
@@ -692,34 +889,11 @@ export function createPrismaExamRepository(
 
     async getAttemptItems(input: GetAttemptItemsRepoInput): Promise<GetAttemptItemsRepoResult> {
       return prisma.$transaction(async (tx) => {
-        const attempt = await tx.attempt.findUnique({
-          where: { id: input.attemptId },
-          select: {
-            id: true,
-            userId: true,
-            disciplineId: true,
-            mockExamId: true,
-            mode: true,
-            status: true,
-          },
-        });
-        if (attempt === null) {
-          throw new AppError('NOT_FOUND', 'Attempt not found');
-        }
-        if (attempt.userId !== input.userId) {
-          throw new AppError('FORBIDDEN', 'You do not have access to this attempt');
-        }
-
-        const user = await tx.user.findUnique({
-          where: { id: input.userId },
-          select: { id: true, status: true },
-        });
-        if (user === null) {
-          throw new AppError('NOT_FOUND', 'User not found');
-        }
-        if (user.status !== 'ACTIVE') {
-          throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
-        }
+        const { attempt, user } = await requireOwnedAttemptAndActiveUser(
+          tx,
+          input.attemptId,
+          input.userId,
+        );
 
         if (attempt.status === 'CANCELLED') {
           throw new AppError('ATTEMPT_LOCKED', 'Attempt is cancelled');
@@ -842,34 +1016,11 @@ export function createPrismaExamRepository(
       input: SaveAttemptResponsesRepoInput,
     ): Promise<SaveAttemptResponsesRepoResult> {
       const txResult = await prisma.$transaction(async (tx) => {
-        const attempt = await tx.attempt.findUnique({
-          where: { id: input.attemptId },
-          select: {
-            id: true,
-            userId: true,
-            mockExamId: true,
-            mode: true,
-            status: true,
-            expiresAt: true,
-          },
-        });
-        if (attempt === null) {
-          throw new AppError('NOT_FOUND', 'Attempt not found');
-        }
-        if (attempt.userId !== input.userId) {
-          throw new AppError('FORBIDDEN', 'You do not have access to this attempt');
-        }
-
-        const user = await tx.user.findUnique({
-          where: { id: input.userId },
-          select: { id: true, status: true },
-        });
-        if (user === null) {
-          throw new AppError('NOT_FOUND', 'User not found');
-        }
-        if (user.status !== 'ACTIVE') {
-          throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
-        }
+        const { attempt, user } = await requireOwnedAttemptAndActiveUser(
+          tx,
+          input.attemptId,
+          input.userId,
+        );
 
         if (attempt.status !== 'IN_PROGRESS') {
           return { kind: 'LOCKED' as const };
@@ -881,12 +1032,19 @@ export function createPrismaExamRepository(
           input.now.getTime() > attempt.expiresAt.getTime() + RESPONSE_GRACE_WINDOW_MS
         ) {
           // Persist EXPIRED_SUBMITTED + scores cleanly, then throw ATTEMPT_LOCKED outside the TX
-          await finalizeExpiredTimedAttempt(tx, attempt, input.now);
+          await finalizeAndScoreAttempt(tx, attempt, 'EXPIRED_SUBMITTED', input.now);
           return { kind: 'LOCKED' as const };
         }
 
+        const includeTutorFeedback =
+          attempt.mode === 'TUTOR' && (await hasActiveEntitlement(tx, user.id, input.now));
+
         if (input.responses.length === 0) {
-          return { kind: 'SAVED' as const, savedCount: 0 };
+          return {
+            kind: 'SAVED' as const,
+            savedCount: 0,
+            ...(includeTutorFeedback ? { feedback: [] as TutorResponseFeedbackItem[] } : {}),
+          };
         }
 
         const questionIds = input.responses.map((resp) => resp.questionId);
@@ -946,15 +1104,15 @@ export function createPrismaExamRepository(
           optionIds.length > 0
             ? await tx.questionOption.findMany({
                 where: { id: { in: optionIds } },
-                select: { id: true, questionId: true },
+                select: { id: true, questionId: true, isCorrect: true },
               })
             : [];
-        const optionQuestionById = new Map(options.map((opt) => [opt.id, opt.questionId]));
+        const optionById = new Map(options.map((opt) => [opt.id, opt]));
 
         for (const resp of input.responses) {
           if (
             resp.selectedOptionId !== null &&
-            optionQuestionById.get(resp.selectedOptionId) !== resp.questionId
+            optionById.get(resp.selectedOptionId)?.questionId !== resp.questionId
           ) {
             throw new AppError(
               'VALIDATION_ERROR',
@@ -968,6 +1126,11 @@ export function createPrismaExamRepository(
           if (questionVersion === undefined) {
             throw new AppError('VALIDATION_ERROR', 'Question version missing for attempt');
           }
+          const tutorIsCorrect =
+            includeTutorFeedback && resp.selectedOptionId !== null
+              ? (optionById.get(resp.selectedOptionId)?.isCorrect ?? false)
+              : null;
+
           await tx.attemptResponse.upsert({
             where: {
               attemptId_questionId: {
@@ -982,16 +1145,54 @@ export function createPrismaExamRepository(
               selectedOptionId: resp.selectedOptionId,
               isFlagged: resp.isFlagged,
               timeSpentSeconds: resp.timeSpentSeconds,
+              ...(includeTutorFeedback ? { isCorrect: tutorIsCorrect } : {}),
             },
             update: {
               selectedOptionId: resp.selectedOptionId,
               isFlagged: resp.isFlagged,
               timeSpentSeconds: resp.timeSpentSeconds,
+              ...(includeTutorFeedback ? { isCorrect: tutorIsCorrect } : {}),
             },
           });
         }
 
-        return { kind: 'SAVED' as const, savedCount: input.responses.length };
+        if (!includeTutorFeedback) {
+          return { kind: 'SAVED' as const, savedCount: input.responses.length };
+        }
+
+        const tutorQuestions = await tx.question.findMany({
+          where: {
+            id: { in: questionIds },
+            ...PUBLISHED_VERIFIED_QUESTION_FILTER,
+          },
+          include: {
+            options: { orderBy: { optionIndex: 'asc' } },
+            explanation: true,
+          },
+        });
+        const tutorQuestionById = new Map(tutorQuestions.map((q) => [q.id, q]));
+
+        const feedback: TutorResponseFeedbackItem[] = input.responses.map((resp) => {
+          const q = tutorQuestionById.get(resp.questionId);
+          const correctOpt = q?.options.find((opt) => opt.isCorrect) ?? null;
+          const isCorrect =
+            resp.selectedOptionId !== null
+              ? (optionById.get(resp.selectedOptionId)?.isCorrect ?? false)
+              : null;
+          return {
+            questionId: resp.questionId,
+            selectedOptionId: resp.selectedOptionId,
+            isCorrect,
+            correctOptionId: correctOpt?.id ?? null,
+            explanation: toPublishedExplanation(q?.explanation),
+          };
+        });
+
+        return {
+          kind: 'SAVED' as const,
+          savedCount: input.responses.length,
+          feedback,
+        };
       });
 
       if (txResult.kind === 'LOCKED') {
@@ -1004,7 +1205,281 @@ export function createPrismaExamRepository(
       return {
         savedCount: txResult.savedCount,
         serverTime: input.now.toISOString(),
+        ...(txResult.feedback !== undefined ? { feedback: txResult.feedback } : {}),
       };
+    },
+
+    async submitAttempt(input: SubmitAttemptRepoInput): Promise<SubmitAttemptRepoResult> {
+      return prisma.$transaction(async (tx) => {
+        const { attempt, user } = await requireOwnedAttemptAndActiveUser(
+          tx,
+          input.attemptId,
+          input.userId,
+        );
+
+        if (attempt.status === 'CANCELLED') {
+          throw new AppError('ATTEMPT_LOCKED', 'Cancelled attempts cannot be submitted');
+        }
+
+        const passMarkPercent = await resolvePassMarkPercent(tx, user.id);
+
+        if (attempt.status !== 'IN_PROGRESS') {
+          const scoreCorrect = attempt.scoreCorrect ?? 0;
+          const scoreTotal = attempt.scoreTotal ?? 0;
+          const scorePercent = attempt.scorePercent ?? 0;
+          return {
+            attemptId: attempt.id,
+            status: attempt.status,
+            scoreCorrect,
+            scoreTotal,
+            scorePercent,
+            passMarkPercent,
+            passed: scorePercent >= passMarkPercent,
+          };
+        }
+
+        const isTimedOut =
+          attempt.mode === 'TIMED' &&
+          attempt.expiresAt !== null &&
+          input.now.getTime() > attempt.expiresAt.getTime() + RESPONSE_GRACE_WINDOW_MS;
+        const targetStatus = isTimedOut ? 'EXPIRED_SUBMITTED' : 'SUBMITTED';
+
+        const finalized = await finalizeAndScoreAttempt(tx, attempt, targetStatus, input.now);
+        return {
+          attemptId: attempt.id,
+          status: finalized.status,
+          scoreCorrect: finalized.scoreCorrect,
+          scoreTotal: finalized.scoreTotal,
+          scorePercent: finalized.scorePercent,
+          passMarkPercent,
+          passed: finalized.scorePercent >= passMarkPercent,
+        };
+      });
+    },
+
+    async getAttemptResult(input: GetAttemptResultRepoInput): Promise<GetAttemptResultRepoResult> {
+      return prisma.$transaction(async (tx) => {
+        const { attempt, user } = await requireOwnedAttemptAndActiveUser(
+          tx,
+          input.attemptId,
+          input.userId,
+        );
+
+        if (attempt.status === 'IN_PROGRESS') {
+          throw new AppError('NOT_SUBMITTED', 'Attempt must be submitted before viewing results');
+        }
+        if (attempt.status === 'CANCELLED') {
+          throw new AppError('ATTEMPT_LOCKED', 'Cancelled attempts do not have results');
+        }
+
+        const passMarkPercent = await resolvePassMarkPercent(tx, user.id);
+        const scoreCorrect = attempt.scoreCorrect ?? 0;
+        const scoreTotal = attempt.scoreTotal ?? 0;
+        const scorePercent = attempt.scorePercent ?? 0;
+
+        interface ReviewSourceRow {
+          readonly sortOrder: number;
+          readonly question: DeliveryQuestionRecord & {
+            readonly blueprintModule: {
+              readonly id: string;
+              readonly code: string;
+              readonly title: string;
+              readonly amharicTitle: string | null;
+              readonly sortOrder: number;
+            };
+          };
+          readonly selectedOptionId: string | null;
+          readonly isCorrect: boolean | null;
+          readonly isFlagged: boolean;
+          readonly timeSpentSeconds: number;
+        }
+
+        let sourceRows: ReviewSourceRow[];
+
+        if (attempt.mockExamId !== null) {
+          const mockItems = await tx.mockExamItem.findMany({
+            where: {
+              mockExamId: attempt.mockExamId,
+              question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+            },
+            orderBy: { sortOrder: 'asc' },
+            include: {
+              question: {
+                include: {
+                  blueprintModule: {
+                    select: {
+                      id: true,
+                      code: true,
+                      title: true,
+                      amharicTitle: true,
+                      sortOrder: true,
+                    },
+                  },
+                  options: { orderBy: { optionIndex: 'asc' } },
+                  explanation: true,
+                },
+              },
+            },
+          });
+
+          const savedResponses = await tx.attemptResponse.findMany({
+            where: { attemptId: attempt.id },
+            select: {
+              questionId: true,
+              selectedOptionId: true,
+              isCorrect: true,
+              isFlagged: true,
+              timeSpentSeconds: true,
+            },
+          });
+          const responseByQuestionId = new Map(savedResponses.map((r) => [r.questionId, r]));
+
+          sourceRows = mockItems.map((row) => {
+            const saved = responseByQuestionId.get(row.questionId);
+            return {
+              sortOrder: row.sortOrder,
+              question: row.question,
+              selectedOptionId: saved?.selectedOptionId ?? null,
+              isCorrect: saved?.isCorrect ?? null,
+              isFlagged: saved?.isFlagged ?? false,
+              timeSpentSeconds: saved?.timeSpentSeconds ?? 0,
+            };
+          });
+        } else {
+          const responseRows = await tx.attemptResponse.findMany({
+            where: {
+              attemptId: attempt.id,
+              question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+            },
+            orderBy: [{ question: { createdAt: 'asc' } }, { questionId: 'asc' }],
+            include: {
+              question: {
+                include: {
+                  blueprintModule: {
+                    select: {
+                      id: true,
+                      code: true,
+                      title: true,
+                      amharicTitle: true,
+                      sortOrder: true,
+                    },
+                  },
+                  options: { orderBy: { optionIndex: 'asc' } },
+                  explanation: true,
+                },
+              },
+            },
+          });
+
+          sourceRows = responseRows.map((row, idx) => ({
+            sortOrder: idx + 1,
+            question: row.question,
+            selectedOptionId: row.selectedOptionId,
+            isCorrect: row.isCorrect,
+            isFlagged: row.isFlagged,
+            timeSpentSeconds: row.timeSpentSeconds,
+          }));
+        }
+
+        const moduleAccum = new Map<
+          string,
+          {
+            blueprintModuleId: string;
+            code: string;
+            title: string;
+            amharicTitle: string | null;
+            sortOrder: number;
+            totalCount: number;
+            correctCount: number;
+          }
+        >();
+
+        const itemsWithRationales: AttemptReviewItem[] = sourceRows.map((row) => {
+          const q = row.question;
+          const correctOption = q.options.find((opt) => opt.isCorrect) ?? null;
+          const isCorrect =
+            row.isCorrect ??
+            (row.selectedOptionId !== null &&
+              correctOption !== null &&
+              row.selectedOptionId === correctOption.id);
+
+          const mod = q.blueprintModule;
+          const existingMod = moduleAccum.get(mod.id);
+          if (existingMod === undefined) {
+            moduleAccum.set(mod.id, {
+              blueprintModuleId: mod.id,
+              code: mod.code,
+              title: mod.title,
+              amharicTitle: mod.amharicTitle,
+              sortOrder: mod.sortOrder,
+              totalCount: 1,
+              correctCount: isCorrect ? 1 : 0,
+            });
+          } else {
+            existingMod.totalCount += 1;
+            if (isCorrect) {
+              existingMod.correctCount += 1;
+            }
+          }
+
+          return {
+            questionId: q.id,
+            sortOrder: row.sortOrder,
+            blueprintModuleId: q.blueprintModuleId,
+            versionNumber: q.versionNumber,
+            stemMarkdown: q.stemMarkdown,
+            stemRenderedHtml: q.stemRenderedHtml,
+            mediaObjectKey: q.mediaObjectKey,
+            mediaAltText: q.mediaAltText,
+            selectedOptionId: row.selectedOptionId,
+            correctOptionId: correctOption?.id ?? null,
+            isCorrect,
+            isFlagged: row.isFlagged,
+            timeSpentSeconds: row.timeSpentSeconds,
+            options: q.options.map((opt) => ({
+              id: opt.id,
+              optionIndex: opt.optionIndex,
+              label: opt.label,
+              bodyMarkdown: opt.bodyMarkdown,
+              bodyRenderedHtml: opt.bodyRenderedHtml,
+              isCorrect: opt.isCorrect,
+            })),
+            explanation: toPublishedExplanation(q.explanation),
+          };
+        });
+
+        const moduleBreakdown: ModuleBreakdownItem[] = Array.from(moduleAccum.values())
+          .sort((a, b) => a.sortOrder - b.sortOrder || a.code.localeCompare(b.code))
+          .map((mod) => ({
+            blueprintModuleId: mod.blueprintModuleId,
+            code: mod.code,
+            title: mod.title,
+            amharicTitle: mod.amharicTitle,
+            totalCount: mod.totalCount,
+            correctCount: mod.correctCount,
+            accuracyPercent:
+              mod.totalCount > 0 ? Math.round((mod.correctCount * 100) / mod.totalCount) : 0,
+          }));
+
+        return {
+          attempt: {
+            id: attempt.id,
+            mode: attempt.mode,
+            status: attempt.status,
+            verificationStatus: attempt.verificationStatus,
+            startedAt: attempt.startedAt.toISOString(),
+            expiresAt: attempt.expiresAt?.toISOString() ?? null,
+            submittedAt: attempt.submittedAt?.toISOString() ?? null,
+            scoreCorrect,
+            scoreTotal,
+            scorePercent,
+          },
+          passed: scorePercent >= passMarkPercent,
+          passMarkPercent,
+          moduleBreakdown,
+          itemsWithRationales,
+        };
+      });
     },
   };
 }

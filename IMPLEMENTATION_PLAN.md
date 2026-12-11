@@ -71,7 +71,7 @@
   - **Goal:** Implement `PUT /v1/exams/attempts/:attemptId/responses` enforcing `expiresAt + 30s` server UTC cutoff and atomic response upserts.
   - **Satisfies:** `FR-006`
   - **Acceptance Criteria:** Submissions past `expiresAt + 30s` return `409 ATTEMPT_LOCKED` and auto-finalize the attempt.
-- [ ] **P3-04 Deterministic Scoring & Post-Submit / Practice Review**
+- [x] **P3-04 Deterministic Scoring & Post-Submit / Practice Review**
   - **Goal:** Implement `POST /v1/exams/attempts/:attemptId/submit` and `GET /v1/exams/attempts/:attemptId/result` computing total score (`scoreCorrect / scoreTotal`, `scorePercent`), `passed` (`scorePercent >= passMarkPercent`, default 50%), topic breakdown, per-question `isCorrect` + right option + written rationale, and immediate single-question answer check in `TUTOR` (Practice) mode.
   - **Satisfies:** `FR-007`
   - **Acceptance Criteria:** Repeat submit calls are idempotent; unit tests verify exact scoring, `50%` pass/fail boundary, and auto-submit on timeout.

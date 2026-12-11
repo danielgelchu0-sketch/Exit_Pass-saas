@@ -5,12 +5,16 @@ import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/
 import {
   MAX_TOPIC_PRACTICE_LIMIT,
   type AttemptDeliveryItem,
+  type AttemptQuestionOptionView,
+  type AttemptReviewItem,
   type CreateAttemptRepoResult,
   type ExamRepository,
   type GetAttemptItemsRepoResult,
+  type GetAttemptResultRepoResult,
   type ListMocksRepoResult,
   type SaveAttemptResponseItemInput,
   type SaveAttemptResponsesRepoResult,
+  type SubmitAttemptRepoResult,
 } from './exam-repository.ts';
 import { applyWatermarkToHtml, applyWatermarkToText, createWatermarkTag } from './watermark.ts';
 
@@ -18,6 +22,8 @@ export const DEFAULT_MOCKS_RATE_LIMIT_PER_MIN = 30;
 export const DEFAULT_ATTEMPTS_RATE_LIMIT_PER_HOUR = 15;
 export const DEFAULT_ATTEMPT_ITEMS_RATE_LIMIT_PER_MIN = 60;
 export const DEFAULT_RESPONSES_RATE_LIMIT_PER_MIN = 60;
+export const DEFAULT_SUBMIT_RATE_LIMIT_PER_MIN = 10;
+export const DEFAULT_RESULT_RATE_LIMIT_PER_MIN = 30;
 export const DEFAULT_ATTEMPT_ITEMS_LIMIT = 50;
 export const MAX_ATTEMPT_ITEMS_LIMIT = 100;
 export const MAX_RESPONSE_BATCH_SIZE = 100;
@@ -59,11 +65,24 @@ export interface SaveAttemptResponsesInput {
   readonly responses: readonly SaveAttemptResponseItem[];
 }
 
+export interface SubmitAttemptInput {
+  readonly userId: string;
+  readonly attemptId: string;
+}
+
+export interface GetAttemptResultInput {
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly attemptId: string;
+}
+
 export interface ExamService {
   listMocks(input: ListMocksInput): Promise<ListMocksRepoResult>;
   createAttempt(input: CreateAttemptInput): Promise<CreateAttemptRepoResult>;
   getAttemptItems(input: GetAttemptItemsInput): Promise<GetAttemptItemsRepoResult>;
   saveAttemptResponses(input: SaveAttemptResponsesInput): Promise<SaveAttemptResponsesRepoResult>;
+  submitAttempt(input: SubmitAttemptInput): Promise<SubmitAttemptRepoResult>;
+  getAttemptResult(input: GetAttemptResultInput): Promise<GetAttemptResultRepoResult>;
 }
 
 export interface ExamServiceDeps {
@@ -72,6 +91,8 @@ export interface ExamServiceDeps {
   readonly attemptsRateLimiter?: VerifyRateLimiter | undefined;
   readonly itemsRateLimiter?: VerifyRateLimiter | undefined;
   readonly responsesRateLimiter?: VerifyRateLimiter | undefined;
+  readonly submitRateLimiter?: VerifyRateLimiter | undefined;
+  readonly resultRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
 }
@@ -95,8 +116,11 @@ function validateRequiredUuid(value: string, fieldName: string): string {
   return trimmed;
 }
 
-function watermarkDeliveryItem(item: AttemptDeliveryItem, tag: string): AttemptDeliveryItem {
-  const watermarkedOptions = item.options.map((opt) => ({
+function watermarkOptions(
+  options: readonly AttemptQuestionOptionView[],
+  tag: string,
+): readonly AttemptQuestionOptionView[] {
+  return options.map((opt) => ({
     id: opt.id,
     optionIndex: opt.optionIndex,
     label: opt.label,
@@ -104,7 +128,9 @@ function watermarkDeliveryItem(item: AttemptDeliveryItem, tag: string): AttemptD
     bodyRenderedHtml: applyWatermarkToHtml(opt.bodyRenderedHtml, tag),
     ...(opt.isCorrect !== undefined ? { isCorrect: opt.isCorrect } : {}),
   }));
+}
 
+function watermarkDeliveryItem(item: AttemptDeliveryItem, tag: string): AttemptDeliveryItem {
   const base: AttemptDeliveryItem = {
     questionId: item.questionId,
     sortOrder: item.sortOrder,
@@ -116,7 +142,7 @@ function watermarkDeliveryItem(item: AttemptDeliveryItem, tag: string): AttemptD
     mediaAltText: item.mediaAltText,
     selectedOptionId: item.selectedOptionId,
     isFlagged: item.isFlagged,
-    options: watermarkedOptions,
+    options: watermarkOptions(item.options, tag),
   };
 
   if (item.explanation !== undefined) {
@@ -126,6 +152,15 @@ function watermarkDeliveryItem(item: AttemptDeliveryItem, tag: string): AttemptD
     };
   }
   return base;
+}
+
+function watermarkReviewItem(item: AttemptReviewItem, tag: string): AttemptReviewItem {
+  return {
+    ...item,
+    stemMarkdown: applyWatermarkToText(item.stemMarkdown, tag),
+    stemRenderedHtml: applyWatermarkToHtml(item.stemRenderedHtml, tag),
+    options: watermarkOptions(item.options, tag),
+  };
 }
 
 export function createExamService(deps: ExamServiceDeps): ExamService {
@@ -152,6 +187,18 @@ export function createExamService(deps: ExamServiceDeps): ExamService {
     deps.responsesRateLimiter ??
     createSlidingWindowRateLimiter({
       maxRequests: DEFAULT_RESPONSES_RATE_LIMIT_PER_MIN,
+      windowSec: 60,
+    });
+  const submitRateLimiter =
+    deps.submitRateLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: DEFAULT_SUBMIT_RATE_LIMIT_PER_MIN,
+      windowSec: 60,
+    });
+  const resultRateLimiter =
+    deps.resultRateLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: DEFAULT_RESULT_RATE_LIMIT_PER_MIN,
       windowSec: 60,
     });
 
@@ -365,6 +412,77 @@ export function createExamService(deps: ExamServiceDeps): ExamService {
         }
         throw err;
       }
+    },
+
+    async submitAttempt(input: SubmitAttemptInput): Promise<SubmitAttemptRepoResult> {
+      const now = nowFn();
+      const rateCheck = submitRateLimiter.consume(input.userId, now);
+      if (!rateCheck.allowed) {
+        throw new AppError('RATE_LIMITED', 'Too many requests; please wait and try again', {
+          retryAfterSec: rateCheck.retryAfterSec,
+        });
+      }
+
+      const attemptId = validateRequiredUuid(input.attemptId, 'attemptId');
+      const result = await deps.repository.submitAttempt({
+        userId: input.userId,
+        attemptId,
+        now,
+      });
+
+      deps.logger?.info(
+        {
+          event: 'attempt_submitted',
+          attemptId: result.attemptId,
+          userId: input.userId,
+          status: result.status,
+          scoreCorrect: result.scoreCorrect,
+          scoreTotal: result.scoreTotal,
+          scorePercent: result.scorePercent,
+          passed: result.passed,
+        },
+        'attempt_submitted',
+      );
+
+      return result;
+    },
+
+    async getAttemptResult(input: GetAttemptResultInput): Promise<GetAttemptResultRepoResult> {
+      const now = nowFn();
+      const rateCheck = resultRateLimiter.consume(input.userId, now);
+      if (!rateCheck.allowed) {
+        throw new AppError('RATE_LIMITED', 'Too many requests; please wait and try again', {
+          retryAfterSec: rateCheck.retryAfterSec,
+        });
+      }
+
+      const attemptId = validateRequiredUuid(input.attemptId, 'attemptId');
+      const result = await deps.repository.getAttemptResult({
+        userId: input.userId,
+        attemptId,
+        now,
+      });
+
+      const watermarkTag = createWatermarkTag(input.userId, input.deviceId);
+      const watermarkedItems = result.itemsWithRationales.map((item) =>
+        watermarkReviewItem(item, watermarkTag),
+      );
+
+      deps.logger?.info(
+        {
+          event: 'attempt_result_viewed',
+          attemptId: result.attempt.id,
+          userId: input.userId,
+          status: result.attempt.status,
+          passed: result.passed,
+        },
+        'attempt_result_viewed',
+      );
+
+      return {
+        ...result,
+        itemsWithRationales: watermarkedItems,
+      };
     },
   };
 }
