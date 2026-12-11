@@ -15,20 +15,20 @@ import {
   isPlainRecord,
   readBoolean,
   readIntRange,
-  readNullableTrimmedString,
   readTrimmedString,
   type ContentValidationIssue,
 } from './errors.ts';
+import {
+  collectQuestionExplanation,
+  collectQuestionOptions,
+  type ValidatedQuestionExplanationInput,
+  type ValidatedQuestionOptionInput,
+} from './question.ts';
 
 export type SeedLicenceStatus = 'ORIGINAL_OWNED' | 'LICENSED_PARTNER';
 export type SeedPublishStatus = 'DRAFT' | 'PUBLISHED';
 
-export interface ValidatedSeedQuestionOption {
-  readonly optionIndex: number;
-  readonly label: string;
-  readonly bodyMarkdown: string;
-  readonly isCorrect: boolean;
-}
+export type ValidatedSeedQuestionOption = ValidatedQuestionOptionInput;
 
 export interface ValidatedSeedQuestion {
   readonly moduleCode: string;
@@ -37,10 +37,7 @@ export interface ValidatedSeedQuestion {
   readonly licenceStatus: SeedLicenceStatus;
   readonly reviewStatus: SeedPublishStatus;
   readonly options: readonly ValidatedSeedQuestionOption[];
-  readonly explanation: {
-    readonly rationaleMarkdown: string;
-    readonly amharicConceptNotes: string | null;
-  };
+  readonly explanation: ValidatedQuestionExplanationInput;
 }
 
 export interface ValidatedSeedMockExam {
@@ -118,98 +115,8 @@ function collectSeedQuestion(
     });
   }
 
-  const options: ValidatedSeedQuestionOption[] = [];
-  const rawOptions = raw['options'];
-  if (!Array.isArray(rawOptions) || rawOptions.length < 2) {
-    issues.push({
-      path: `${path}.options`,
-      code: 'INVALID_OPTION_SET',
-      message: `${path}.options must contain at least 2 options`,
-    });
-  } else {
-    const seenIndexes = new Set<number>();
-    let correctCount = 0;
-
-    rawOptions.forEach((optRaw, optIdx) => {
-      const optPath = `${path}.options[${optIdx}]`;
-      if (!isPlainRecord(optRaw)) {
-        issues.push({
-          path: optPath,
-          code: 'INVALID_TYPE',
-          message: `${optPath} must be an object`,
-        });
-        return;
-      }
-
-      const optionIndex = readIntRange(
-        optRaw['optionIndex'],
-        `${optPath}.optionIndex`,
-        issues,
-        0,
-        10,
-      );
-      const label = readTrimmedString(optRaw['label'], `${optPath}.label`, issues, { max: 8 });
-      const bodyMarkdown = readTrimmedString(
-        optRaw['bodyMarkdown'],
-        `${optPath}.bodyMarkdown`,
-        issues,
-        { max: 2000 },
-      );
-      const isCorrect = readBoolean(optRaw['isCorrect'], `${optPath}.isCorrect`, issues);
-
-      if (optionIndex !== null) {
-        if (seenIndexes.has(optionIndex)) {
-          issues.push({
-            path: `${optPath}.optionIndex`,
-            code: 'DUPLICATE_VALUE',
-            message: `Duplicate optionIndex ${optionIndex}`,
-          });
-        } else {
-          seenIndexes.add(optionIndex);
-        }
-      }
-
-      if (isCorrect === true) {
-        correctCount += 1;
-      }
-
-      if (optionIndex !== null && label !== null && bodyMarkdown !== null && isCorrect !== null) {
-        options.push({ optionIndex, label, bodyMarkdown, isCorrect });
-      }
-    });
-
-    if (correctCount !== 1) {
-      issues.push({
-        path: `${path}.options`,
-        code: 'INVALID_OPTION_SET',
-        message: `${path}.options must have exactly 1 correct option (found ${correctCount})`,
-      });
-    }
-  }
-
-  const rawExplanation = raw['explanation'];
-  let rationaleMarkdown: string | null = null;
-  let amharicConceptNotes: string | null = null;
-  if (!isPlainRecord(rawExplanation)) {
-    issues.push({
-      path: `${path}.explanation`,
-      code: 'REQUIRED',
-      message: `${path}.explanation must be an object`,
-    });
-  } else {
-    rationaleMarkdown = readTrimmedString(
-      rawExplanation['rationaleMarkdown'],
-      `${path}.explanation.rationaleMarkdown`,
-      issues,
-      { max: 5000 },
-    );
-    amharicConceptNotes = readNullableTrimmedString(
-      rawExplanation['amharicConceptNotes'],
-      `${path}.explanation.amharicConceptNotes`,
-      issues,
-      { max: 5000 },
-    );
-  }
+  const options = collectQuestionOptions(raw['options'], `${path}.options`, issues);
+  const explanation = collectQuestionExplanation(raw['explanation'], `${path}.explanation`, issues);
 
   if (
     moduleCode === null ||
@@ -217,7 +124,8 @@ function collectSeedQuestion(
     provenanceNote === null ||
     licenceStatus === null ||
     reviewStatus === null ||
-    rationaleMarkdown === null
+    options === null ||
+    explanation === null
   ) {
     return null;
   }
@@ -229,10 +137,7 @@ function collectSeedQuestion(
     licenceStatus,
     reviewStatus,
     options,
-    explanation: {
-      rationaleMarkdown,
-      amharicConceptNotes,
-    },
+    explanation,
   };
 }
 

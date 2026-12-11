@@ -46,7 +46,7 @@
   - **Goal:** Implement `packages/content-schema` validation for `Discipline`, `Blueprint`, `BlueprintModule` (weights summing to 100%), and `ExamSitting`, plus a seed/import CLI script for initial Wave-1 disciplines.
   - **Satisfies:** `FR-003`, `FR-025`, `NFR-011`
   - **Acceptance Criteria:** Schema rejects blueprints whose module weights do not sum to 100%; seed script loads valid sample catalog & mock exam cleanly.
-- [ ] **P2-02 Question, Option, Explanation & Direct Publish Repository**
+- [x] **P2-02 Question, Option, Explanation & Direct Publish Repository**
   - **Goal:** Implement content repository supporting `Question`, `QuestionOption`, `Explanation` (with optional `amharicConceptNotes`), provenance/licence status (`ORIGINAL_OWNED` / `LICENSED_PARTNER`), `versionNumber` increments, and direct `ADMIN` publish (`DRAFT` → `PUBLISHED`) without multi-role peer-review gates.
   - **Satisfies:** `FR-024`
   - **Acceptance Criteria:** Only `PUBLISHED` items with verified `licenceStatus` reach learners; edits do not mutate historical `AttemptResponse` snapshots.
