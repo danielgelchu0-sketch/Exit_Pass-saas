@@ -7,6 +7,7 @@ import type {
   CreateAttemptRepoResult,
   GetAttemptItemsRepoResult,
   ListMocksRepoResult,
+  SaveAttemptResponsesRepoResult,
 } from './exam-repository.ts';
 import type { ExamService } from './exam-service.ts';
 
@@ -28,6 +29,15 @@ interface AttemptParams {
 interface AttemptItemsQuery {
   readonly offset?: number | undefined;
   readonly limit?: number | undefined;
+}
+
+interface SaveResponsesBody {
+  readonly responses: readonly {
+    readonly questionId: string;
+    readonly selectedOptionId?: string | null | undefined;
+    readonly isFlagged?: boolean | undefined;
+    readonly timeSpentSeconds?: number | undefined;
+  }[];
 }
 
 const MOCKS_QUERY_SCHEMA = {
@@ -183,6 +193,38 @@ const ATTEMPT_ITEMS_RESPONSE_SCHEMA = {
   },
 } as const;
 
+const SAVE_RESPONSES_BODY_SCHEMA = {
+  type: 'object',
+  required: ['responses'],
+  additionalProperties: false,
+  properties: {
+    responses: {
+      type: 'array',
+      maxItems: 100,
+      items: {
+        type: 'object',
+        required: ['questionId'],
+        additionalProperties: false,
+        properties: {
+          questionId: { type: 'string', minLength: 1, maxLength: 64 },
+          selectedOptionId: { type: ['string', 'null'], minLength: 1, maxLength: 64 },
+          isFlagged: { type: 'boolean' },
+          timeSpentSeconds: { type: 'integer', minimum: 0, maximum: 86_400 },
+        },
+      },
+    },
+  },
+} as const;
+
+const SAVE_RESPONSES_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['savedCount', 'serverTime'],
+  properties: {
+    savedCount: { type: 'integer' },
+    serverTime: { type: 'string' },
+  },
+} as const;
+
 /** Register authenticated exam catalog, attempt launch, and per-session item delivery routes. */
 export function registerExamRoutes(
   app: ApiAppInstance,
@@ -277,6 +319,35 @@ export function registerExamRoutes(
         attemptId: request.params.attemptId,
         ...(request.query.offset !== undefined ? { offset: request.query.offset } : {}),
         ...(request.query.limit !== undefined ? { limit: request.query.limit } : {}),
+      });
+      void reply.code(200);
+      return result;
+    },
+  );
+
+  app.put<{ Params: AttemptParams; Body: SaveResponsesBody }>(
+    '/v1/exams/attempts/:attemptId/responses',
+    {
+      preValidation: async (request: FastifyRequest): Promise<void> => {
+        authenticateRequest(request, tokenService);
+      },
+      schema: {
+        params: ATTEMPT_PARAMS_SCHEMA,
+        body: SAVE_RESPONSES_BODY_SCHEMA,
+        response: {
+          200: SAVE_RESPONSES_RESPONSE_SCHEMA,
+        },
+      },
+    },
+    async (
+      request: FastifyRequest<{ Params: AttemptParams; Body: SaveResponsesBody }>,
+      reply: FastifyReply,
+    ): Promise<SaveAttemptResponsesRepoResult> => {
+      const claims = authenticateRequest(request, tokenService);
+      const result = await examService.saveAttemptResponses({
+        userId: claims.sub,
+        attemptId: request.params.attemptId,
+        responses: request.body.responses,
       });
       void reply.code(200);
       return result;

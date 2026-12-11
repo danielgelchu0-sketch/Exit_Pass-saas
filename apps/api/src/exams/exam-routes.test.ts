@@ -41,6 +41,21 @@ interface StoredAttempt {
   status: AttemptStatus;
   startedAt: Date;
   expiresAt: Date | null;
+  submittedAt: Date | null;
+  scoreCorrect: number | null;
+  scoreTotal: number | null;
+  scorePercent: number | null;
+}
+
+interface StoredAttemptResponse {
+  id: string;
+  attemptId: string;
+  questionId: string;
+  questionVersion: number;
+  selectedOptionId: string | null;
+  isFlagged: boolean;
+  timeSpentSeconds: number;
+  isCorrect: boolean | null;
 }
 
 interface StoredEntitlement {
@@ -54,6 +69,7 @@ interface StoredEntitlement {
 function createExamTestSetup(options?: {
   readonly attemptsPerHour?: number;
   readonly itemsPerMin?: number;
+  readonly responsesPerMin?: number;
   readonly now?: () => Date;
 }) {
   const config = loadApiConfig({
@@ -294,13 +310,7 @@ function createExamTestSetup(options?: {
 
   const entitlements: StoredEntitlement[] = [];
   const attempts: StoredAttempt[] = [];
-  const attemptResponses: Array<{
-    attemptId: string;
-    questionId: string;
-    questionVersion: number;
-    selectedOptionId: string | null;
-    isFlagged: boolean;
-  }> = [];
+  const attemptResponses: StoredAttemptResponse[] = [];
 
   const txClient = {
     user: {
@@ -405,16 +415,23 @@ function createExamTestSetup(options?: {
       async findMany(args: {
         where: {
           mockExamId: string;
+          questionId?: { in: string[] };
           question: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
         };
         skip?: number;
         take?: number;
-        include: { question: { include: { explanation?: boolean } } };
+        include?: { question: { include: { explanation?: boolean } } };
       }) {
         const allowed = new Set(args.where.question.licenceStatus.in);
         const filtered = mockExamItems
           .filter((item) => {
             if (item.mockExamId !== args.where.mockExamId) return false;
+            if (
+              args.where.questionId !== undefined &&
+              !args.where.questionId.in.includes(item.questionId)
+            ) {
+              return false;
+            }
             const q = questions.find((cand) => cand.id === item.questionId);
             return (
               q !== undefined &&
@@ -437,12 +454,26 @@ function createExamTestSetup(options?: {
             ...item,
             question: {
               ...q,
-              ...(args.include.question.include.explanation === true
+              ...(args.include?.question.include.explanation === true
                 ? { explanation: q.explanation }
                 : {}),
             },
           };
         });
+      },
+    },
+    questionOption: {
+      async findMany(args: { where: { id: { in: string[] } } }) {
+        const allowed = new Set(args.where.id.in);
+        const matched: Array<{ id: string; questionId: string; isCorrect: boolean }> = [];
+        for (const q of questions) {
+          for (const opt of q.options) {
+            if (allowed.has(opt.id)) {
+              matched.push({ id: opt.id, questionId: q.id, isCorrect: opt.isCorrect });
+            }
+          }
+        }
+        return matched;
       },
     },
     question: {
@@ -507,9 +538,36 @@ function createExamTestSetup(options?: {
         const created: StoredAttempt = {
           id: randomUUID(),
           ...args.data,
+          submittedAt: null,
+          scoreCorrect: null,
+          scoreTotal: null,
+          scorePercent: null,
         };
         attempts.push(created);
         return created;
+      },
+      async updateMany(args: {
+        where: { id: string; status: AttemptStatus };
+        data: {
+          status: AttemptStatus;
+          submittedAt: Date;
+          scoreCorrect: number;
+          scoreTotal: number;
+          scorePercent: number;
+        };
+      }) {
+        let count = 0;
+        for (const attempt of attempts) {
+          if (attempt.id === args.where.id && attempt.status === args.where.status) {
+            attempt.status = args.data.status;
+            attempt.submittedAt = args.data.submittedAt;
+            attempt.scoreCorrect = args.data.scoreCorrect;
+            attempt.scoreTotal = args.data.scoreTotal;
+            attempt.scorePercent = args.data.scorePercent;
+            count += 1;
+          }
+        }
+        return { count };
       },
     },
     attemptResponse: {
@@ -520,20 +578,33 @@ function createExamTestSetup(options?: {
           questionVersion: number;
           selectedOptionId: string | null;
           isFlagged: boolean;
+          timeSpentSeconds?: number;
         }>;
       }) {
-        attemptResponses.push(...args.data);
+        for (const item of args.data) {
+          attemptResponses.push({
+            id: randomUUID(),
+            attemptId: item.attemptId,
+            questionId: item.questionId,
+            questionVersion: item.questionVersion,
+            selectedOptionId: item.selectedOptionId,
+            isFlagged: item.isFlagged,
+            timeSpentSeconds: item.timeSpentSeconds ?? 0,
+            isCorrect: null,
+          });
+        }
         return { count: args.data.length };
       },
       async count(args: {
         where: {
           attemptId: string;
-          question: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+          question?: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
         };
       }) {
-        const allowed = new Set(args.where.question.licenceStatus.in);
         return attemptResponses.filter((resp) => {
           if (resp.attemptId !== args.where.attemptId) return false;
+          if (args.where.question === undefined) return true;
+          const allowed = new Set(args.where.question.licenceStatus.in);
           const q = questions.find((cand) => cand.id === resp.questionId);
           return (
             q !== undefined &&
@@ -541,6 +612,57 @@ function createExamTestSetup(options?: {
             allowed.has(q.licenceStatus)
           );
         }).length;
+      },
+      async upsert(args: {
+        where: { attemptId_questionId: { attemptId: string; questionId: string } };
+        create: {
+          attemptId: string;
+          questionId: string;
+          questionVersion: number;
+          selectedOptionId: string | null;
+          isFlagged: boolean;
+          timeSpentSeconds: number;
+        };
+        update: {
+          selectedOptionId: string | null;
+          isFlagged: boolean;
+          timeSpentSeconds: number;
+        };
+      }) {
+        const existing = attemptResponses.find(
+          (r) =>
+            r.attemptId === args.where.attemptId_questionId.attemptId &&
+            r.questionId === args.where.attemptId_questionId.questionId,
+        );
+        if (existing !== undefined) {
+          existing.selectedOptionId = args.update.selectedOptionId;
+          existing.isFlagged = args.update.isFlagged;
+          existing.timeSpentSeconds = args.update.timeSpentSeconds;
+          return existing;
+        }
+        const created: StoredAttemptResponse = {
+          id: randomUUID(),
+          attemptId: args.create.attemptId,
+          questionId: args.create.questionId,
+          questionVersion: args.create.questionVersion,
+          selectedOptionId: args.create.selectedOptionId,
+          isFlagged: args.create.isFlagged,
+          timeSpentSeconds: args.create.timeSpentSeconds,
+          isCorrect: null,
+        };
+        attemptResponses.push(created);
+        return created;
+      },
+      async updateMany(args: { where: { id: { in: string[] } }; data: { isCorrect: boolean } }) {
+        const idSet = new Set(args.where.id.in);
+        let count = 0;
+        for (const resp of attemptResponses) {
+          if (idSet.has(resp.id)) {
+            resp.isCorrect = args.data.isCorrect;
+            count += 1;
+          }
+        }
+        return { count };
       },
       async findMany(args: {
         where: {
@@ -617,6 +739,14 @@ function createExamTestSetup(options?: {
       ? {
           itemsRateLimiter: createSlidingWindowRateLimiter({
             maxRequests: options.itemsPerMin,
+            windowSec: 60,
+          }),
+        }
+      : {}),
+    ...(options?.responsesPerMin !== undefined
+      ? {
+          responsesRateLimiter: createSlidingWindowRateLimiter({
+            maxRequests: options.responsesPerMin,
             windowSec: 60,
           }),
         }
@@ -907,11 +1037,14 @@ test('GET /v1/exams/attempts/:attemptId/items delivers watermarked session items
 
     // Seed an existing saved response to verify resume hydration
     attemptResponses.push({
+      id: randomUUID(),
       attemptId,
       questionId: q1Id,
       questionVersion: 1,
       selectedOptionId: questions[0]?.options[1]?.id ?? null,
       isFlagged: true,
+      timeSpentSeconds: 12,
+      isCorrect: null,
     });
 
     // Unauthenticated -> 401
@@ -1099,6 +1232,257 @@ test('GET /v1/exams/attempts/:attemptId/items delivers answers in TUTOR mode onl
     });
     assert.equal(cancelledRes.statusCode, 409);
     assert.equal(cancelledRes.json<{ error: { code: string } }>().error.code, 'ATTEMPT_LOCKED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('PUT /v1/exams/attempts/:attemptId/responses upserts atomically within expiresAt + 30s and rejects invalid inputs/ownership', async () => {
+  let now = new Date('2026-12-11T10:00:00Z');
+  const {
+    appPromise,
+    accessToken,
+    otherUserAccessToken,
+    attemptResponses,
+    questions,
+    q1Id,
+    q2Id,
+    q4OtherBankId,
+  } = createExamTestSetup({ now: () => now });
+  const app = await appPromise;
+
+  try {
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    assert.equal(startRes.statusCode, 201);
+    const { attemptId, expiresAt } = startRes.json<{ attemptId: string; expiresAt: string }>();
+    const expiresMs = Date.parse(expiresAt);
+
+    const q1CorrectOptionId = questions[0]?.options[1]?.id ?? '';
+    const q1WrongOptionId = questions[0]?.options[0]?.id ?? '';
+    const q2CorrectOptionId = questions[1]?.options[0]?.id ?? '';
+
+    // Unauthenticated -> 401
+    const unauth = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      payload: { responses: [{ questionId: q1Id, selectedOptionId: q1CorrectOptionId }] },
+    });
+    assert.equal(unauth.statusCode, 401);
+
+    // Non-owner -> 403
+    const forbidden = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${otherUserAccessToken}` },
+      payload: { responses: [{ questionId: q1Id, selectedOptionId: q1CorrectOptionId }] },
+    });
+    assert.equal(forbidden.statusCode, 403);
+
+    // Missing attempt -> 404
+    const missing = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${randomUUID()}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { responses: [{ questionId: q1Id, selectedOptionId: q1CorrectOptionId }] },
+    });
+    assert.equal(missing.statusCode, 404);
+
+    // Question belonging to another mock -> 400 VALIDATION_ERROR
+    const wrongQuestion = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { responses: [{ questionId: q4OtherBankId, selectedOptionId: null }] },
+    });
+    assert.equal(wrongQuestion.statusCode, 400);
+
+    // Option belonging to a different question -> 400 VALIDATION_ERROR
+    const mismatchedOption = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { responses: [{ questionId: q1Id, selectedOptionId: q2CorrectOptionId }] },
+    });
+    assert.equal(mismatchedOption.statusCode, 400);
+
+    // Initial save (also tests deduplication when same questionId appears twice in batch)
+    const save1Res = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: q1WrongOptionId,
+            isFlagged: false,
+            timeSpentSeconds: 10,
+          },
+          {
+            questionId: q1Id,
+            selectedOptionId: q1CorrectOptionId,
+            isFlagged: true,
+            timeSpentSeconds: 25,
+          },
+        ],
+      },
+    });
+    assert.equal(save1Res.statusCode, 200);
+    assert.deepEqual(save1Res.json(), {
+      savedCount: 1,
+      serverTime: now.toISOString(),
+    });
+    assert.equal(attemptResponses.filter((r) => r.attemptId === attemptId).length, 1);
+
+    // Exact boundary: expiresAt + 30s inclusive must still succeed (200)
+    now = new Date(expiresMs + 30_000);
+    const boundarySaveRes = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: q1CorrectOptionId,
+            isFlagged: false,
+            timeSpentSeconds: 40,
+          },
+          {
+            questionId: q2Id,
+            selectedOptionId: null,
+            isFlagged: true,
+            timeSpentSeconds: 15,
+          },
+        ],
+      },
+    });
+    assert.equal(boundarySaveRes.statusCode, 200);
+    assert.equal(boundarySaveRes.json<{ savedCount: number }>().savedCount, 2);
+
+    // Verify GET /items reflects persisted selection and flag state
+    const itemsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/items`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(itemsRes.statusCode, 200);
+    const itemsBody = itemsRes.json<{
+      items: Array<{ questionId: string; selectedOptionId: string | null; isFlagged: boolean }>;
+    }>();
+    assert.equal(itemsBody.items[0]?.selectedOptionId, q1CorrectOptionId);
+    assert.equal(itemsBody.items[0]?.isFlagged, false);
+    assert.equal(itemsBody.items[1]?.selectedOptionId, null);
+    assert.equal(itemsBody.items[1]?.isFlagged, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('PUT /v1/exams/attempts/:attemptId/responses past expiresAt + 30s returns 409 ATTEMPT_LOCKED, auto-finalizes EXPIRED_SUBMITTED, and enforces rate limit', async () => {
+  let now = new Date('2026-12-11T10:00:00Z');
+  const { appPromise, accessToken, attempts, attemptResponses, questions, q1Id, q2Id } =
+    createExamTestSetup({ responsesPerMin: 2, now: () => now });
+  const app = await appPromise;
+
+  try {
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    const { attemptId, expiresAt } = startRes.json<{ attemptId: string; expiresAt: string }>();
+    const expiresMs = Date.parse(expiresAt);
+
+    const q1CorrectOptionId = questions[0]?.options[1]?.id ?? '';
+    const q2WrongOptionId = questions[1]?.options[1]?.id ?? '';
+
+    // Save 1 right, 1 wrong before expiry
+    const preExpirySave = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: q1CorrectOptionId,
+            isFlagged: false,
+            timeSpentSeconds: 30,
+          },
+          {
+            questionId: q2Id,
+            selectedOptionId: q2WrongOptionId,
+            isFlagged: false,
+            timeSpentSeconds: 20,
+          },
+        ],
+      },
+    });
+    assert.equal(preExpirySave.statusCode, 200);
+
+    // 1ms past expiresAt + 30s -> 409 ATTEMPT_LOCKED and auto-finalizes EXPIRED_SUBMITTED
+    now = new Date(expiresMs + 30_001);
+    const lateSave = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q2Id,
+            selectedOptionId: questions[1]?.options[0]?.id ?? '',
+            isFlagged: false,
+            timeSpentSeconds: 45,
+          },
+        ],
+      },
+    });
+    assert.equal(lateSave.statusCode, 409);
+    assert.equal(lateSave.json<{ error: { code: string } }>().error.code, 'ATTEMPT_LOCKED');
+
+    const finalizedAttempt = attempts.find((a) => a.id === attemptId);
+    assert.equal(finalizedAttempt?.status, 'EXPIRED_SUBMITTED');
+    assert.equal(finalizedAttempt?.submittedAt?.toISOString(), now.toISOString());
+    assert.equal(finalizedAttempt?.scoreCorrect, 1);
+    assert.equal(finalizedAttempt?.scoreTotal, 2);
+    assert.equal(finalizedAttempt?.scorePercent, 50);
+
+    const q1Resp = attemptResponses.find((r) => r.attemptId === attemptId && r.questionId === q1Id);
+    const q2Resp = attemptResponses.find((r) => r.attemptId === attemptId && r.questionId === q2Id);
+    assert.equal(q1Resp?.isCorrect, true);
+    assert.equal(q2Resp?.isCorrect, false);
+    // Late submission must NOT overwrite the pre-expiry selection
+    assert.equal(q2Resp?.selectedOptionId, q2WrongOptionId);
+
+    // Subsequent edit on already finalized attempt -> 409 ATTEMPT_LOCKED (2nd call in 1-min window)
+    const repeatLateSave = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [{ questionId: q1Id, selectedOptionId: null }],
+      },
+    });
+    assert.equal(repeatLateSave.statusCode, 409);
+
+    // 3rd call in the same 1-min window -> 429 RATE_LIMITED
+    const rateLimited = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [{ questionId: q1Id, selectedOptionId: null }],
+      },
+    });
+    assert.equal(rateLimited.statusCode, 429);
+    assert.equal(rateLimited.json<{ error: { code: string } }>().error.code, 'RATE_LIMITED');
   } finally {
     await app.close();
   }

@@ -9,14 +9,19 @@ import {
   type ExamRepository,
   type GetAttemptItemsRepoResult,
   type ListMocksRepoResult,
+  type SaveAttemptResponseItemInput,
+  type SaveAttemptResponsesRepoResult,
 } from './exam-repository.ts';
 import { applyWatermarkToHtml, applyWatermarkToText, createWatermarkTag } from './watermark.ts';
 
 export const DEFAULT_MOCKS_RATE_LIMIT_PER_MIN = 30;
 export const DEFAULT_ATTEMPTS_RATE_LIMIT_PER_HOUR = 15;
 export const DEFAULT_ATTEMPT_ITEMS_RATE_LIMIT_PER_MIN = 60;
+export const DEFAULT_RESPONSES_RATE_LIMIT_PER_MIN = 60;
 export const DEFAULT_ATTEMPT_ITEMS_LIMIT = 50;
 export const MAX_ATTEMPT_ITEMS_LIMIT = 100;
+export const MAX_RESPONSE_BATCH_SIZE = 100;
+export const MAX_TIME_SPENT_SECONDS = 86_400;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -41,10 +46,24 @@ export interface GetAttemptItemsInput {
   readonly limit?: number | undefined;
 }
 
+export interface SaveAttemptResponseItem {
+  readonly questionId: string;
+  readonly selectedOptionId?: string | null | undefined;
+  readonly isFlagged?: boolean | undefined;
+  readonly timeSpentSeconds?: number | undefined;
+}
+
+export interface SaveAttemptResponsesInput {
+  readonly userId: string;
+  readonly attemptId: string;
+  readonly responses: readonly SaveAttemptResponseItem[];
+}
+
 export interface ExamService {
   listMocks(input: ListMocksInput): Promise<ListMocksRepoResult>;
   createAttempt(input: CreateAttemptInput): Promise<CreateAttemptRepoResult>;
   getAttemptItems(input: GetAttemptItemsInput): Promise<GetAttemptItemsRepoResult>;
+  saveAttemptResponses(input: SaveAttemptResponsesInput): Promise<SaveAttemptResponsesRepoResult>;
 }
 
 export interface ExamServiceDeps {
@@ -52,6 +71,7 @@ export interface ExamServiceDeps {
   readonly mocksRateLimiter?: VerifyRateLimiter | undefined;
   readonly attemptsRateLimiter?: VerifyRateLimiter | undefined;
   readonly itemsRateLimiter?: VerifyRateLimiter | undefined;
+  readonly responsesRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
 }
@@ -126,6 +146,12 @@ export function createExamService(deps: ExamServiceDeps): ExamService {
     deps.itemsRateLimiter ??
     createSlidingWindowRateLimiter({
       maxRequests: DEFAULT_ATTEMPT_ITEMS_RATE_LIMIT_PER_MIN,
+      windowSec: 60,
+    });
+  const responsesRateLimiter =
+    deps.responsesRateLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: DEFAULT_RESPONSES_RATE_LIMIT_PER_MIN,
       windowSec: 60,
     });
 
@@ -257,6 +283,88 @@ export function createExamService(deps: ExamServiceDeps): ExamService {
         ...result,
         items: watermarkedItems,
       };
+    },
+
+    async saveAttemptResponses(
+      input: SaveAttemptResponsesInput,
+    ): Promise<SaveAttemptResponsesRepoResult> {
+      const now = nowFn();
+      const rateCheck = responsesRateLimiter.consume(input.userId, now);
+      if (!rateCheck.allowed) {
+        throw new AppError('RATE_LIMITED', 'Too many saves; please wait and try again', {
+          retryAfterSec: rateCheck.retryAfterSec,
+        });
+      }
+
+      const attemptId = validateRequiredUuid(input.attemptId, 'attemptId');
+      if (input.responses.length > MAX_RESPONSE_BATCH_SIZE) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          `At most ${MAX_RESPONSE_BATCH_SIZE} responses may be saved in a single request`,
+        );
+      }
+
+      const dedupedByQuestionId = new Map<string, SaveAttemptResponseItemInput>();
+      for (const item of input.responses) {
+        const questionId = validateRequiredUuid(item.questionId, 'questionId');
+        const selectedOptionId =
+          item.selectedOptionId === undefined || item.selectedOptionId === null
+            ? null
+            : validateRequiredUuid(item.selectedOptionId, 'selectedOptionId');
+        const isFlagged = item.isFlagged ?? false;
+        const timeSpentSeconds = item.timeSpentSeconds ?? 0;
+
+        if (
+          !Number.isInteger(timeSpentSeconds) ||
+          timeSpentSeconds < 0 ||
+          timeSpentSeconds > MAX_TIME_SPENT_SECONDS
+        ) {
+          throw new AppError(
+            'VALIDATION_ERROR',
+            `timeSpentSeconds must be an integer between 0 and ${MAX_TIME_SPENT_SECONDS}`,
+          );
+        }
+
+        dedupedByQuestionId.set(questionId, {
+          questionId,
+          selectedOptionId,
+          isFlagged,
+          timeSpentSeconds,
+        });
+      }
+
+      try {
+        const result = await deps.repository.saveAttemptResponses({
+          userId: input.userId,
+          attemptId,
+          responses: Array.from(dedupedByQuestionId.values()),
+          now,
+        });
+
+        deps.logger?.info(
+          {
+            event: 'attempt_responses_saved',
+            attemptId,
+            userId: input.userId,
+            savedCount: result.savedCount,
+          },
+          'attempt_responses_saved',
+        );
+
+        return result;
+      } catch (err: unknown) {
+        if (err instanceof AppError && err.code === 'ATTEMPT_LOCKED') {
+          deps.logger?.info(
+            {
+              event: 'attempt_responses_locked',
+              attemptId,
+              userId: input.userId,
+            },
+            'attempt_responses_locked',
+          );
+        }
+        throw err;
+      }
     },
   };
 }

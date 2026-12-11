@@ -67,7 +67,7 @@
   - **Goal:** Implement `GET /v1/exams/attempts/:attemptId/items` with per-session delivery, lightweight user/device watermarking, and strict omission of `isCorrect`/`Explanation` in `TIMED` mode.
   - **Satisfies:** `FR-005`, `docs/03 §5`
   - **Acceptance Criteria:** Network payload during `TIMED` attempt contains zero answer keys or rationales.
-- [ ] **P3-03 Server-Side Timing & Response Persistence**
+- [x] **P3-03 Server-Side Timing & Response Persistence**
   - **Goal:** Implement `PUT /v1/exams/attempts/:attemptId/responses` enforcing `expiresAt + 30s` server UTC cutoff and atomic response upserts.
   - **Satisfies:** `FR-006`
   - **Acceptance Criteria:** Submissions past `expiresAt + 30s` return `409 ATTEMPT_LOCKED` and auto-finalize the attempt.

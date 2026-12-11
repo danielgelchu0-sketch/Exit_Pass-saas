@@ -4,6 +4,7 @@ import { AppError } from '@exit-pass/shared';
 export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 2;
 export const DEFAULT_TOPIC_PRACTICE_LIMIT = 20;
 export const MAX_TOPIC_PRACTICE_LIMIT = 100;
+export const RESPONSE_GRACE_WINDOW_MS = 30_000;
 
 export interface MockExamCatalogItem {
   readonly id: string;
@@ -91,10 +92,32 @@ export interface GetAttemptItemsRepoResult {
   readonly items: readonly AttemptDeliveryItem[];
 }
 
+export interface SaveAttemptResponseItemInput {
+  readonly questionId: string;
+  readonly selectedOptionId: string | null;
+  readonly isFlagged: boolean;
+  readonly timeSpentSeconds: number;
+}
+
+export interface SaveAttemptResponsesRepoInput {
+  readonly userId: string;
+  readonly attemptId: string;
+  readonly responses: readonly SaveAttemptResponseItemInput[];
+  readonly now: Date;
+}
+
+export interface SaveAttemptResponsesRepoResult {
+  readonly savedCount: number;
+  readonly serverTime: string;
+}
+
 export interface ExamRepository {
   listMockExams(input: ListMocksRepoInput): Promise<ListMocksRepoResult>;
   createAttempt(input: CreateAttemptRepoInput): Promise<CreateAttemptRepoResult>;
   getAttemptItems(input: GetAttemptItemsRepoInput): Promise<GetAttemptItemsRepoResult>;
+  saveAttemptResponses(
+    input: SaveAttemptResponsesRepoInput,
+  ): Promise<SaveAttemptResponsesRepoResult>;
 }
 
 type ExamTx = Pick<
@@ -106,6 +129,7 @@ type ExamTx = Pick<
   | 'mockExam'
   | 'mockExamItem'
   | 'question'
+  | 'questionOption'
   | 'attempt'
   | 'attemptResponse'
 >;
@@ -219,6 +243,97 @@ async function hasActiveEntitlement(tx: ExamTx, userId: string, now: Date): Prom
   });
 
   return activeCount > 0;
+}
+
+const PUBLISHED_VERIFIED_QUESTION_FILTER = {
+  reviewStatus: 'PUBLISHED' as const,
+  licenceStatus: { in: ['ORIGINAL_OWNED' as const, 'LICENSED_PARTNER' as const] },
+};
+
+async function finalizeExpiredTimedAttempt(
+  tx: ExamTx,
+  attempt: { readonly id: string; readonly mockExamId: string | null },
+  now: Date,
+): Promise<void> {
+  const scoreTotal =
+    attempt.mockExamId !== null
+      ? await tx.mockExamItem.count({
+          where: {
+            mockExamId: attempt.mockExamId,
+            question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+          },
+        })
+      : await tx.attemptResponse.count({
+          where: { attemptId: attempt.id },
+        });
+
+  const savedResponses = await tx.attemptResponse.findMany({
+    where: { attemptId: attempt.id },
+    select: {
+      id: true,
+      questionId: true,
+      selectedOptionId: true,
+    },
+  });
+
+  const selectedOptionIds = savedResponses
+    .map((resp) => resp.selectedOptionId)
+    .filter((id): id is string => id !== null);
+
+  const options =
+    selectedOptionIds.length > 0
+      ? await tx.questionOption.findMany({
+          where: { id: { in: selectedOptionIds } },
+          select: { id: true, questionId: true, isCorrect: true },
+        })
+      : [];
+  const optionById = new Map(options.map((opt) => [opt.id, opt]));
+
+  const correctResponseIds: string[] = [];
+  const incorrectResponseIds: string[] = [];
+
+  for (const resp of savedResponses) {
+    if (resp.selectedOptionId === null) {
+      incorrectResponseIds.push(resp.id);
+      continue;
+    }
+    const matched = optionById.get(resp.selectedOptionId);
+    if (matched !== undefined && matched.questionId === resp.questionId && matched.isCorrect) {
+      correctResponseIds.push(resp.id);
+    } else {
+      incorrectResponseIds.push(resp.id);
+    }
+  }
+
+  if (correctResponseIds.length > 0) {
+    await tx.attemptResponse.updateMany({
+      where: { id: { in: correctResponseIds } },
+      data: { isCorrect: true },
+    });
+  }
+  if (incorrectResponseIds.length > 0) {
+    await tx.attemptResponse.updateMany({
+      where: { id: { in: incorrectResponseIds } },
+      data: { isCorrect: false },
+    });
+  }
+
+  const scoreCorrect = correctResponseIds.length;
+  const scorePercent = scoreTotal > 0 ? Math.round((scoreCorrect * 100) / scoreTotal) : 0;
+
+  await tx.attempt.updateMany({
+    where: {
+      id: attempt.id,
+      status: 'IN_PROGRESS',
+    },
+    data: {
+      status: 'EXPIRED_SUBMITTED',
+      submittedAt: now,
+      scoreCorrect,
+      scoreTotal,
+      scorePercent,
+    },
+  });
 }
 
 /**
@@ -721,6 +836,175 @@ export function createPrismaExamRepository(
           items,
         };
       });
+    },
+
+    async saveAttemptResponses(
+      input: SaveAttemptResponsesRepoInput,
+    ): Promise<SaveAttemptResponsesRepoResult> {
+      const txResult = await prisma.$transaction(async (tx) => {
+        const attempt = await tx.attempt.findUnique({
+          where: { id: input.attemptId },
+          select: {
+            id: true,
+            userId: true,
+            mockExamId: true,
+            mode: true,
+            status: true,
+            expiresAt: true,
+          },
+        });
+        if (attempt === null) {
+          throw new AppError('NOT_FOUND', 'Attempt not found');
+        }
+        if (attempt.userId !== input.userId) {
+          throw new AppError('FORBIDDEN', 'You do not have access to this attempt');
+        }
+
+        const user = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: { id: true, status: true },
+        });
+        if (user === null) {
+          throw new AppError('NOT_FOUND', 'User not found');
+        }
+        if (user.status !== 'ACTIVE') {
+          throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+        }
+
+        if (attempt.status !== 'IN_PROGRESS') {
+          return { kind: 'LOCKED' as const };
+        }
+
+        if (
+          attempt.mode === 'TIMED' &&
+          attempt.expiresAt !== null &&
+          input.now.getTime() > attempt.expiresAt.getTime() + RESPONSE_GRACE_WINDOW_MS
+        ) {
+          // Persist EXPIRED_SUBMITTED + scores cleanly, then throw ATTEMPT_LOCKED outside the TX
+          await finalizeExpiredTimedAttempt(tx, attempt, input.now);
+          return { kind: 'LOCKED' as const };
+        }
+
+        if (input.responses.length === 0) {
+          return { kind: 'SAVED' as const, savedCount: 0 };
+        }
+
+        const questionIds = input.responses.map((resp) => resp.questionId);
+        let versionByQuestionId: Map<string, number>;
+
+        if (attempt.mockExamId !== null) {
+          const mockItems = await tx.mockExamItem.findMany({
+            where: {
+              mockExamId: attempt.mockExamId,
+              questionId: { in: questionIds },
+              question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+            },
+            select: {
+              questionId: true,
+              question: {
+                select: { versionNumber: true },
+              },
+            },
+          });
+          versionByQuestionId = new Map(
+            mockItems.map((item) => [item.questionId, item.question.versionNumber]),
+          );
+        } else {
+          const existingRows = await tx.attemptResponse.findMany({
+            where: {
+              attemptId: attempt.id,
+              questionId: { in: questionIds },
+              question: PUBLISHED_VERIFIED_QUESTION_FILTER,
+            },
+            select: {
+              questionId: true,
+              questionVersion: true,
+            },
+          });
+          versionByQuestionId = new Map(
+            existingRows.map((row) => [row.questionId, row.questionVersion]),
+          );
+        }
+
+        for (const resp of input.responses) {
+          if (!versionByQuestionId.has(resp.questionId)) {
+            throw new AppError(
+              'VALIDATION_ERROR',
+              'One or more questions do not belong to this attempt',
+            );
+          }
+        }
+
+        const optionIds = Array.from(
+          new Set(
+            input.responses
+              .map((resp) => resp.selectedOptionId)
+              .filter((id): id is string => id !== null),
+          ),
+        );
+        const options =
+          optionIds.length > 0
+            ? await tx.questionOption.findMany({
+                where: { id: { in: optionIds } },
+                select: { id: true, questionId: true },
+              })
+            : [];
+        const optionQuestionById = new Map(options.map((opt) => [opt.id, opt.questionId]));
+
+        for (const resp of input.responses) {
+          if (
+            resp.selectedOptionId !== null &&
+            optionQuestionById.get(resp.selectedOptionId) !== resp.questionId
+          ) {
+            throw new AppError(
+              'VALIDATION_ERROR',
+              'selectedOptionId does not belong to the specified question',
+            );
+          }
+        }
+
+        for (const resp of input.responses) {
+          const questionVersion = versionByQuestionId.get(resp.questionId);
+          if (questionVersion === undefined) {
+            throw new AppError('VALIDATION_ERROR', 'Question version missing for attempt');
+          }
+          await tx.attemptResponse.upsert({
+            where: {
+              attemptId_questionId: {
+                attemptId: attempt.id,
+                questionId: resp.questionId,
+              },
+            },
+            create: {
+              attemptId: attempt.id,
+              questionId: resp.questionId,
+              questionVersion,
+              selectedOptionId: resp.selectedOptionId,
+              isFlagged: resp.isFlagged,
+              timeSpentSeconds: resp.timeSpentSeconds,
+            },
+            update: {
+              selectedOptionId: resp.selectedOptionId,
+              isFlagged: resp.isFlagged,
+              timeSpentSeconds: resp.timeSpentSeconds,
+            },
+          });
+        }
+
+        return { kind: 'SAVED' as const, savedCount: input.responses.length };
+      });
+
+      if (txResult.kind === 'LOCKED') {
+        throw new AppError(
+          'ATTEMPT_LOCKED',
+          'This attempt has already ended and can no longer be edited',
+        );
+      }
+
+      return {
+        savedCount: txResult.savedCount,
+        serverTime: input.now.toISOString(),
+      };
     },
   };
 }
