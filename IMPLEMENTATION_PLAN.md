@@ -88,7 +88,7 @@
   - **Goal:** Implement `GET /v1/catalog/products` and `POST /v1/orders` using server-side `PriceVersion.amountMinor` (ETB integer minor units) and `Idempotency-Key`.
   - **Satisfies:** `FR-008`, `BR-007`
   - **Acceptance Criteria:** Client-supplied price fields are ignored; duplicate `Idempotency-Key` returns original `PENDING` order.
-- [ ] **P4-02 Chapa Checkout Initialization**
+- [x] **P4-02 Chapa Checkout Initialization**
   - **Goal:** Implement `POST /v1/payments/chapa/initialize` generating unique `tx_ref` and calling Chapa `/v1/transaction/initialize` (`docs/05`), reusing valid active `checkout_url` on duplicate taps.
   - **Satisfies:** `FR-009`
   - **Acceptance Criteria:** Unique `tx_ref` persisted; duplicate taps reuse active `checkout_url`; sandbox/mock tests pass.

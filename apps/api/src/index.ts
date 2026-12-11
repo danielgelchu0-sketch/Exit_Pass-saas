@@ -17,6 +17,9 @@ import { createExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
 import { createPrismaOrderRepository } from './orders/order-repository.ts';
 import { createOrderService } from './orders/order-service.ts';
+import { createChapaHttpGateway, createMockChapaGateway } from './payments/chapa-gateway.ts';
+import { createPrismaPaymentRepository } from './payments/payment-repository.ts';
+import { createPaymentService } from './payments/payment-service.ts';
 import { createPrismaProfileRepository } from './profile/profile-repository.ts';
 import { createProfileService } from './profile/profile-service.ts';
 
@@ -87,6 +90,25 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: orderRepository,
     logger,
   });
+  if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
+    throw new Error('CHAPA_SECRET_KEY is required in production');
+  }
+  const chapaGateway =
+    config.chapaSecretKey !== undefined
+      ? createChapaHttpGateway({
+          secretKey: config.chapaSecretKey,
+          baseUrl: config.chapaBaseUrl,
+          timeoutMs: config.chapaTimeoutMs,
+          logger,
+        })
+      : createMockChapaGateway({ logger });
+  const paymentRepository = createPrismaPaymentRepository(prisma);
+  const paymentService = createPaymentService({
+    repository: paymentRepository,
+    chapaGateway,
+    allowedReturnOrigins: config.corsAllowedOrigins,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -100,6 +122,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     profileService,
     examService,
     orderService,
+    paymentService,
   });
 
   await app.listen({ port: config.port, host: config.host });

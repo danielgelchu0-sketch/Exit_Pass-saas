@@ -6,6 +6,8 @@ const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
 const DEV_ONLY_JWT_SECRET = 'dev_only_jwt_secret_not_for_production';
 export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
+export const DEFAULT_CHAPA_BASE_URL = 'https://api.chapa.co/v1';
+export const DEFAULT_CHAPA_TIMEOUT_MS = 8000;
 
 export interface ApiConfig {
   readonly databaseUrl: string;
@@ -22,6 +24,10 @@ export interface ApiConfig {
   readonly jwtSecret: string;
   readonly accessTokenTtlSec: number;
   readonly refreshTokenTtlSec: number;
+  readonly chapaBaseUrl: string;
+  readonly chapaSecretKey: string | undefined;
+  readonly chapaWebhookSecret: string | undefined;
+  readonly chapaTimeoutMs: number;
 }
 
 const VALID_NODE_ENVS: ReadonlySet<string> = new Set(['development', 'test', 'production']);
@@ -148,6 +154,31 @@ function parseSmsProvider(raw: string | undefined): SmsProvider {
   return value;
 }
 
+function parseChapaBaseUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return DEFAULT_CHAPA_BASE_URL;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid CHAPA_BASE_URL: "${raw}"`);
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`CHAPA_BASE_URL must use http:// or https://: "${raw}"`);
+  }
+
+  return trimmed.replace(/\/+$/, '');
+}
+
+function parseOptionalSecret(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const rawEnv = env['NODE_ENV']?.trim() || 'development';
   if (!VALID_NODE_ENVS.has(rawEnv)) {
@@ -197,6 +228,16 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       'REFRESH_TOKEN_TTL_SEC',
       300,
       7_776_000,
+    ),
+    chapaBaseUrl: parseChapaBaseUrl(env['CHAPA_BASE_URL']),
+    chapaSecretKey: parseOptionalSecret(env['CHAPA_SECRET_KEY']),
+    chapaWebhookSecret: parseOptionalSecret(env['CHAPA_WEBHOOK_SECRET']),
+    chapaTimeoutMs: parsePositiveInt(
+      env['CHAPA_TIMEOUT_MS'],
+      DEFAULT_CHAPA_TIMEOUT_MS,
+      'CHAPA_TIMEOUT_MS',
+      1000,
+      30_000,
     ),
   };
 }
