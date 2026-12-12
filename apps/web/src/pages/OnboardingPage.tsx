@@ -14,6 +14,7 @@ export interface OnboardingPageProps {
   readonly apiClient: ExitPassApiClient;
   readonly user: LearnerUser;
   readonly isFirstSetup: boolean;
+  readonly effectiveDataSaverPref?: boolean | undefined;
   readonly onSaveProfile: (payload: {
     readonly displayName: string | null;
     readonly disciplineId: string;
@@ -35,9 +36,10 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
   const [institutionFilter, setInstitutionFilter] = useState<'ALL' | InstitutionType>('ALL');
   const [institutionId, setInstitutionId] = useState(props.user.institutionId ?? '');
   const [dataSaverPref, setDataSaverPref] = useState(
-    props.user.disciplineId === null && !props.user.dataSaverPref
-      ? detectDefaultDataSaver()
-      : props.user.dataSaverPref,
+    props.effectiveDataSaverPref ??
+      (props.user.disciplineId === null && !props.user.dataSaverPref
+        ? detectDefaultDataSaver()
+        : props.user.dataSaverPref),
   );
 
   const [saving, setSaving] = useState(false);

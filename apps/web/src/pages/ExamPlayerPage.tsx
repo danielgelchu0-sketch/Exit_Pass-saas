@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clock,
   Flag,
-  Image as ImageIcon,
   LayoutGrid,
   RefreshCw,
   WifiOff,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import { ExamNavigator, type NavigatorItemSummary } from '../components/ExamNavigator.tsx';
 import { MathContent } from '../components/MathContent.tsx';
+import { QuestionMediaFrame } from '../components/QuestionMediaFrame.tsx';
 import {
   ClientRequestError,
   type AttemptDeliveryItem,
@@ -666,26 +666,18 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
 
               {/* Data-Saver-safe Media Frame (explicit aspect-ratio for CLS = 0) */}
               {currentItem.mediaObjectKey !== null && (
-                <div className="mt-4 aspect-video w-full overflow-hidden rounded-md border border-border bg-surface-alt p-4 flex flex-col items-center justify-center text-center">
-                  <ImageIcon className="h-6 w-6 text-muted" strokeWidth={1.75} aria-hidden="true" />
-                  <p className="mt-2 text-[0.875rem] text-text">
-                    {currentItem.mediaAltText ?? 'Reference diagram for this question'}
-                  </p>
-                  {props.dataSaverPref && loadedMediaKeys[currentItem.mediaObjectKey] !== true && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLoadedMediaKeys((prev) => ({
-                          ...prev,
-                          [currentItem.mediaObjectKey as string]: true,
-                        }))
-                      }
-                      className="mt-2 inline-flex min-h-[48px] items-center rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      Load image
-                    </button>
-                  )}
-                </div>
+                <QuestionMediaFrame
+                  mediaObjectKey={currentItem.mediaObjectKey}
+                  mediaAltText={currentItem.mediaAltText}
+                  dataSaverPref={props.dataSaverPref}
+                  isLoaded={loadedMediaKeys[currentItem.mediaObjectKey] === true}
+                  onLoadImage={(key) =>
+                    setLoadedMediaKeys((prev) => ({
+                      ...prev,
+                      [key]: true,
+                    }))
+                  }
+                />
               )}
 
               {/* Answer Options Stack (>= 48px rows) */}

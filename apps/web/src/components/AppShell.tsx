@@ -10,6 +10,7 @@ export interface AppShellProps {
   readonly isAuthenticated: boolean;
   readonly isTimedExamActive?: boolean | undefined;
   readonly isOffline?: boolean | undefined;
+  readonly dataSaverActive?: boolean | undefined;
   readonly hideChrome?: boolean | undefined;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onSignOut?: (() => void) | undefined;
@@ -31,6 +32,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
       <div
         className="min-h-screen bg-bg text-text"
         data-exam-mode={timedExamActive ? 'timed' : undefined}
+        data-data-saver={props.dataSaverActive === true ? 'true' : undefined}
       >
         {props.children}
       </div>
@@ -41,6 +43,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     <div
       className="min-h-screen flex flex-col bg-bg text-text"
       data-exam-mode={timedExamActive ? 'timed' : undefined}
+      data-data-saver={props.dataSaverActive === true ? 'true' : undefined}
     >
       <header className="sticky top-0 z-20 border-b border-border bg-surface">
         <div className="mx-auto flex min-h-[56px] w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-1.5">

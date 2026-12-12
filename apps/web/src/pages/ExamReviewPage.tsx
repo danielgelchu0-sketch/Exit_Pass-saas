@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, CheckCircle2, Flag, RefreshCw, WifiOff, XCircle } from 'lucide-react';
 import { MathContent } from '../components/MathContent.tsx';
+import { QuestionMediaFrame } from '../components/QuestionMediaFrame.tsx';
 import {
   ClientRequestError,
   type AttemptReviewItem,
@@ -13,6 +14,7 @@ import type { OfflineAccessContext } from './ExamPlayerPage.tsx';
 export interface ExamReviewPageProps {
   readonly apiClient: ExitPassApiClient;
   readonly attemptId: string;
+  readonly dataSaverPref: boolean;
   readonly offlineAccess?: OfflineAccessContext | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onBackHome: () => void;
@@ -21,6 +23,9 @@ export interface ExamReviewPageProps {
 function ReviewQuestionCard(props: {
   readonly item: AttemptReviewItem;
   readonly displayNumber: number;
+  readonly dataSaverPref: boolean;
+  readonly isMediaLoaded: boolean;
+  readonly onLoadImage: (mediaObjectKey: string) => void;
 }): React.JSX.Element {
   const { item } = props;
   const yourOption = item.options.find((opt) => opt.id === item.selectedOptionId);
@@ -41,6 +46,16 @@ function ReviewQuestionCard(props: {
       <div className="text-[1rem] leading-[1.5] text-text">
         <MathContent renderedHtml={item.stemRenderedHtml} fallbackText={item.stemMarkdown} />
       </div>
+
+      {item.mediaObjectKey !== null && (
+        <QuestionMediaFrame
+          mediaObjectKey={item.mediaObjectKey}
+          mediaAltText={item.mediaAltText}
+          dataSaverPref={props.dataSaverPref}
+          isLoaded={props.isMediaLoaded}
+          onLoadImage={props.onLoadImage}
+        />
+      )}
 
       <ul className="mt-4 space-y-2">
         {item.options.map((opt) => {
@@ -152,6 +167,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<ReviewFilter>('all');
+  const [loadedMediaKeys, setLoadedMediaKeys] = useState<Record<string, boolean>>({});
 
   const loadResult = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -385,6 +401,16 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
                     key={item.questionId}
                     item={item}
                     displayNumber={originalNumberById.get(item.questionId) ?? item.sortOrder}
+                    dataSaverPref={props.dataSaverPref}
+                    isMediaLoaded={
+                      item.mediaObjectKey !== null && loadedMediaKeys[item.mediaObjectKey] === true
+                    }
+                    onLoadImage={(key) =>
+                      setLoadedMediaKeys((prev) => ({
+                        ...prev,
+                        [key]: true,
+                      }))
+                    }
                   />
                 ))}
               </div>

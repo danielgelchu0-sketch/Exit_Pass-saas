@@ -125,7 +125,7 @@
   - **Goal:** Implement `POST /v1/sync/attempts` and client Dexie outbox flusher syncing completed offline attempts/responses idempotently by `(device_id, client_event_id)`, honoring a 24h post-expiry sync grace window, and flagging synced attempts `UNVERIFIED_OFFLINE`.
   - **Satisfies:** `FR-016`, `EC-05`, `EC-11`
   - **Acceptance Criteria:** Replayed/duplicate/out-of-order sync batches produce zero duplicate rows; offline attempts appear in history/readiness tagged `UNVERIFIED_OFFLINE`.
-- [ ] **P5-05 Data-Saver Mode**
+- [x] **P5-05 Data-Saver Mode**
   - **Goal:** Implement Data-Saver toggle (auto-enabled when `navigator.connection.saveData === true`) blocking non-essential image downloads and rendering accessible alt-text placeholders with an on-demand "Load image" button.
   - **Satisfies:** `FR-027`, `NFR-012`
   - **Acceptance Criteria:** Zero image network requests fire when Data-Saver is active until user taps "Load image".

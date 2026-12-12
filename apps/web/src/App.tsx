@@ -35,6 +35,11 @@ import {
 } from './lib/api-client.ts';
 import { formatSittingValidityLabel, saveStoredCheckoutOrder } from './lib/checkout-helpers.ts';
 import {
+  loadDataSaverOverride,
+  resolveEffectiveDataSaver,
+  saveDataSaverOverride,
+} from './lib/data-saver.ts';
+import {
   loadActiveAttemptSession,
   saveActiveAttemptSession,
   type ActiveAttemptSession,
@@ -112,6 +117,10 @@ export function App(): React.JSX.Element {
     loadActiveAttemptSession(),
   );
   const [reviewAttemptId, setReviewAttemptId] = useState<string | null>(null);
+  const [dataSaverOverride, setDataSaverOverride] = useState<boolean | null>(() =>
+    session !== null ? loadDataSaverOverride(session.user.id) : null,
+  );
+  const [savingDataSaver, setSavingDataSaver] = useState<boolean>(false);
 
   const deviceId = useMemo(
     () =>
@@ -368,6 +377,7 @@ export function App(): React.JSX.Element {
       setActiveAttempt(null);
       setReviewAttemptId(null);
       setUpgradePrompt(null);
+      setDataSaverOverride(loadDataSaverOverride(nextSession.user.id));
       if (nextSession.user.disciplineId === null || nextSession.user.institutionId === null) {
         navigate('onboarding');
       } else {
@@ -388,6 +398,7 @@ export function App(): React.JSX.Element {
     setReviewAttemptId(null);
     setOfflineSnapshot(null);
     setUpgradePrompt(null);
+    setDataSaverOverride(null);
     setActiveEntitlement(null);
     setHasActivePass(false);
     setHasExpiredPass(false);
@@ -410,6 +421,8 @@ export function App(): React.JSX.Element {
       const updatedUser = await withTokenRefresh((token) =>
         apiClient.updateProfile(token, payload),
       );
+      saveDataSaverOverride(updatedUser.id, payload.dataSaverPref);
+      setDataSaverOverride(payload.dataSaverPref);
       setSession((prev) => {
         if (prev === null) return null;
         const nextSession: AuthSession = { ...prev, user: updatedUser };
@@ -636,6 +649,53 @@ export function App(): React.JSX.Element {
     [deviceFingerprint, deviceId, loadOfflineState, navigate, offlineStudy, session],
   );
 
+  const effectiveDataSaver = useMemo(
+    () =>
+      resolveEffectiveDataSaver({
+        profilePref: session?.user.dataSaverPref ?? false,
+        localOverride: dataSaverOverride,
+      }),
+    [dataSaverOverride, session?.user.dataSaverPref],
+  );
+
+  const handleToggleDataSaver = useCallback(async (): Promise<void> => {
+    if (session === null || savingDataSaver) return;
+    const nextValue = !effectiveDataSaver.enabled;
+    saveDataSaverOverride(session.user.id, nextValue);
+    setDataSaverOverride(nextValue);
+
+    setSession((prev) => {
+      if (prev === null) return null;
+      const nextSession: AuthSession = {
+        ...prev,
+        user: { ...prev.user, dataSaverPref: nextValue },
+      };
+      saveStoredSession(nextSession);
+      return nextSession;
+    });
+
+    if (!isOnline) {
+      return;
+    }
+
+    setSavingDataSaver(true);
+    try {
+      const updatedUser = await withTokenRefresh((token) =>
+        apiClient.updateProfile(token, { dataSaverPref: nextValue }),
+      );
+      setSession((prev) => {
+        if (prev === null) return null;
+        const nextSession: AuthSession = { ...prev, user: updatedUser };
+        saveStoredSession(nextSession);
+        return nextSession;
+      });
+    } catch {
+      // Keep the on-device override active if offline or profile sync fails transiently.
+    } finally {
+      setSavingDataSaver(false);
+    }
+  }, [apiClient, effectiveDataSaver.enabled, isOnline, savingDataSaver, session, withTokenRefresh]);
+
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
@@ -658,6 +718,7 @@ export function App(): React.JSX.Element {
       isAuthenticated={session !== null}
       isTimedExamActive={isTimedExamActive}
       isOffline={!isOnline || activeAttempt?.isOffline === true}
+      dataSaverActive={effectiveDataSaver.enabled}
       hideChrome={activeRoute === 'exam'}
       onNavigate={navigate}
       onSignOut={session !== null ? handleSignOut : undefined}
@@ -689,6 +750,7 @@ export function App(): React.JSX.Element {
           apiClient={apiClient}
           user={session.user}
           isFirstSetup={needsOnboarding}
+          effectiveDataSaverPref={effectiveDataSaver.enabled}
           onSaveProfile={handleSaveProfile}
           onCancel={!needsOnboarding ? () => navigate('home') : undefined}
         />
@@ -698,7 +760,7 @@ export function App(): React.JSX.Element {
         <ExamPlayerPage
           apiClient={apiClient}
           attempt={activeAttempt}
-          dataSaverPref={session.user.dataSaverPref}
+          dataSaverPref={effectiveDataSaver.enabled}
           offlineAccess={offlineAccess}
           withTokenRefresh={withTokenRefresh}
           onAttemptCompleted={handleAttemptCompleted}
@@ -714,6 +776,7 @@ export function App(): React.JSX.Element {
         <ExamReviewPage
           apiClient={apiClient}
           attemptId={reviewAttemptId}
+          dataSaverPref={effectiveDataSaver.enabled}
           offlineAccess={offlineAccess}
           withTokenRefresh={withTokenRefresh}
           onBackHome={() => {
@@ -815,14 +878,28 @@ export function App(): React.JSX.Element {
             </dl>
 
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <span className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-border bg-surface-alt px-3 text-[0.875rem] font-medium text-text">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={effectiveDataSaver.enabled}
+                disabled={savingDataSaver}
+                onClick={() => void handleToggleDataSaver()}
+                className={`inline-flex min-h-[48px] items-center gap-2 rounded-md border px-3 text-[0.875rem] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                  effectiveDataSaver.enabled
+                    ? 'border-primary bg-[var(--ep-color-info-bg)] text-primary'
+                    : 'border-border bg-surface text-text hover:bg-surface-alt'
+                }`}
+              >
                 <WifiOff
                   className="h-5 w-5 shrink-0 text-primary"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>Data-Saver: {session.user.dataSaverPref ? 'On' : 'Off'}</span>
-              </span>
+                <span>
+                  Data-Saver: {effectiveDataSaver.enabled ? 'On' : 'Off'}
+                  {effectiveDataSaver.source === 'browser-save-data' ? ' (Auto)' : ''}
+                </span>
+              </button>
 
               <button
                 type="button"
