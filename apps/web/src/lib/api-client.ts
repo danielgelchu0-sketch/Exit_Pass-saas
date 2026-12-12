@@ -320,6 +320,26 @@ export interface MyEntitlementsResponse {
   readonly freeTutorRemaining: number;
 }
 
+export interface OfflinePackManifestItem {
+  readonly packId: string;
+  readonly packVersion: number;
+  readonly sizeBytes: number;
+  readonly sha256Checksum: string;
+  readonly downloadUrl: string;
+}
+
+export interface ListOfflinePacksResponse {
+  readonly packs: readonly OfflinePackManifestItem[];
+}
+
+export interface IssueOfflinePackLeaseResponse {
+  readonly leaseId: string;
+  readonly wrappedCek: string;
+  readonly expiresAt: string;
+  readonly serverUtc: string;
+  readonly entitlementValidUntil: string;
+}
+
 export type ErrorContext =
   'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'checkout' | 'general';
 
@@ -469,6 +489,13 @@ export interface ExitPassApiClient {
     options?: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
   ): Promise<ListMyOrdersResponse>;
   getMyEntitlements(accessToken: string): Promise<MyEntitlementsResponse>;
+  listOfflinePacks(accessToken: string, disciplineId?: string): Promise<ListOfflinePacksResponse>;
+  issueOfflinePackLease(
+    accessToken: string,
+    packId: string,
+    deviceId: string,
+  ): Promise<IssueOfflinePackLeaseResponse>;
+  downloadOfflinePack(accessToken: string, downloadUrl: string): Promise<Uint8Array>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -495,14 +522,14 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
   const baseUrl = (deps.baseUrl ?? resolveDefaultBaseUrl()).replace(/\/+$/, '');
   const fetchImpl = deps.fetchFn ?? fetch;
 
-  async function sendRequest(
-    path: string,
+  async function sendRequestRaw(
+    targetUrl: string,
     init: RequestInit,
     context: ErrorContext,
   ): Promise<Response> {
     let response: Response;
     try {
-      response = await fetchImpl(`${baseUrl}${path}`, init);
+      response = await fetchImpl(targetUrl, init);
     } catch {
       throw new ClientRequestError(toPlainEnglishErrorMessage(undefined, undefined, context));
     }
@@ -525,6 +552,14 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
     }
 
     return response;
+  }
+
+  async function sendRequest(
+    path: string,
+    init: RequestInit,
+    context: ErrorContext,
+  ): Promise<Response> {
+    return sendRequestRaw(`${baseUrl}${path}`, init, context);
   }
 
   async function requestJson<T>(
@@ -845,6 +880,57 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         'general',
       );
     },
+
+    async listOfflinePacks(
+      accessToken: string,
+      disciplineId?: string,
+    ): Promise<ListOfflinePacksResponse> {
+      const qs =
+        disciplineId !== undefined && disciplineId.trim().length > 0
+          ? `?disciplineId=${encodeURIComponent(disciplineId.trim())}`
+          : '';
+      return requestJson<ListOfflinePacksResponse>(
+        `/v1/offline/packs${qs}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'general',
+      );
+    },
+
+    async issueOfflinePackLease(
+      accessToken: string,
+      packId: string,
+      deviceId: string,
+    ): Promise<IssueOfflinePackLeaseResponse> {
+      return requestJson<IssueOfflinePackLeaseResponse>(
+        `/v1/offline/packs/${encodeURIComponent(packId)}/lease`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ deviceId }),
+        },
+        'general',
+      );
+    },
+
+    async downloadOfflinePack(accessToken: string, downloadUrl: string): Promise<Uint8Array> {
+      const isAbsolute = downloadUrl.startsWith('http://') || downloadUrl.startsWith('https://');
+      const targetUrl = isAbsolute ? downloadUrl : `${baseUrl}${downloadUrl}`;
+      const isSameApiOrigin =
+        !isAbsolute || (baseUrl.length > 0 && downloadUrl.startsWith(`${baseUrl}/`));
+      const headers: Record<string, string> = isSameApiOrigin
+        ? { Authorization: `Bearer ${accessToken}` }
+        : {};
+      const response = await sendRequestRaw(targetUrl, { method: 'GET', headers }, 'general');
+      return new Uint8Array(await response.arrayBuffer());
+    },
   };
 }
 
@@ -904,4 +990,33 @@ export function getPlatformLabel(): string {
   if (/Android/i.test(ua)) return 'Android Mobile Web';
   if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS Mobile Web';
   return 'Desktop Web';
+}
+
+/**
+ * Decode `deviceId` from the learner's JWT access token claims (client-side metadata only;
+ * server always verifies JWT signature authoritatively).
+ */
+export function decodeAccessTokenDeviceId(accessToken: string): string | null {
+  const parts = accessToken.split('.');
+  const payloadSegment = parts[1];
+  if (parts.length !== 3 || payloadSegment === undefined || payloadSegment.length === 0) {
+    return null;
+  }
+  try {
+    const base64 = payloadSegment.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const json = new TextDecoder().decode(bytes);
+    const parsed = JSON.parse(json) as { readonly deviceId?: unknown };
+    if (typeof parsed.deviceId === 'string' && parsed.deviceId.trim().length > 0) {
+      return parsed.deviceId.trim();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   LayoutGrid,
   RefreshCw,
+  WifiOff,
   XCircle,
 } from 'lucide-react';
 import { ExamNavigator, type NavigatorItemSummary } from '../components/ExamNavigator.tsx';
@@ -28,11 +29,20 @@ import {
   loadAllAttemptItems,
   type ActiveAttemptSession,
 } from '../lib/exam-session.ts';
+import type { OfflineStudyManager } from '../lib/offline-study.ts';
+
+export interface OfflineAccessContext {
+  readonly offlineStudy: OfflineStudyManager;
+  readonly userId: string;
+  readonly deviceId: string;
+  readonly deviceFingerprint: string;
+}
 
 export interface ExamPlayerPageProps {
   readonly apiClient: ExitPassApiClient;
   readonly attempt: ActiveAttemptSession;
   readonly dataSaverPref: boolean;
+  readonly offlineAccess?: OfflineAccessContext | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onAttemptCompleted: (attemptId: string) => void;
   readonly onExitToHome: () => void;
@@ -175,9 +185,17 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await props.withTokenRefresh((token) =>
-        loadAllAttemptItems(props.apiClient, token, props.attempt.attemptId),
-      );
+      const data =
+        props.attempt.isOffline === true && props.offlineAccess !== undefined
+          ? await props.offlineAccess.offlineStudy.getOfflineAttemptItems({
+              attemptId: props.attempt.attemptId,
+              userId: props.offlineAccess.userId,
+              deviceId: props.offlineAccess.deviceId,
+              deviceFingerprint: props.offlineAccess.deviceFingerprint,
+            })
+          : await props.withTokenRefresh((token) =>
+              loadAllAttemptItems(props.apiClient, token, props.attempt.attemptId),
+            );
       if (data.status !== 'IN_PROGRESS') {
         props.onAttemptCompleted(props.attempt.attemptId);
         return;
@@ -199,6 +217,8 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
         setLoadError(err.userMessage);
+      } else if (err instanceof Error && props.attempt.isOffline === true) {
+        setLoadError(err.message);
       } else {
         setLoadError('Connection is slow. Please try again.');
       }
@@ -223,9 +243,18 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
       setSaving(true);
       setActionError(null);
       try {
-        const res = await props.withTokenRefresh((token) =>
-          props.apiClient.saveAttemptResponses(token, props.attempt.attemptId, batch),
-        );
+        const res =
+          props.attempt.isOffline === true && props.offlineAccess !== undefined
+            ? await props.offlineAccess.offlineStudy.saveOfflineAttemptResponses({
+                attemptId: props.attempt.attemptId,
+                userId: props.offlineAccess.userId,
+                deviceId: props.offlineAccess.deviceId,
+                deviceFingerprint: props.offlineAccess.deviceFingerprint,
+                responses: batch,
+              })
+            : await props.withTokenRefresh((token) =>
+                props.apiClient.saveAttemptResponses(token, props.attempt.attemptId, batch),
+              );
         if (res.feedback !== undefined && res.feedback.length > 0) {
           setTutorFeedback((prev) => {
             const next = { ...prev };
@@ -268,31 +297,44 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
     [props],
   );
 
-  const handleSubmitAttempt = useCallback(async (): Promise<void> => {
-    if (submitting) return;
-    setSubmitting(true);
-    setConfirmSubmitOpen(false);
-    setActionError(null);
+  const handleSubmitAttempt = useCallback(
+    async (expired = false): Promise<void> => {
+      if (submitting) return;
+      setSubmitting(true);
+      setConfirmSubmitOpen(false);
+      setActionError(null);
 
-    try {
-      await flushDirtyResponses();
-      await props.withTokenRefresh((token) =>
-        props.apiClient.submitAttempt(token, props.attempt.attemptId),
-      );
-      props.onAttemptCompleted(props.attempt.attemptId);
-    } catch (err: unknown) {
-      if (err instanceof ClientRequestError && err.code === 'ATTEMPT_LOCKED') {
+      try {
+        await flushDirtyResponses();
+        if (props.attempt.isOffline === true && props.offlineAccess !== undefined) {
+          await props.offlineAccess.offlineStudy.submitOfflineAttempt({
+            attemptId: props.attempt.attemptId,
+            userId: props.offlineAccess.userId,
+            deviceId: props.offlineAccess.deviceId,
+            deviceFingerprint: props.offlineAccess.deviceFingerprint,
+            expired,
+          });
+        } else {
+          await props.withTokenRefresh((token) =>
+            props.apiClient.submitAttempt(token, props.attempt.attemptId),
+          );
+        }
         props.onAttemptCompleted(props.attempt.attemptId);
-        return;
+      } catch (err: unknown) {
+        if (err instanceof ClientRequestError && err.code === 'ATTEMPT_LOCKED') {
+          props.onAttemptCompleted(props.attempt.attemptId);
+          return;
+        }
+        setActionError(
+          err instanceof ClientRequestError
+            ? err.userMessage
+            : 'Connection is slow. Please try again.',
+        );
+        setSubmitting(false);
       }
-      setActionError(
-        err instanceof ClientRequestError
-          ? err.userMessage
-          : 'Connection is slow. Please try again.',
-      );
-      setSubmitting(false);
-    }
-  }, [flushDirtyResponses, props, submitting]);
+    },
+    [flushDirtyResponses, props, submitting],
+  );
 
   // Countdown tick in TIMED mode + automatic submit at 00:00.
   useEffect(() => {
@@ -306,7 +348,7 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
       const rem = computeRemainingSeconds(props.attempt.expiresAt, currentNow);
       if (rem !== null && rem <= 0 && !autoSubmittedRef.current) {
         autoSubmittedRef.current = true;
-        void handleSubmitAttempt();
+        void handleSubmitAttempt(true);
       }
     }, 1000);
 
@@ -476,6 +518,20 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {props.attempt.isOffline === true && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2 py-1 text-[0.75rem] font-semibold text-text"
+              >
+                <WifiOff
+                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">Studying Offline</span>
+                <span className="sm:hidden">Offline</span>
+              </span>
+            )}
             {isTimedMode && remainingSeconds !== null ? (
               <div
                 aria-live="off"

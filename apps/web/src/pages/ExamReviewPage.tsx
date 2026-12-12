@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Flag, RefreshCw, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Flag, RefreshCw, WifiOff, XCircle } from 'lucide-react';
 import { MathContent } from '../components/MathContent.tsx';
 import {
   ClientRequestError,
@@ -8,10 +8,12 @@ import {
   type GetAttemptResultResponse,
 } from '../lib/api-client.ts';
 import { countReviewTabs, filterReviewItems, type ReviewFilter } from '../lib/exam-session.ts';
+import type { OfflineAccessContext } from './ExamPlayerPage.tsx';
 
 export interface ExamReviewPageProps {
   readonly apiClient: ExitPassApiClient;
   readonly attemptId: string;
+  readonly offlineAccess?: OfflineAccessContext | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onBackHome: () => void;
 }
@@ -155,13 +157,26 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
     setLoading(true);
     setError(null);
     try {
-      const data = await props.withTokenRefresh((token) =>
-        props.apiClient.getAttemptResult(token, props.attemptId),
-      );
+      const isOffline =
+        props.offlineAccess !== undefined &&
+        (await props.offlineAccess.offlineStudy.hasOfflineAttempt(props.attemptId));
+      const data =
+        isOffline && props.offlineAccess !== undefined
+          ? await props.offlineAccess.offlineStudy.getOfflineAttemptResult({
+              attemptId: props.attemptId,
+              userId: props.offlineAccess.userId,
+              deviceId: props.offlineAccess.deviceId,
+              deviceFingerprint: props.offlineAccess.deviceFingerprint,
+            })
+          : await props.withTokenRefresh((token) =>
+              props.apiClient.getAttemptResult(token, props.attemptId),
+            );
       setResult(data);
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
         setError(err.userMessage);
+      } else if (err instanceof Error) {
+        setError(err.message);
       } else {
         setError('Connection is slow. Please try again.');
       }
@@ -243,9 +258,17 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
           >
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
-                <p className="text-[0.875rem] font-medium text-muted">
-                  {result.attempt.mode === 'TIMED' ? 'Exam Result' : 'Practice Summary'}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-[0.875rem] font-medium text-muted">
+                    {result.attempt.mode === 'TIMED' ? 'Exam Result' : 'Practice Summary'}
+                  </p>
+                  {result.attempt.verificationStatus === 'UNVERIFIED_OFFLINE' && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-surface-alt px-2 py-0.5 text-[0.75rem] font-semibold text-muted">
+                      <WifiOff className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      <span>Taken offline</span>
+                    </span>
+                  )}
+                </div>
                 <h1
                   id="exam-result-heading"
                   className="mt-1 text-[1.5rem] font-bold leading-[1.3] text-text tabular-nums"

@@ -15,6 +15,9 @@ export interface ActiveAttemptSession {
   readonly startedAt: string;
   readonly expiresAt: string | null;
   readonly title: string;
+  readonly isOffline?: boolean | undefined;
+  readonly packId?: string | undefined;
+  readonly disciplineId?: string | undefined;
 }
 
 export const TIMER_DANGER_THRESHOLD_SECONDS = 300; // < 5 minutes remaining
@@ -158,6 +161,9 @@ export function loadActiveAttemptSession(): ActiveAttemptSession | null {
       startedAt: parsed.startedAt,
       expiresAt: typeof parsed.expiresAt === 'string' ? parsed.expiresAt : null,
       title: typeof parsed.title === 'string' && parsed.title.length > 0 ? parsed.title : 'Exam',
+      ...(parsed.isOffline === true ? { isOffline: true } : {}),
+      ...(typeof parsed.packId === 'string' ? { packId: parsed.packId } : {}),
+      ...(typeof parsed.disciplineId === 'string' ? { disciplineId: parsed.disciplineId } : {}),
     };
   } catch {
     return null;

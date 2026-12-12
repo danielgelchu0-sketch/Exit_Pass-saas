@@ -117,7 +117,7 @@
   - **Goal:** Implement `GET /v1/offline/packs` and `POST /v1/offline/packs/:packId/lease` (strictly gated to `ACTIVE` entitlements; `403 ENTITLEMENT_REQUIRED` for free tier) delivering versioned discipline packs encrypted with AES-GCM-256 and a short-lived (max 7-day, capped at `Entitlement.valid_until`) device-bound session key.
   - **Satisfies:** `FR-014`, `NFR-004`, `BR-004`
   - **Acceptance Criteria:** Free-tier requests return `403`; paid user receives encrypted pack payload + checksum + bounded key lease; pack contains zero plaintext answers at rest.
-- [ ] **P5-03 Dexie Encrypted Storage, Offline Exam/Practice & Clock-Tamper Guard**
+- [x] **P5-03 Dexie Encrypted Storage, Offline Exam/Practice & Clock-Tamper Guard**
   - **Goal:** Implement `apps/web` Dexie.js storage keeping encrypted pack blobs at rest, in-memory per-item decryption for offline Exam Mode, Practice Mode, and Topic Practice, non-blocking `"Studying Offline"` badge, and monotonic elapsed-time vs `last_known_server_utc` clock-rollback lock (> 5 min rollback or > 7 day lease).
   - **Satisfies:** `FR-015`, `EC-04`, `docs/03 §4`
   - **Acceptance Criteria:** Inspecting IndexedDB shows ciphertext blobs only (no plaintext answer keys); paid user can run offline timed mocks, topic practice, and `Correct`/`Wrong` review; rolling clock back locks new offline attempts and prompts online re-sync in plain English.

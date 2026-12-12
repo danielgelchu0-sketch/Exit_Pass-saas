@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ClientRequestError, createApiClient, toPlainEnglishErrorMessage } from './api-client.ts';
+import {
+  ClientRequestError,
+  createApiClient,
+  decodeAccessTokenDeviceId,
+  toPlainEnglishErrorMessage,
+} from './api-client.ts';
 
 test('toPlainEnglishErrorMessage translates internal error codes without leaking jargon or HTTP numbers', () => {
   const entitlementMsg = toPlainEnglishErrorMessage(403, 'ENTITLEMENT_REQUIRED');
@@ -464,4 +469,94 @@ test('createApiClient supports catalog products, orders, Chapa init, order polli
   assert.equal(conflictMsg.includes('409'), false);
   assert.equal(conflictMsg.includes('CONFLICT'), false);
   assert.ok(conflictMsg.includes('payment order'));
+});
+
+test('createApiClient handles offline pack manifest, lease, binary download, and JWT deviceId decoding', async () => {
+  const sampleBytes = new Uint8Array([0x45, 0x50, 0x50, 0x4b, 0x01, 0x02, 0x03]);
+  const seenAuths: Array<{ url: string; auth: string | null }> = [];
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const headers = new Headers(init?.headers);
+    seenAuths.push({ url, auth: headers.get('Authorization') });
+
+    if (url.endsWith('/v1/offline/packs?disciplineId=disc-1')) {
+      return new Response(
+        JSON.stringify({
+          packs: [
+            {
+              packId: 'pack-1',
+              packVersion: 2,
+              sizeBytes: 1024,
+              sha256Checksum: 'abcd',
+              downloadUrl: '/v1/offline/packs/pack-1/download',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/offline/packs/pack-1/lease') && init?.method === 'POST') {
+      return new Response(
+        JSON.stringify({
+          leaseId: 'lease-1',
+          wrappedCek: 'v1.iv.ct',
+          expiresAt: '2026-12-19T00:00:00.000Z',
+          serverUtc: '2026-12-12T00:00:00.000Z',
+          entitlementValidUntil: '2027-07-15T20:59:59.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/offline/packs/pack-1/download')) {
+      return new Response(sampleBytes, { status: 200 });
+    }
+
+    if (url === 'https://cdn.example.test/packs/pack-1.eppk?sig=1') {
+      return new Response(sampleBytes, { status: 200 });
+    }
+
+    return new Response(JSON.stringify({ error: { code: 'ENTITLEMENT_REQUIRED' } }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = createApiClient({
+    baseUrl: 'https://api.example.test',
+    fetchFn: mockFetch,
+  });
+
+  const manifest = await client.listOfflinePacks('jwt', 'disc-1');
+  assert.equal(manifest.packs.length, 1);
+  assert.equal(manifest.packs[0]?.packVersion, 2);
+
+  const lease = await client.issueOfflinePackLease('jwt', 'pack-1', 'dev-1');
+  assert.equal(lease.leaseId, 'lease-1');
+
+  const downloadedApi = await client.downloadOfflinePack(
+    'jwt',
+    '/v1/offline/packs/pack-1/download',
+  );
+  assert.deepEqual(downloadedApi, sampleBytes);
+  assert.equal(
+    seenAuths.find((s) => s.url.endsWith('/v1/offline/packs/pack-1/download'))?.auth,
+    'Bearer jwt',
+  );
+
+  const downloadedS3 = await client.downloadOfflinePack(
+    'jwt',
+    'https://cdn.example.test/packs/pack-1.eppk?sig=1',
+  );
+  assert.deepEqual(downloadedS3, sampleBytes);
+  assert.equal(seenAuths.find((s) => s.url.startsWith('https://cdn.example.test/'))?.auth, null);
+
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ sub: 'u-1', deviceId: 'dev-uuid-123' }),
+    'utf8',
+  ).toString('base64url');
+  assert.equal(decodeAccessTokenDeviceId(`hdr.${payloadB64}.sig`), 'dev-uuid-123');
+  assert.equal(decodeAccessTokenDeviceId('not-a-jwt'), null);
 });

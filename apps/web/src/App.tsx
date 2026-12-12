@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookCheck,
+  CheckCircle2,
   Clock,
   CreditCard,
+  Download,
   HelpCircle,
   MessageCircle,
   Play,
@@ -19,6 +22,7 @@ import { SwUpdateBanner } from './components/SwUpdateBanner.tsx';
 import {
   ClientRequestError,
   createApiClient,
+  decodeAccessTokenDeviceId,
   getOrCreateDeviceFingerprint,
   loadStoredSession,
   saveStoredSession,
@@ -35,6 +39,12 @@ import {
   saveActiveAttemptSession,
   type ActiveAttemptSession,
 } from './lib/exam-session.ts';
+import { createDexieOfflineStorage } from './lib/offline-db.ts';
+import {
+  createOfflineStudyManager,
+  OfflineAccessLockedError,
+  type OfflineStudySnapshot,
+} from './lib/offline-study.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
 import { isExamAttemptActive } from './lib/sw-update.ts';
 import { useSwUpdate } from './lib/use-sw-update.ts';
@@ -65,6 +75,13 @@ function pathnameForRoute(route: AppRoute): string {
 
 export function App(): React.JSX.Element {
   const apiClient = useMemo(() => createApiClient(), []);
+  const offlineStudy = useMemo(
+    () => createOfflineStudyManager({ storage: createDexieOfflineStorage() }),
+    [],
+  );
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
   const [session, setSession] = useState<AuthSession | null>(() => loadStoredSession());
   const [requestedRoute, setRequestedRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? routeFromPathname(window.location.pathname) : 'home',
@@ -82,6 +99,11 @@ export function App(): React.JSX.Element {
   const [mocksError, setMocksError] = useState<string | null>(null);
   const [startingAttempt, setStartingAttempt] = useState<boolean>(false);
   const [attemptError, setAttemptError] = useState<string | null>(null);
+  const [offlineSnapshot, setOfflineSnapshot] = useState<OfflineStudySnapshot | null>(null);
+  const [offlineBusy, setOfflineBusy] = useState<boolean>(false);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
+  const [offlineError, setOfflineError] = useState<string | null>(null);
+  const [selectedOfflineTopicId, setSelectedOfflineTopicId] = useState<string>('');
   const [upgradePrompt, setUpgradePrompt] = useState<{
     readonly reason: UpgradePromptReason;
     readonly message?: string | undefined;
@@ -90,6 +112,25 @@ export function App(): React.JSX.Element {
     loadActiveAttemptSession(),
   );
   const [reviewAttemptId, setReviewAttemptId] = useState<string | null>(null);
+
+  const deviceId = useMemo(
+    () =>
+      session !== null ? (decodeAccessTokenDeviceId(session.accessToken) ?? session.user.id) : '',
+    [session],
+  );
+  const deviceFingerprint = useMemo(() => getOrCreateDeviceFingerprint(), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOnline = (): void => setIsOnline(true);
+    const handleOffline = (): void => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const navigate = useCallback((nextRoute: AppRoute): void => {
     setRequestedRoute(nextRoute);
@@ -203,6 +244,24 @@ export function App(): React.JSX.Element {
     }
   }, [apiClient, session, withTokenRefresh]);
 
+  const loadOfflineState = useCallback(async (): Promise<void> => {
+    if (session === null || session.user.disciplineId === null) {
+      setOfflineSnapshot(null);
+      return;
+    }
+    try {
+      const snapshot = await offlineStudy.loadOfflineSnapshot({
+        userId: session.user.id,
+        deviceId,
+        deviceFingerprint,
+        disciplineId: session.user.disciplineId,
+      });
+      setOfflineSnapshot(snapshot);
+    } catch {
+      // Ignore IndexedDB unavailability in restricted private browsing modes.
+    }
+  }, [deviceFingerprint, deviceId, offlineStudy, session]);
+
   useEffect(() => {
     if (
       session === null ||
@@ -212,6 +271,7 @@ export function App(): React.JSX.Element {
       setSelectedDiscipline(null);
       setSelectedInstitution(null);
       setMocks([]);
+      setOfflineSnapshot(null);
       return;
     }
 
@@ -229,11 +289,12 @@ export function App(): React.JSX.Element {
       });
 
     void loadMocks();
+    void loadOfflineState();
 
     return () => {
       cancelled = true;
     };
-  }, [apiClient, loadMocks, session]);
+  }, [apiClient, loadMocks, loadOfflineState, session]);
 
   const handleSignedIn = useCallback(
     (nextSession: AuthSession): void => {
@@ -254,12 +315,14 @@ export function App(): React.JSX.Element {
 
   const handleSignOut = useCallback((): void => {
     const current = session;
+    offlineStudy.clearMemoryCache();
     saveStoredSession(null);
     saveStoredCheckoutOrder(null);
     saveActiveAttemptSession(null);
     setSession(null);
     setActiveAttempt(null);
     setReviewAttemptId(null);
+    setOfflineSnapshot(null);
     setUpgradePrompt(null);
     setActiveEntitlement(null);
     setHasActivePass(false);
@@ -271,7 +334,7 @@ export function App(): React.JSX.Element {
         // Local session already cleared.
       });
     }
-  }, [apiClient, navigate, session]);
+  }, [apiClient, navigate, offlineStudy, session]);
 
   const handleSaveProfile = useCallback(
     async (payload: {
@@ -350,8 +413,160 @@ export function App(): React.JSX.Element {
       setReviewAttemptId(completedAttemptId);
       navigate('review');
       void loadMocks();
+      void loadOfflineState();
     },
-    [loadMocks, navigate],
+    [loadMocks, loadOfflineState, navigate],
+  );
+
+  const handleDownloadOfflinePack = useCallback(async (): Promise<void> => {
+    if (session === null || session.user.disciplineId === null) return;
+    setOfflineBusy(true);
+    setOfflineError(null);
+    setOfflineNotice(null);
+    try {
+      const result = await withTokenRefresh((token) =>
+        offlineStudy.downloadAndStorePack({
+          apiClient,
+          accessToken: token,
+          userId: session.user.id,
+          deviceId,
+          deviceFingerprint,
+          disciplineId: session.user.disciplineId as string,
+          passMarkPercent: activeEntitlement?.passMarkPercent ?? 50,
+        }),
+      );
+      setOfflineSnapshot(result.snapshot);
+      if (result.status === 'unavailable') {
+        setOfflineNotice(
+          'Your department offline study pack is not ready yet. Please check back soon.',
+        );
+      } else {
+        setOfflineNotice(
+          'Study pack saved on this device. You can now take timed exams and practice offline.',
+        );
+      }
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        if (err.code === 'ENTITLEMENT_REQUIRED') {
+          setUpgradePrompt({ reason: 'practice_mode', message: err.userMessage });
+        } else {
+          setOfflineError(err.userMessage);
+        }
+      } else if (err instanceof Error) {
+        setOfflineError(err.message);
+      } else {
+        setOfflineError('Could not download the study pack right now. Please try again.');
+      }
+    } finally {
+      setOfflineBusy(false);
+    }
+  }, [
+    activeEntitlement?.passMarkPercent,
+    apiClient,
+    deviceFingerprint,
+    deviceId,
+    offlineStudy,
+    session,
+    withTokenRefresh,
+  ]);
+
+  const handleRefreshOfflineLease = useCallback(async (): Promise<void> => {
+    if (
+      session === null ||
+      session.user.disciplineId === null ||
+      offlineSnapshot?.pack === null ||
+      offlineSnapshot?.pack === undefined
+    ) {
+      return;
+    }
+    const packId = offlineSnapshot.pack.packId;
+    const disciplineId = session.user.disciplineId;
+    setOfflineBusy(true);
+    setOfflineError(null);
+    setOfflineNotice(null);
+    try {
+      const refreshed = await withTokenRefresh((token) =>
+        offlineStudy.refreshLeaseOnline({
+          apiClient,
+          accessToken: token,
+          userId: session.user.id,
+          deviceId,
+          deviceFingerprint,
+          packId,
+          disciplineId,
+          passMarkPercent: activeEntitlement?.passMarkPercent ?? 50,
+        }),
+      );
+      setOfflineSnapshot(refreshed);
+      if (refreshed.guard.allowed) {
+        setOfflineNotice('Offline study access refreshed.');
+      } else {
+        setOfflineError(refreshed.guard.userMessage);
+      }
+      void loadMocks();
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        setOfflineError(err.userMessage);
+      } else {
+        setOfflineError(
+          'Connect to the internet to check your pass and continue studying offline.',
+        );
+      }
+    } finally {
+      setOfflineBusy(false);
+    }
+  }, [
+    activeEntitlement?.passMarkPercent,
+    apiClient,
+    deviceFingerprint,
+    deviceId,
+    loadMocks,
+    offlineSnapshot?.pack,
+    offlineStudy,
+    session,
+    withTokenRefresh,
+  ]);
+
+  const handleStartOfflineAttempt = useCallback(
+    async (
+      mode: ExamAttemptMode,
+      mockExamId?: string,
+      blueprintModuleId?: string,
+    ): Promise<void> => {
+      if (session === null || session.user.disciplineId === null) return;
+      setStartingAttempt(true);
+      setOfflineError(null);
+      setAttemptError(null);
+      try {
+        const attemptSession = await offlineStudy.startOfflineAttempt({
+          userId: session.user.id,
+          deviceId,
+          deviceFingerprint,
+          disciplineId: session.user.disciplineId,
+          mode,
+          ...(mockExamId !== undefined ? { mockExamId } : {}),
+          ...(blueprintModuleId !== undefined && blueprintModuleId.length > 0
+            ? { blueprintModuleId }
+            : {}),
+        });
+        saveActiveAttemptSession(attemptSession);
+        setActiveAttempt(attemptSession);
+        setReviewAttemptId(null);
+        navigate('exam');
+      } catch (err: unknown) {
+        if (err instanceof OfflineAccessLockedError) {
+          setOfflineError(err.userMessage);
+          void loadOfflineState();
+        } else if (err instanceof Error) {
+          setOfflineError(err.message);
+        } else {
+          setOfflineError('Could not start offline study right now.');
+        }
+      } finally {
+        setStartingAttempt(false);
+      }
+    },
+    [deviceFingerprint, deviceId, loadOfflineState, navigate, offlineStudy, session],
   );
 
   const telegramHandle = getTelegramHandle();
@@ -360,11 +575,22 @@ export function App(): React.JSX.Element {
   const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
   const swUpdate = useSwUpdate(isAttemptInProgress);
 
+  const offlineAccess =
+    session !== null
+      ? {
+          offlineStudy,
+          userId: session.user.id,
+          deviceId,
+          deviceFingerprint,
+        }
+      : undefined;
+
   return (
     <AppShell
       route={activeRoute}
       isAuthenticated={session !== null}
       isTimedExamActive={isTimedExamActive}
+      isOffline={!isOnline || activeAttempt?.isOffline === true}
       hideChrome={activeRoute === 'exam'}
       onNavigate={navigate}
       onSignOut={session !== null ? handleSignOut : undefined}
@@ -406,6 +632,7 @@ export function App(): React.JSX.Element {
           apiClient={apiClient}
           attempt={activeAttempt}
           dataSaverPref={session.user.dataSaverPref}
+          offlineAccess={offlineAccess}
           withTokenRefresh={withTokenRefresh}
           onAttemptCompleted={handleAttemptCompleted}
           onExitToHome={() => {
@@ -420,6 +647,7 @@ export function App(): React.JSX.Element {
         <ExamReviewPage
           apiClient={apiClient}
           attemptId={reviewAttemptId}
+          offlineAccess={offlineAccess}
           withTokenRefresh={withTokenRefresh}
           onBackHome={() => {
             setReviewAttemptId(null);
@@ -598,6 +826,272 @@ export function App(): React.JSX.Element {
               {attemptError}
             </div>
           )}
+
+          <section
+            aria-labelledby="offline-study-heading"
+            className="rounded-lg border border-border bg-surface p-5 sm:p-6"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 id="offline-study-heading" className="text-[1.25rem] font-semibold text-text">
+                    Study Offline
+                  </h2>
+                  {!isOnline && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2 py-0.5 text-[0.75rem] font-semibold text-text">
+                      <WifiOff
+                        className="h-3.5 w-3.5 text-primary"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Studying Offline</span>
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[0.875rem] text-muted">
+                  Download your study pack on Wi-Fi to take timed exams and topic practice without
+                  internet.
+                </p>
+              </div>
+
+              {(hasActivePass || offlineSnapshot?.hasPack === true) && isOnline && (
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={offlineBusy}
+                    onClick={() => void handleDownloadOfflinePack()}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface-alt px-4 text-[0.875rem] font-semibold text-text hover:bg-surface disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <Download
+                      className="h-5 w-5 shrink-0 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {offlineBusy
+                        ? 'Downloading...'
+                        : offlineSnapshot?.hasPack === true
+                          ? 'Update Offline Pack'
+                          : 'Download for Offline Use'}
+                    </span>
+                  </button>
+
+                  {offlineSnapshot?.hasPack === true && (
+                    <button
+                      type="button"
+                      disabled={offlineBusy}
+                      onClick={() => void handleRefreshOfflineLease()}
+                      className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <RefreshCw
+                        className="h-4 w-4 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Refresh Access</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {offlineNotice !== null && (
+              <div
+                role="status"
+                className="mt-4 flex items-center gap-2 rounded-md border border-success bg-[var(--ep-color-success-bg)] p-3 text-[0.875rem] text-success"
+              >
+                <CheckCircle2 className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{offlineNotice}</span>
+              </div>
+            )}
+
+            {offlineError !== null && (
+              <div
+                role="alert"
+                className="mt-4 rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+              >
+                {offlineError}
+              </div>
+            )}
+
+            {!hasActivePass && offlineSnapshot?.hasPack !== true && (
+              <p className="mt-4 rounded-md border border-border bg-surface-alt p-4 text-[0.875rem] text-muted">
+                Offline study packs are unlocked with a Season Pass.
+              </p>
+            )}
+
+            {offlineSnapshot?.hasPack === true && !offlineSnapshot.guard.allowed && (
+              <div
+                role="alert"
+                className="mt-4 space-y-3 rounded-md border border-warning bg-[var(--ep-color-warning-bg)] p-4 text-[0.875rem] text-text"
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className="mt-0.5 h-5 w-5 shrink-0 text-warning"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <p>{offlineSnapshot.guard.userMessage}</p>
+                </div>
+                {isOnline && (
+                  <button
+                    type="button"
+                    disabled={offlineBusy}
+                    onClick={() => void handleRefreshOfflineLease()}
+                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    <RefreshCw className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{offlineBusy ? 'Checking...' : 'Check Connection & Re-sync'}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {offlineSnapshot?.unlocked !== null && offlineSnapshot?.unlocked !== undefined && (
+              <div className="mt-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem]">
+                  <span className="font-semibold text-success">
+                    Ready offline ({offlineSnapshot.unlocked.questionCount} questions,{' '}
+                    {Math.max(1, Math.round(offlineSnapshot.unlocked.sizeBytes / 1024))} KB)
+                  </span>
+                  {offlineSnapshot.unlocked.leaseExpiresAt !== null && (
+                    <span className="text-muted">
+                      Offline access valid until{' '}
+                      {formatSittingValidityLabel(offlineSnapshot.unlocked.leaseExpiresAt)}
+                    </span>
+                  )}
+                </div>
+
+                {offlineSnapshot.unlocked.topics.length > 0 && (
+                  <div className="rounded-md border border-border bg-surface-alt p-4">
+                    <label
+                      htmlFor="offline-topic-select"
+                      className="block text-[0.875rem] font-semibold text-text"
+                    >
+                      Practice by Topic (Offline)
+                    </label>
+                    <div className="mt-2 flex flex-col gap-2 sm:flex-row">
+                      <select
+                        id="offline-topic-select"
+                        value={selectedOfflineTopicId}
+                        onChange={(e) => setSelectedOfflineTopicId(e.target.value)}
+                        className="min-h-[48px] flex-1 rounded-md border border-border bg-surface px-3 text-[0.875rem] text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <option value="">
+                          All Topics ({offlineSnapshot.unlocked.questionCount} questions)
+                        </option>
+                        {offlineSnapshot.unlocked.topics.map((topic) => (
+                          <option key={topic.id} value={topic.id}>
+                            {topic.title}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={startingAttempt}
+                        onClick={() =>
+                          void handleStartOfflineAttempt(
+                            'TUTOR',
+                            undefined,
+                            selectedOfflineTopicId || undefined,
+                          )
+                        }
+                        className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <BookCheck
+                          className="h-5 w-5 shrink-0 text-primary"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>Start Offline Practice</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {offlineSnapshot.unlocked.mockExams.length > 0 && (
+                  <ul className="space-y-2.5">
+                    {offlineSnapshot.unlocked.mockExams.map((mock) => (
+                      <li
+                        key={mock.id}
+                        className="flex flex-col gap-3 rounded-md border border-border bg-surface-alt p-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div>
+                          <h3 className="text-[1rem] font-semibold text-text">{mock.title}</h3>
+                          <p className="mt-0.5 text-[0.875rem] text-muted">
+                            {mock.durationMinutes} min · {mock.questionCount} questions · Offline
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={startingAttempt}
+                            onClick={() => void handleStartOfflineAttempt('TIMED', mock.id)}
+                            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            <Play
+                              className="h-4 w-4 shrink-0"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span>Start Offline Exam</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={startingAttempt}
+                            onClick={() => void handleStartOfflineAttempt('TUTOR', mock.id)}
+                            className="inline-flex min-h-[48px] items-center justify-center rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            Practice Offline
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {offlineSnapshot !== null &&
+              offlineSnapshot.recentAttempts.filter((a) => a.status !== 'IN_PROGRESS').length >
+                0 && (
+                <div className="mt-4 border-t border-border pt-4">
+                  <h3 className="text-[0.875rem] font-semibold text-text">
+                    Recent Offline Results
+                  </h3>
+                  <ul className="mt-2 space-y-2">
+                    {offlineSnapshot.recentAttempts
+                      .filter((a) => a.status !== 'IN_PROGRESS')
+                      .slice(0, 5)
+                      .map((att) => (
+                        <li
+                          key={att.attemptId}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-alt px-3 py-2.5 text-[0.875rem]"
+                        >
+                          <div>
+                            <p className="font-semibold text-text">{att.title}</p>
+                            <p className="text-muted">
+                              {att.scoreCorrect ?? 0} / {att.scoreTotal ?? 0} (
+                              {att.scorePercent ?? 0}%) · {att.passed ? 'Passed' : 'Failed'} · Taken
+                              offline
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviewAttemptId(att.attemptId);
+                              navigate('review');
+                            }}
+                            className="inline-flex min-h-[48px] items-center justify-center rounded-md border border-border bg-surface px-3 font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            Review Answers
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+          </section>
 
           <section
             aria-labelledby="mock-exams-heading"

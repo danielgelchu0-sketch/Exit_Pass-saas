@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BookOpen, HelpCircle, LogOut, MessageCircle, Settings } from 'lucide-react';
+import { BookOpen, HelpCircle, LogOut, MessageCircle, Settings, WifiOff } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
 export type AppRoute =
@@ -9,6 +9,7 @@ export interface AppShellProps {
   readonly route: AppRoute;
   readonly isAuthenticated: boolean;
   readonly isTimedExamActive?: boolean | undefined;
+  readonly isOffline?: boolean | undefined;
   readonly hideChrome?: boolean | undefined;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onSignOut?: (() => void) | undefined;
@@ -43,14 +44,29 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
     >
       <header className="sticky top-0 z-20 border-b border-border bg-surface">
         <div className="mx-auto flex min-h-[56px] w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-1.5">
-          <button
-            type="button"
-            onClick={() => props.onNavigate(props.isAuthenticated ? 'home' : 'login')}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-md px-1 text-left text-[1.125rem] font-bold tracking-tight text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>Exit_Pass</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => props.onNavigate(props.isAuthenticated ? 'home' : 'login')}
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-md px-1 text-left text-[1.125rem] font-bold tracking-tight text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Exit_Pass</span>
+            </button>
+            {props.isOffline === true && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1.5 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2.5 py-1 text-[0.75rem] font-semibold text-text"
+              >
+                <WifiOff
+                  className="h-3.5 w-3.5 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>Studying Offline</span>
+              </span>
+            )}
+          </div>
 
           {!timedExamActive && (
             <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1">
