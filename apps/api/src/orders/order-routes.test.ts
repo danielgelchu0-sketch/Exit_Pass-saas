@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { OrderStatus, PrismaClient, ProductType, UserStatus } from '@prisma/client';
+import type {
+  EntitlementStatus,
+  OrderStatus,
+  PaymentStatus,
+  PrismaClient,
+  ProductType,
+  UserStatus,
+} from '@prisma/client';
 import { buildApp } from '../app.ts';
 import { createSlidingWindowRateLimiter } from '../auth/rate-limiter.ts';
 import { createTokenService } from '../auth/token-service.ts';
@@ -34,12 +41,30 @@ interface StoredOrder {
   taxAmountMinor: number;
   status: OrderStatus;
   idempotencyKey: string | null;
+  paidAt: Date | null;
   expiresAt: Date;
+  createdAt: Date;
+}
+
+interface StoredPayment {
+  id: string;
+  orderId: string;
+  txRef: string;
+  status: PaymentStatus;
+  createdAt: Date;
+}
+
+interface StoredEntitlement {
+  id: string;
+  sourceOrderId: string | null;
+  status: EntitlementStatus;
+  validUntil: Date;
   createdAt: Date;
 }
 
 interface StoredProduct {
   id: string;
+  name: string;
   type: ProductType;
   isActive: boolean;
   examSitting: {
@@ -62,9 +87,10 @@ interface StoredPriceVersion {
 
 function createOrderTestSetup(options?: {
   readonly rateLimitPerHour?: number;
-  readonly now?: Date;
+  readonly now?: () => Date;
 }) {
-  const fixedNow = options?.now ?? new Date('2026-12-11T10:00:00.000Z');
+  const fixedNow = new Date('2026-12-11T10:00:00.000Z');
+  const nowFn = options?.now ?? ((): Date => fixedNow);
   const users = new Map<string, { id: string; status: UserStatus }>([
     [USER_ID, { id: USER_ID, status: 'ACTIVE' }],
     [OTHER_USER_ID, { id: OTHER_USER_ID, status: 'ACTIVE' }],
@@ -75,6 +101,7 @@ function createOrderTestSetup(options?: {
       PRODUCT_ID,
       {
         id: PRODUCT_ID,
+        name: 'Season Pass — Computer Science',
         type: 'SEASON_PASS',
         isActive: true,
         examSitting: {
@@ -88,6 +115,7 @@ function createOrderTestSetup(options?: {
       SECOND_PRODUCT_ID,
       {
         id: SECOND_PRODUCT_ID,
+        name: 'Season Pass — Accounting',
         type: 'SEASON_PASS',
         isActive: true,
         examSitting: {
@@ -101,6 +129,7 @@ function createOrderTestSetup(options?: {
       INACTIVE_PRODUCT_ID,
       {
         id: INACTIVE_PRODUCT_ID,
+        name: 'Inactive Pass',
         type: 'SEASON_PASS',
         isActive: false,
         examSitting: {
@@ -114,6 +143,7 @@ function createOrderTestSetup(options?: {
       GROUP_PRODUCT_ID,
       {
         id: GROUP_PRODUCT_ID,
+        name: 'Group Seat Pack',
         type: 'GROUP_SEAT_PACK',
         isActive: true,
         examSitting: {
@@ -127,6 +157,7 @@ function createOrderTestSetup(options?: {
       CLOSED_SITTING_PRODUCT_ID,
       {
         id: CLOSED_SITTING_PRODUCT_ID,
+        name: 'Closed Sitting Pass',
         type: 'SEASON_PASS',
         isActive: true,
         examSitting: {
@@ -140,6 +171,7 @@ function createOrderTestSetup(options?: {
       NO_PRICE_PRODUCT_ID,
       {
         id: NO_PRICE_PRODUCT_ID,
+        name: 'No Price Pass',
         type: 'SEASON_PASS',
         isActive: true,
         examSitting: {
@@ -175,6 +207,8 @@ function createOrderTestSetup(options?: {
   ];
 
   const orders: StoredOrder[] = [];
+  const payments: StoredPayment[] = [];
+  const entitlements: StoredEntitlement[] = [];
 
   const txStub = {
     user: {
@@ -189,20 +223,98 @@ function createOrderTestSetup(options?: {
     },
     priceVersion: {
       async findFirst(args: { where: { productId: string } }) {
+        const now = nowFn();
         const matches = priceVersions.filter(
           (pv) =>
             pv.productId === args.where.productId &&
-            pv.effectiveFrom.getTime() <= fixedNow.getTime() &&
-            (pv.effectiveUntil === null || pv.effectiveUntil.getTime() > fixedNow.getTime()),
+            pv.effectiveFrom.getTime() <= now.getTime() &&
+            (pv.effectiveUntil === null || pv.effectiveUntil.getTime() > now.getTime()),
         );
         matches.sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime());
         return matches[0] ?? null;
       },
     },
+    entitlement: {
+      async updateMany(args: {
+        where: { id: string; status: EntitlementStatus; validUntil: { lte: Date } };
+        data: { status: EntitlementStatus };
+      }) {
+        let count = 0;
+        for (const ent of entitlements) {
+          if (
+            ent.id === args.where.id &&
+            ent.status === args.where.status &&
+            ent.validUntil.getTime() <= args.where.validUntil.lte.getTime()
+          ) {
+            ent.status = args.data.status;
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    },
     order: {
-      async findUnique(args: { where: { idempotencyKey?: string } }) {
-        if (args.where.idempotencyKey === undefined) return null;
-        return orders.find((o) => o.idempotencyKey === args.where.idempotencyKey) ?? null;
+      async findUnique(args: {
+        where: { id?: string; idempotencyKey?: string };
+        include?: { product?: unknown; payments?: unknown; entitlements?: unknown };
+      }) {
+        const found =
+          args.where.id !== undefined
+            ? (orders.find((o) => o.id === args.where.id) ?? null)
+            : args.where.idempotencyKey !== undefined
+              ? (orders.find((o) => o.idempotencyKey === args.where.idempotencyKey) ?? null)
+              : null;
+        if (found === null) return null;
+        if (args.include === undefined) return found;
+        const prod = products.get(found.productId);
+        const orderPayments = payments
+          .filter((p) => p.orderId === found.id)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        const orderEntitlements = entitlements
+          .filter((e) => e.sourceOrderId === found.id)
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        return {
+          ...found,
+          product: { name: prod?.name ?? 'Season Pass' },
+          payments: orderPayments.slice(0, 1),
+          entitlements: orderEntitlements.slice(0, 1),
+        };
+      },
+      async findFirst(args: { where: { id: string; userId: string } }) {
+        return orders.find((o) => o.id === args.where.id && o.userId === args.where.userId) ?? null;
+      },
+      async findMany(args: {
+        where: {
+          userId: string;
+          OR?: Array<{ createdAt: { lt?: Date } | Date; id?: { lt: string } }>;
+        };
+        take: number;
+      }) {
+        let filtered = orders.filter((o) => o.userId === args.where.userId);
+        if (args.where.OR !== undefined && args.where.OR.length === 2) {
+          const ltDate = (args.where.OR[0]?.createdAt as { lt: Date }).lt;
+          const eqDate = args.where.OR[1]?.createdAt as Date;
+          const ltId = args.where.OR[1]?.id?.lt ?? '';
+          filtered = filtered.filter(
+            (o) =>
+              o.createdAt.getTime() < ltDate.getTime() ||
+              (o.createdAt.getTime() === eqDate.getTime() && o.id < ltId),
+          );
+        }
+        filtered.sort(
+          (a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id),
+        );
+        return filtered.slice(0, args.take).map((o) => {
+          const prod = products.get(o.productId);
+          const orderPayments = payments
+            .filter((p) => p.orderId === o.id)
+            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          return {
+            ...o,
+            product: { name: prod?.name ?? 'Season Pass' },
+            payments: orderPayments.slice(0, 1),
+          };
+        });
       },
       async create(args: {
         data: {
@@ -233,8 +345,9 @@ function createOrderTestSetup(options?: {
           taxAmountMinor: args.data.taxAmountMinor,
           status: args.data.status,
           idempotencyKey: args.data.idempotencyKey,
+          paidAt: null,
           expiresAt: args.data.expiresAt,
-          createdAt: fixedNow,
+          createdAt: nowFn(),
         };
         orders.push(created);
         return created;
@@ -265,7 +378,7 @@ function createOrderTestSetup(options?: {
       maxRequests: options?.rateLimitPerHour ?? 10,
       windowSec: 3600,
     }),
-    now: () => fixedNow,
+    now: nowFn,
   });
 
   const userToken = tokenService.signAccessToken({
@@ -279,7 +392,16 @@ function createOrderTestSetup(options?: {
     deviceId: DEVICE_ID,
   });
 
-  return { config, orderService, tokenService, orders, userToken, otherUserToken };
+  return {
+    config,
+    orderService,
+    tokenService,
+    orders,
+    payments,
+    entitlements,
+    userToken,
+    otherUserToken,
+  };
 }
 
 test('POST /v1/orders ignores client-supplied price fields and creates PENDING order from PriceVersion.amountMinor', async () => {
@@ -503,6 +625,230 @@ test('POST /v1/orders validates auth, Idempotency-Key, product status, sitting e
       payload: { productId: PRODUCT_ID },
     });
     assert.equal(rateLimited.statusCode, 429);
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/orders/:orderId enforces ownership, returns polling state, and evaluates entitlement expiry at validUntil', async () => {
+  let now = new Date('2026-12-11T10:00:00.000Z');
+  const setup = createOrderTestSetup({ now: () => now });
+  const app = await buildApp({
+    config: setup.config,
+    checkDbHealth: async () => true,
+    orderService: setup.orderService,
+    tokenService: setup.tokenService,
+  });
+
+  const orderId = randomUUID();
+  setup.orders.push({
+    id: orderId,
+    userId: USER_ID,
+    productId: PRODUCT_ID,
+    priceVersionId: PRICE_VERSION_1_ID,
+    quantity: 1,
+    currency: 'ETB',
+    totalAmountMinor: 29900,
+    taxAmountMinor: 3900,
+    status: 'PENDING',
+    idempotencyKey: 'poll-1',
+    paidAt: null,
+    expiresAt: new Date('2026-12-12T10:00:00.000Z'),
+    createdAt: new Date('2026-12-11T10:00:00.000Z'),
+  });
+  setup.payments.push({
+    id: randomUUID(),
+    orderId,
+    txRef: 'EXITPASS-POLL-1',
+    status: 'INITIATED',
+    createdAt: new Date('2026-12-11T10:00:05.000Z'),
+  });
+
+  try {
+    const unauth = await app.inject({ method: 'GET', url: `/v1/orders/${orderId}` });
+    assert.equal(unauth.statusCode, 401);
+
+    const nonOwner = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/${orderId}`,
+      headers: { authorization: `Bearer ${setup.otherUserToken}` },
+    });
+    assert.equal(nonOwner.statusCode, 403);
+
+    const missing = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/${randomUUID()}`,
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(missing.statusCode, 404);
+
+    // Pending order shows PENDING & INITIATED & no entitlement
+    const pendingRes = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/${orderId}`,
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(pendingRes.statusCode, 200);
+    assert.deepEqual(pendingRes.json(), {
+      orderId,
+      productId: PRODUCT_ID,
+      productName: 'Season Pass — Computer Science',
+      status: 'PENDING',
+      totalAmountMinor: 29900,
+      currency: 'ETB',
+      txRef: 'EXITPASS-POLL-1',
+      paymentStatus: 'INITIATED',
+      entitlementStatus: null,
+      entitlementValidUntil: null,
+      paidAt: null,
+      expiresAt: '2026-12-12T10:00:00.000Z',
+      createdAt: '2026-12-11T10:00:00.000Z',
+    });
+
+    // Server verifies and activates order + entitlement
+    const order = setup.orders[0];
+    const payment = setup.payments[0];
+    assert.ok(order !== undefined && payment !== undefined);
+    order.status = 'PAID';
+    order.paidAt = new Date('2026-12-11T10:02:00.000Z');
+    payment.status = 'VERIFIED_PAID';
+    setup.entitlements.push({
+      id: randomUUID(),
+      sourceOrderId: orderId,
+      status: 'ACTIVE',
+      validUntil: new Date('2026-12-20T00:00:00.000Z'),
+      createdAt: new Date('2026-12-11T10:02:00.000Z'),
+    });
+
+    const paidRes = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/${orderId}`,
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(paidRes.statusCode, 200);
+    assert.equal(paidRes.json<{ status: string }>().status, 'PAID');
+    assert.equal(paidRes.json<{ entitlementStatus: string }>().entitlementStatus, 'ACTIVE');
+
+    // Past validUntil -> entitlementStatus automatically transitions to EXPIRED
+    now = new Date('2026-12-20T00:00:01.000Z');
+    const expiredRes = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/${orderId}`,
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(expiredRes.statusCode, 200);
+    assert.equal(expiredRes.json<{ entitlementStatus: string }>().entitlementStatus, 'EXPIRED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/orders/me returns cursor-paginated orders scoped to authenticated user', async () => {
+  const setup = createOrderTestSetup();
+  const app = await buildApp({
+    config: setup.config,
+    checkDbHealth: async () => true,
+    orderService: setup.orderService,
+    tokenService: setup.tokenService,
+  });
+
+  const o1 = randomUUID();
+  const o2 = randomUUID();
+  const o3 = randomUUID();
+  const otherUserOrder = randomUUID();
+
+  setup.orders.push(
+    {
+      id: o1,
+      userId: USER_ID,
+      productId: PRODUCT_ID,
+      priceVersionId: PRICE_VERSION_1_ID,
+      quantity: 1,
+      currency: 'ETB',
+      totalAmountMinor: 29900,
+      taxAmountMinor: 3900,
+      status: 'PAID',
+      idempotencyKey: 'me-1',
+      paidAt: new Date('2026-12-09T10:05:00.000Z'),
+      expiresAt: new Date('2026-12-10T10:00:00.000Z'),
+      createdAt: new Date('2026-12-09T10:00:00.000Z'),
+    },
+    {
+      id: o2,
+      userId: USER_ID,
+      productId: SECOND_PRODUCT_ID,
+      priceVersionId: PRICE_VERSION_2_ID,
+      quantity: 1,
+      currency: 'ETB',
+      totalAmountMinor: 24900,
+      taxAmountMinor: 3248,
+      status: 'FAILED',
+      idempotencyKey: 'me-2',
+      paidAt: null,
+      expiresAt: new Date('2026-12-11T10:00:00.000Z'),
+      createdAt: new Date('2026-12-10T10:00:00.000Z'),
+    },
+    {
+      id: o3,
+      userId: USER_ID,
+      productId: PRODUCT_ID,
+      priceVersionId: PRICE_VERSION_1_ID,
+      quantity: 1,
+      currency: 'ETB',
+      totalAmountMinor: 29900,
+      taxAmountMinor: 3900,
+      status: 'PENDING',
+      idempotencyKey: 'me-3',
+      paidAt: null,
+      expiresAt: new Date('2026-12-12T10:00:00.000Z'),
+      createdAt: new Date('2026-12-11T10:00:00.000Z'),
+    },
+    {
+      id: otherUserOrder,
+      userId: OTHER_USER_ID,
+      productId: PRODUCT_ID,
+      priceVersionId: PRICE_VERSION_1_ID,
+      quantity: 1,
+      currency: 'ETB',
+      totalAmountMinor: 29900,
+      taxAmountMinor: 3900,
+      status: 'PAID',
+      idempotencyKey: 'me-other',
+      paidAt: new Date('2026-12-11T11:05:00.000Z'),
+      expiresAt: new Date('2026-12-12T11:00:00.000Z'),
+      createdAt: new Date('2026-12-11T11:00:00.000Z'),
+    },
+  );
+
+  try {
+    const unauth = await app.inject({ method: 'GET', url: '/v1/orders/me' });
+    assert.equal(unauth.statusCode, 401);
+
+    const page1 = await app.inject({
+      method: 'GET',
+      url: '/v1/orders/me?limit=2',
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(page1.statusCode, 200);
+    const body1 = page1.json<{ orders: Array<{ orderId: string }>; nextCursor: string | null }>();
+    assert.deepEqual(
+      body1.orders.map((o) => o.orderId),
+      [o3, o2],
+    );
+    assert.equal(body1.nextCursor, o2);
+
+    const page2 = await app.inject({
+      method: 'GET',
+      url: `/v1/orders/me?limit=2&cursor=${encodeURIComponent(body1.nextCursor ?? '')}`,
+      headers: { authorization: `Bearer ${setup.userToken}` },
+    });
+    assert.equal(page2.statusCode, 200);
+    const body2 = page2.json<{ orders: Array<{ orderId: string }>; nextCursor: string | null }>();
+    assert.deepEqual(
+      body2.orders.map((o) => o.orderId),
+      [o1],
+    );
+    assert.equal(body2.nextCursor, null);
   } finally {
     await app.close();
   }

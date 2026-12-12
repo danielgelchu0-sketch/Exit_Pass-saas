@@ -1,21 +1,21 @@
-import { useState } from 'react';
 import { CheckCircle2, Lock, MessageCircle } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
-export type UpgradePromptReason = 'free_limit' | 'practice_mode';
+export type UpgradePromptReason = 'free_limit' | 'practice_mode' | 'pass_ended';
 
 export interface SeasonPassUpgradeCardProps {
   readonly reason: UpgradePromptReason;
   readonly customMessage?: string | undefined;
+  readonly onStartCheckout: () => void;
   readonly onDismiss?: (() => void) | undefined;
 }
 
 /**
- * Plain-English Season Pass upgrade card shown when free-tier limits are reached or
- * Practice Mode is selected without an active pass. Never renders raw API/HTTP error codes.
+ * Plain-English Season Pass upgrade card shown when free-tier limits are reached,
+ * a pass has ended, or Practice Mode is selected without an active pass.
+ * Never renders raw API/HTTP error codes.
  */
 export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.JSX.Element {
-  const [checkoutNoticeVisible, setCheckoutNoticeVisible] = useState(false);
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
 
@@ -23,7 +23,9 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
     props.customMessage ??
     (props.reason === 'practice_mode'
       ? 'Practice Mode is included with a Season Pass. Unlock untimed topic practice, instant explanations, and offline study.'
-      : 'Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study.');
+      : props.reason === 'pass_ended'
+        ? 'Your previous Season Pass has ended. Renew your Season Pass to unlock all timed exams, practice mode, and offline study.'
+        : 'Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study.');
 
   return (
     <section
@@ -74,20 +76,10 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
         </li>
       </ul>
 
-      {checkoutNoticeVisible && (
-        <div
-          role="status"
-          className="mt-4 rounded-md border border-border bg-surface p-3 text-[0.875rem] leading-[1.5] text-text"
-        >
-          Pay easily with Telebirr or CBE Birr once checkout is enabled. Need help getting started?
-          Message @{telegramHandle} on Telegram.
-        </div>
-      )}
-
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         <button
           type="button"
-          onClick={() => setCheckoutNoticeVisible(true)}
+          onClick={props.onStartCheckout}
           className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           Get Season Pass

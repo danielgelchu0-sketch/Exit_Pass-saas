@@ -1896,3 +1896,100 @@ test('POST /submit auto-submits as EXPIRED_SUBMITTED on timeout and TUTOR PUT /r
     await app.close();
   }
 });
+
+test('EC-03: pass expiry during an active TIMED attempt allows completion & scoring, then blocks new paid attempts', async () => {
+  let now = new Date('2026-12-11T23:00:00.000Z');
+  const { appPromise, accessToken, entitlements, questions, q1Id, q2Id } = createExamTestSetup({
+    now: () => now,
+  });
+
+  entitlements.push({
+    id: randomUUID(),
+    userId: USER_ID,
+    status: 'ACTIVE',
+    validFrom: new Date('2026-12-01T00:00:00.000Z'),
+    validUntil: new Date('2026-12-11T23:59:00.000Z'),
+    examSitting: { passMarkPercent: 50 },
+  });
+
+  const app = await appPromise;
+  try {
+    // 1. Start a 2-hour TIMED mock at 23:00 while pass is active (23:59 expiry)
+    const startRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
+    });
+    assert.equal(startRes.statusCode, 201);
+    const { attemptId } = startRes.json<{ attemptId: string }>();
+
+    // 2. Clock passes ExamSitting.passValidUntil (23:59) -> now is 00:30 (still inside 2h attempt expiresAt)
+    now = new Date('2026-12-12T00:30:00.000Z');
+
+    // Saving responses & submitting the in-flight attempt must still succeed (EC-03)
+    const saveRes = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${attemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [
+          {
+            questionId: q1Id,
+            selectedOptionId: questions[0]?.options[1]?.id ?? '',
+            isFlagged: false,
+            timeSpentSeconds: 30,
+          },
+          {
+            questionId: q2Id,
+            selectedOptionId: questions[1]?.options[0]?.id ?? '',
+            isFlagged: false,
+            timeSpentSeconds: 30,
+          },
+        ],
+      },
+    });
+    assert.equal(saveRes.statusCode, 200);
+
+    const submitRes = await app.inject({
+      method: 'POST',
+      url: `/v1/exams/attempts/${attemptId}/submit`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {},
+    });
+    assert.equal(submitRes.statusCode, 200);
+    assert.deepEqual(submitRes.json(), {
+      attemptId,
+      status: 'SUBMITTED',
+      scoreCorrect: 2,
+      scoreTotal: 2,
+      scorePercent: 100,
+      passMarkPercent: 50,
+      passed: true,
+    });
+
+    const resultRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${attemptId}/result`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(resultRes.statusCode, 200);
+    assert.equal(resultRes.json<{ passed: boolean }>().passed, true);
+    assert.equal(entitlements[0]?.status, 'EXPIRED');
+
+    // 3. Starting a new paid-only attempt after validUntil must fail with 403 ENTITLEMENT_REQUIRED
+    const newPaidAttempt = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: PAID_ONLY_MOCK_ID },
+    });
+    assert.equal(newPaidAttempt.statusCode, 403);
+    assert.equal(
+      newPaidAttempt.json<{ error: { code: string } }>().error.code,
+      'ENTITLEMENT_REQUIRED',
+    );
+  } finally {
+    await app.close();
+  }
+});

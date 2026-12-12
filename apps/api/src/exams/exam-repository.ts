@@ -350,7 +350,7 @@ const PUBLISHED_VERIFIED_QUESTION_FILTER = {
 };
 
 async function resolvePassMarkPercent(tx: ExamTx, userId: string): Promise<number> {
-  const entitlement = await tx.entitlement.findFirst({
+  const activeEntitlement = await tx.entitlement.findFirst({
     where: { userId, status: 'ACTIVE' },
     orderBy: { validUntil: 'desc' },
     select: {
@@ -359,8 +359,21 @@ async function resolvePassMarkPercent(tx: ExamTx, userId: string): Promise<numbe
       },
     },
   });
-  if (entitlement?.examSitting?.passMarkPercent !== undefined) {
-    return entitlement.examSitting.passMarkPercent;
+  if (activeEntitlement?.examSitting?.passMarkPercent !== undefined) {
+    return activeEntitlement.examSitting.passMarkPercent;
+  }
+
+  const expiredEntitlement = await tx.entitlement.findFirst({
+    where: { userId, status: 'EXPIRED' },
+    orderBy: { validUntil: 'desc' },
+    select: {
+      examSitting: {
+        select: { passMarkPercent: true },
+      },
+    },
+  });
+  if (expiredEntitlement?.examSitting?.passMarkPercent !== undefined) {
+    return expiredEntitlement.examSitting.passMarkPercent;
   }
 
   const sitting = await tx.examSitting.findFirst({
@@ -1245,6 +1258,7 @@ export function createPrismaExamRepository(
         const targetStatus = isTimedOut ? 'EXPIRED_SUBMITTED' : 'SUBMITTED';
 
         const finalized = await finalizeAndScoreAttempt(tx, attempt, targetStatus, input.now);
+        await hasActiveEntitlement(tx, user.id, input.now);
         return {
           attemptId: attempt.id,
           status: finalized.status,

@@ -19,6 +19,8 @@ import { registerCatalogRoutes } from './catalog/catalog-routes.ts';
 import type { CatalogService } from './catalog/catalog-service.ts';
 import type { ApiConfig } from './config.ts';
 import type { DatabaseHealthCheck } from './db.ts';
+import { registerEntitlementRoutes } from './entitlements/entitlement-routes.ts';
+import type { EntitlementService } from './entitlements/entitlement-service.ts';
 import { registerExamRoutes } from './exams/exam-routes.ts';
 import type { ExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
@@ -42,6 +44,7 @@ export interface BuildAppDeps {
   readonly catalogService?: CatalogService | undefined;
   readonly profileService?: ProfileService | undefined;
   readonly examService?: ExamService | undefined;
+  readonly entitlementService?: EntitlementService | undefined;
   readonly orderService?: OrderService | undefined;
   readonly paymentService?: PaymentService | undefined;
 }
@@ -184,6 +187,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.examService !== undefined && deps.tokenService !== undefined) {
     registerExamRoutes(app, deps.examService, deps.tokenService);
+  }
+
+  if (deps.entitlementService !== undefined && deps.tokenService !== undefined) {
+    registerEntitlementRoutes(app, deps.entitlementService, deps.tokenService);
   }
 
   if (deps.orderService !== undefined && deps.tokenService !== undefined) {

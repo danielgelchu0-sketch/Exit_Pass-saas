@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookCheck,
   Clock,
+  CreditCard,
   HelpCircle,
   MessageCircle,
   Play,
@@ -22,16 +23,20 @@ import {
   saveStoredSession,
   type AuthSession,
   type DisciplineItem,
+  type EntitlementItem,
   type ExamAttemptMode,
   type InstitutionItem,
   type MockExamItem,
 } from './lib/api-client.ts';
+import { formatSittingValidityLabel, saveStoredCheckoutOrder } from './lib/checkout-helpers.ts';
 import {
   loadActiveAttemptSession,
   saveActiveAttemptSession,
   type ActiveAttemptSession,
 } from './lib/exam-session.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
+import { CheckoutPage } from './pages/CheckoutPage.tsx';
+import { CheckoutStatusPage } from './pages/CheckoutStatusPage.tsx';
 import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
 import { ExamReviewPage } from './pages/ExamReviewPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
@@ -44,11 +49,14 @@ function routeFromPathname(pathname: string): AppRoute {
   if (pathname === '/login') return 'login';
   if (pathname === '/exam') return 'exam';
   if (pathname === '/review') return 'review';
+  if (pathname === '/checkout') return 'checkout';
+  if (pathname === '/checkout/status') return 'checkout-status';
   return 'home';
 }
 
 function pathnameForRoute(route: AppRoute): string {
   if (route === 'home') return '/';
+  if (route === 'checkout-status') return '/checkout/status';
   return `/${route}`;
 }
 
@@ -64,6 +72,9 @@ export function App(): React.JSX.Element {
   const [mocks, setMocks] = useState<readonly MockExamItem[]>([]);
   const [freeMocksRemaining, setFreeMocksRemaining] = useState<number>(2);
   const [hasActivePass, setHasActivePass] = useState<boolean>(false);
+  const [activeEntitlement, setActiveEntitlement] = useState<EntitlementItem | null>(null);
+  const [hasExpiredPass, setHasExpiredPass] = useState<boolean>(false);
+  const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
   const [mocksLoading, setMocksLoading] = useState<boolean>(false);
   const [mocksError, setMocksError] = useState<string | null>(null);
   const [startingAttempt, setStartingAttempt] = useState<boolean>(false);
@@ -112,7 +123,11 @@ export function App(): React.JSX.Element {
             ? 'exam'
             : requestedRoute === 'review' && reviewAttemptId !== null
               ? 'review'
-              : 'home';
+              : requestedRoute === 'checkout'
+                ? 'checkout'
+                : requestedRoute === 'checkout-status'
+                  ? 'checkout-status'
+                  : 'home';
 
   const withTokenRefresh = useCallback(
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
@@ -154,18 +169,26 @@ export function App(): React.JSX.Element {
   const loadMocks = useCallback(async (): Promise<void> => {
     if (session === null || session.user.disciplineId === null) {
       setMocks([]);
+      setActiveEntitlement(null);
+      setHasExpiredPass(false);
       return;
     }
 
     setMocksLoading(true);
     setMocksError(null);
     try {
-      const response = await withTokenRefresh((token) =>
-        apiClient.listMocks(token, session.user.disciplineId ?? undefined),
+      const [mocksResponse, entitlementsResponse] = await withTokenRefresh((token) =>
+        Promise.all([
+          apiClient.listMocks(token, session.user.disciplineId ?? undefined),
+          apiClient.getMyEntitlements(token),
+        ]),
       );
-      setMocks(response.mocks);
-      setFreeMocksRemaining(response.freeMocksRemaining);
-      setHasActivePass(response.hasActivePass);
+      setMocks(mocksResponse.mocks);
+      setFreeMocksRemaining(entitlementsResponse.freeMocksRemaining);
+      const currentActive = entitlementsResponse.active[0] ?? null;
+      setActiveEntitlement(currentActive);
+      setHasActivePass(currentActive !== null || mocksResponse.hasActivePass);
+      setHasExpiredPass(currentActive === null && entitlementsResponse.expired.length > 0);
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
         setMocksError(err.userMessage);
@@ -229,11 +252,16 @@ export function App(): React.JSX.Element {
   const handleSignOut = useCallback((): void => {
     const current = session;
     saveStoredSession(null);
+    saveStoredCheckoutOrder(null);
     saveActiveAttemptSession(null);
     setSession(null);
     setActiveAttempt(null);
     setReviewAttemptId(null);
     setUpgradePrompt(null);
+    setActiveEntitlement(null);
+    setHasActivePass(false);
+    setHasExpiredPass(false);
+    setCheckoutOrderId(null);
     navigate('login');
     if (current !== null) {
       void apiClient.logout(current.accessToken, current.refreshToken).catch(() => {
@@ -388,6 +416,37 @@ export function App(): React.JSX.Element {
         />
       )}
 
+      {activeRoute === 'checkout' && session !== null && (
+        <CheckoutPage
+          apiClient={apiClient}
+          disciplineId={session.user.disciplineId}
+          hasActivePass={hasActivePass}
+          withTokenRefresh={withTokenRefresh}
+          onOrderStarted={(orderId) => {
+            setCheckoutOrderId(orderId);
+            navigate('checkout-status');
+          }}
+          onBackHome={() => navigate('home')}
+        />
+      )}
+
+      {activeRoute === 'checkout-status' && session !== null && (
+        <CheckoutStatusPage
+          apiClient={apiClient}
+          initialOrderId={checkoutOrderId}
+          withTokenRefresh={withTokenRefresh}
+          onPassActivated={() => {
+            void loadMocks();
+          }}
+          onRetryCheckout={() => navigate('checkout')}
+          onBackHome={() => {
+            setCheckoutOrderId(null);
+            navigate('home');
+            void loadMocks();
+          }}
+        />
+      )}
+
       {activeRoute === 'home' && session !== null && (
         <div className="space-y-6">
           <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
@@ -399,8 +458,27 @@ export function App(): React.JSX.Element {
             <p className="mt-1.5 text-[1rem] leading-[1.5] text-muted">
               {hasActivePass ? (
                 <span className="font-semibold text-success">
-                  Season Pass Active — all exams and Practice Mode are unlocked.
+                  {activeEntitlement !== null
+                    ? `Pass Active (Valid until ${formatSittingValidityLabel(activeEntitlement.validUntil)})`
+                    : 'Pass Active'}{' '}
+                  — all exams and Practice Mode are unlocked.
                 </span>
+              ) : hasExpiredPass ? (
+                <>
+                  <span className="font-semibold text-warning">Pass Ended</span> —{' '}
+                  {freeMocksRemaining > 0 ? (
+                    <>
+                      you have{' '}
+                      <strong className="font-semibold text-text">
+                        {freeMocksRemaining} of 2 free timed{' '}
+                        {freeMocksRemaining === 1 ? 'exam' : 'exams'}
+                      </strong>{' '}
+                      left, or renew your Season Pass.
+                    </>
+                  ) : (
+                    'get a Season Pass to unlock all exams and Practice Mode.'
+                  )}
+                </>
               ) : (
                 <>
                   You have{' '}
@@ -447,6 +525,17 @@ export function App(): React.JSX.Element {
                 <Settings className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>Edit Profile</span>
               </button>
+
+              {!hasActivePass && (
+                <button
+                  type="button"
+                  onClick={() => navigate('checkout')}
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Get Season Pass</span>
+                </button>
+              )}
             </div>
           </section>
 
@@ -454,13 +543,19 @@ export function App(): React.JSX.Element {
             <SeasonPassUpgradeCard
               reason={upgradePrompt.reason}
               customMessage={upgradePrompt.message}
+              onStartCheckout={() => navigate('checkout')}
               onDismiss={() => setUpgradePrompt(null)}
             />
           )}
 
-          {upgradePrompt === null && !hasActivePass && freeMocksRemaining === 0 && (
-            <SeasonPassUpgradeCard reason="free_limit" />
-          )}
+          {upgradePrompt === null &&
+            !hasActivePass &&
+            (freeMocksRemaining === 0 || hasExpiredPass) && (
+              <SeasonPassUpgradeCard
+                reason={hasExpiredPass ? 'pass_ended' : 'free_limit'}
+                onStartCheckout={() => navigate('checkout')}
+              />
+            )}
 
           {activeAttempt !== null && (
             <section

@@ -100,7 +100,7 @@
   - **Goal:** Implement 2-minute `pg-boss` cron verifying `PENDING` orders > 5 min old against Chapa, expiring orders > 24h old, and marking mismatches `DISPUTED`.
   - **Satisfies:** `FR-012`, `BR-002`
   - **Acceptance Criteria:** Integration tests verify recovery of missed-webhook orders, expiration of stale orders, and mismatch flagging.
-- [ ] **P4-05 Entitlements, Expiry & Checkout Status UI**
+- [x] **P4-05 Entitlements, Expiry & Checkout Status UI**
   - **Goal:** Implement `GET /v1/entitlements/me`, `GET /v1/orders/:orderId`, `GET /v1/orders/me`, server-UTC `valid_until` expiry evaluation, and `/checkout` + `/checkout/status` polling UI in plain English (`"Checking your payment..."` → `"Pass Active"`) with a prominent **"Contact Support on Telegram (`@Exit_pass`)"** button + 1-tap **"Copy Payment Reference"** helper (no support hours shown).
   - **Satisfies:** `FR-004`, `FR-011`, `FR-013`, `BR-001`, `BR-003`
   - **Acceptance Criteria:** Entitlements expire automatically at server `valid_until` while respecting in-flight attempts (`EC-03`); Season Pass paywall converts free user to paid user; pending/failed checkout displays plain-English status, Telegram DM button, and copyable reference.

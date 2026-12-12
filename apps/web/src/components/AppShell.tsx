@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import { BookOpen, HelpCircle, LogOut, MessageCircle, Settings } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
-export type AppRoute = 'home' | 'login' | 'onboarding' | 'help' | 'exam' | 'review';
+export type AppRoute =
+  'home' | 'login' | 'onboarding' | 'help' | 'exam' | 'review' | 'checkout' | 'checkout-status';
 
 export interface AppShellProps {
   readonly route: AppRoute;

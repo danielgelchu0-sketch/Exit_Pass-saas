@@ -203,8 +203,125 @@ export interface GetAttemptResultResponse {
   readonly itemsWithRationales: readonly AttemptReviewItem[];
 }
 
+export type OrderStatus = 'PENDING' | 'PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED' | 'DISPUTED';
+export type PaymentStatus = 'INITIATED' | 'VERIFIED_PAID' | 'FAILED' | 'EXPIRED' | 'REFUNDED';
+export type EntitlementStatus = 'PENDING' | 'ACTIVE' | 'EXPIRED' | 'REFUNDED' | 'REVOKED';
+export type EntitlementSourceType = 'DIRECT_ORDER' | 'SEAT_REDEMPTION' | 'ADMIN_GRANT';
+
+export interface CatalogProductPrice {
+  readonly priceVersionId: string;
+  readonly currency: string;
+  readonly amountMinor: number;
+  readonly taxMinor: number;
+  readonly isTaxInclusive: boolean;
+  readonly effectiveFrom: string;
+  readonly effectiveUntil: string | null;
+}
+
+export interface CatalogProductItem {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly type: 'SEASON_PASS' | 'GROUP_SEAT_PACK';
+  readonly disciplineId: string | null;
+  readonly examSittingId: string;
+  readonly isActive: boolean;
+  readonly price: CatalogProductPrice;
+}
+
+export interface ExamSittingItem {
+  readonly id: string;
+  readonly code: string;
+  readonly label: string;
+  readonly examWindowStart: string;
+  readonly examWindowEnd: string;
+  readonly passValidFrom: string;
+  readonly passValidUntil: string;
+  readonly passMarkPercent: number;
+  readonly isActive: boolean;
+}
+
+export interface ListProductsResponse {
+  readonly products: readonly CatalogProductItem[];
+  readonly sittings: readonly ExamSittingItem[];
+}
+
+export interface CreateOrderResponse {
+  readonly orderId: string;
+  readonly productId: string;
+  readonly priceVersionId: string;
+  readonly quantity: number;
+  readonly status: OrderStatus;
+  readonly totalAmountMinor: number;
+  readonly taxAmountMinor: number;
+  readonly currency: string;
+  readonly expiresAt: string;
+  readonly createdAt: string;
+}
+
+export interface InitializeChapaResponse {
+  readonly txRef: string;
+  readonly checkoutUrl: string;
+  readonly paymentStatus: PaymentStatus;
+}
+
+export interface OrderStatusDetail {
+  readonly orderId: string;
+  readonly productId: string;
+  readonly productName: string;
+  readonly status: OrderStatus;
+  readonly totalAmountMinor: number;
+  readonly currency: string;
+  readonly txRef: string | null;
+  readonly paymentStatus: PaymentStatus | null;
+  readonly entitlementStatus: EntitlementStatus | null;
+  readonly entitlementValidUntil: string | null;
+  readonly paidAt: string | null;
+  readonly expiresAt: string;
+  readonly createdAt: string;
+}
+
+export interface MyOrderItem {
+  readonly orderId: string;
+  readonly productId: string;
+  readonly productName: string;
+  readonly status: OrderStatus;
+  readonly totalAmountMinor: number;
+  readonly currency: string;
+  readonly txRef: string | null;
+  readonly paymentStatus: PaymentStatus | null;
+  readonly paidAt: string | null;
+  readonly expiresAt: string;
+  readonly createdAt: string;
+}
+
+export interface ListMyOrdersResponse {
+  readonly orders: readonly MyOrderItem[];
+  readonly nextCursor: string | null;
+}
+
+export interface EntitlementItem {
+  readonly id: string;
+  readonly examSittingId: string;
+  readonly examSittingCode: string;
+  readonly examSittingLabel: string;
+  readonly passMarkPercent: number;
+  readonly sourceType: EntitlementSourceType;
+  readonly sourceOrderId: string | null;
+  readonly status: EntitlementStatus;
+  readonly validFrom: string;
+  readonly validUntil: string;
+}
+
+export interface MyEntitlementsResponse {
+  readonly active: readonly EntitlementItem[];
+  readonly expired: readonly EntitlementItem[];
+  readonly freeMocksRemaining: number;
+  readonly freeTutorRemaining: number;
+}
+
 export type ErrorContext =
-  'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'general';
+  'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'checkout' | 'general';
 
 export class ClientRequestError extends Error {
   public readonly status: number | undefined;
@@ -280,6 +397,15 @@ export function toPlainEnglishErrorMessage(
     }
     return 'Please check the details you entered and try again.';
   }
+  if (code === 'CONFLICT' || status === 409) {
+    if (context === 'checkout') {
+      return 'This payment order is already finished or expired. Refresh your status or start a new checkout.';
+    }
+    return 'This action could not be completed right now. Please refresh and try again.';
+  }
+  if (code === 'SERVICE_UNAVAILABLE' || status === 503) {
+    return 'Payment service is temporarily busy. Please try again in a moment.';
+  }
   if (code === 'GATEWAY_TIMEOUT' || status === 504 || status === undefined) {
     return 'Connection is slow. Please try again.';
   }
@@ -324,6 +450,25 @@ export interface ExitPassApiClient {
   ): Promise<SaveAttemptResponsesResponse>;
   submitAttempt(accessToken: string, attemptId: string): Promise<SubmitAttemptResponse>;
   getAttemptResult(accessToken: string, attemptId: string): Promise<GetAttemptResultResponse>;
+  listProducts(disciplineId?: string): Promise<ListProductsResponse>;
+  createOrder(
+    accessToken: string,
+    payload: {
+      readonly productId: string;
+      readonly quantity?: number | undefined;
+      readonly idempotencyKey: string;
+    },
+  ): Promise<CreateOrderResponse>;
+  initializeChapaPayment(
+    accessToken: string,
+    payload: { readonly orderId: string; readonly returnUrl: string },
+  ): Promise<InitializeChapaResponse>;
+  getOrderStatus(accessToken: string, orderId: string): Promise<OrderStatusDetail>;
+  listMyOrders(
+    accessToken: string,
+    options?: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
+  ): Promise<ListMyOrdersResponse>;
+  getMyEntitlements(accessToken: string): Promise<MyEntitlementsResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -593,6 +738,111 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
           },
         },
         'exam',
+      );
+    },
+
+    async listProducts(disciplineId?: string): Promise<ListProductsResponse> {
+      const qs =
+        disciplineId !== undefined ? `?disciplineId=${encodeURIComponent(disciplineId)}` : '';
+      return requestJson<ListProductsResponse>(
+        `/v1/catalog/products${qs}`,
+        { method: 'GET' },
+        'checkout',
+      );
+    },
+
+    async createOrder(
+      accessToken: string,
+      payload: {
+        readonly productId: string;
+        readonly quantity?: number | undefined;
+        readonly idempotencyKey: string;
+      },
+    ): Promise<CreateOrderResponse> {
+      return requestJson<CreateOrderResponse>(
+        '/v1/orders',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+            'Idempotency-Key': payload.idempotencyKey,
+          },
+          body: JSON.stringify({
+            productId: payload.productId,
+            quantity: payload.quantity ?? 1,
+          }),
+        },
+        'checkout',
+      );
+    },
+
+    async initializeChapaPayment(
+      accessToken: string,
+      payload: { readonly orderId: string; readonly returnUrl: string },
+    ): Promise<InitializeChapaResponse> {
+      return requestJson<InitializeChapaResponse>(
+        '/v1/payments/chapa/initialize',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify(payload),
+        },
+        'checkout',
+      );
+    },
+
+    async getOrderStatus(accessToken: string, orderId: string): Promise<OrderStatusDetail> {
+      return requestJson<OrderStatusDetail>(
+        `/v1/orders/${encodeURIComponent(orderId)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'checkout',
+      );
+    },
+
+    async listMyOrders(
+      accessToken: string,
+      options?: { readonly limit?: number | undefined; readonly cursor?: string | undefined },
+    ): Promise<ListMyOrdersResponse> {
+      const params = new URLSearchParams();
+      if (options?.limit !== undefined) {
+        params.set('limit', String(options.limit));
+      }
+      if (options?.cursor !== undefined) {
+        params.set('cursor', options.cursor);
+      }
+      const qs = params.toString();
+      const suffix = qs.length > 0 ? `?${qs}` : '';
+      return requestJson<ListMyOrdersResponse>(
+        `/v1/orders/me${suffix}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'checkout',
+      );
+    },
+
+    async getMyEntitlements(accessToken: string): Promise<MyEntitlementsResponse> {
+      return requestJson<MyEntitlementsResponse>(
+        '/v1/entitlements/me',
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'general',
       );
     },
   };

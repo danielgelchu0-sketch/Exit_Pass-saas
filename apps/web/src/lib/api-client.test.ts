@@ -302,3 +302,166 @@ test('createApiClient handles exam items, TUTOR response feedback, submit, resul
   assert.equal(resultRes.passed, true);
   assert.equal(resultRes.attempt.scorePercent, 100);
 });
+
+test('createApiClient supports catalog products, orders, Chapa init, order polling, and entitlements in plain English', async () => {
+  const seenHeaders: Array<{ url: string; idempotencyKey: string | null }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const headers = new Headers(init?.headers);
+    seenHeaders.push({ url, idempotencyKey: headers.get('Idempotency-Key') });
+
+    if (url.endsWith('/v1/catalog/products?disciplineId=disc-1')) {
+      return new Response(
+        JSON.stringify({
+          products: [
+            {
+              id: 'prod-1',
+              code: 'CS-2026',
+              name: 'Season Pass — CS',
+              type: 'SEASON_PASS',
+              disciplineId: 'disc-1',
+              examSittingId: 'sit-1',
+              isActive: true,
+              price: {
+                priceVersionId: 'pv-1',
+                currency: 'ETB',
+                amountMinor: 29900,
+                taxMinor: 3900,
+                isTaxInclusive: true,
+                effectiveFrom: '2026-12-01T00:00:00.000Z',
+                effectiveUntil: null,
+              },
+            },
+          ],
+          sittings: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/orders')) {
+      return new Response(
+        JSON.stringify({
+          orderId: 'ord-1',
+          productId: 'prod-1',
+          priceVersionId: 'pv-1',
+          quantity: 1,
+          status: 'PENDING',
+          totalAmountMinor: 29900,
+          taxAmountMinor: 3900,
+          currency: 'ETB',
+          expiresAt: '2026-12-12T10:00:00.000Z',
+          createdAt: '2026-12-11T10:00:00.000Z',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/payments/chapa/initialize')) {
+      return new Response(
+        JSON.stringify({
+          txRef: 'EXITPASS-ORD1-1',
+          checkoutUrl: 'https://checkout.chapa.co/pay/123',
+          paymentStatus: 'INITIATED',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/orders/ord-1')) {
+      return new Response(
+        JSON.stringify({
+          orderId: 'ord-1',
+          productId: 'prod-1',
+          productName: 'Season Pass — CS',
+          status: 'PAID',
+          totalAmountMinor: 29900,
+          currency: 'ETB',
+          txRef: 'EXITPASS-ORD1-1',
+          paymentStatus: 'VERIFIED_PAID',
+          entitlementStatus: 'ACTIVE',
+          entitlementValidUntil: '2027-07-15T20:59:59.000Z',
+          paidAt: '2026-12-11T10:02:00.000Z',
+          expiresAt: '2026-12-12T10:00:00.000Z',
+          createdAt: '2026-12-11T10:00:00.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/orders/me?limit=5')) {
+      return new Response(
+        JSON.stringify({
+          orders: [],
+          nextCursor: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/entitlements/me')) {
+      return new Response(
+        JSON.stringify({
+          active: [
+            {
+              id: 'ent-1',
+              examSittingId: 'sit-1',
+              examSittingCode: '2026-JUNE',
+              examSittingLabel: '2026 June',
+              passMarkPercent: 50,
+              sourceType: 'DIRECT_ORDER',
+              sourceOrderId: 'ord-1',
+              status: 'ACTIVE',
+              validFrom: '2026-12-01T00:00:00.000Z',
+              validUntil: '2027-07-15T20:59:59.000Z',
+            },
+          ],
+          expired: [],
+          freeMocksRemaining: 0,
+          freeTutorRemaining: 0,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ error: { code: 'CONFLICT', message: 'Order expired' } }), {
+      status: 409,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const client = createApiClient({
+    baseUrl: 'https://api.example.test',
+    fetchFn: mockFetch,
+  });
+
+  const catalog = await client.listProducts('disc-1');
+  assert.equal(catalog.products[0]?.price.amountMinor, 29900);
+
+  const order = await client.createOrder('jwt', {
+    productId: 'prod-1',
+    idempotencyKey: 'idem-web-1',
+  });
+  assert.equal(order.orderId, 'ord-1');
+  assert.equal(seenHeaders.find((h) => h.url.endsWith('/v1/orders'))?.idempotencyKey, 'idem-web-1');
+
+  const init = await client.initializeChapaPayment('jwt', {
+    orderId: 'ord-1',
+    returnUrl: 'https://app.example.test/checkout/status?orderId=ord-1',
+  });
+  assert.equal(init.txRef, 'EXITPASS-ORD1-1');
+
+  const status = await client.getOrderStatus('jwt', 'ord-1');
+  assert.equal(status.entitlementStatus, 'ACTIVE');
+
+  const list = await client.listMyOrders('jwt', { limit: 5 });
+  assert.equal(list.orders.length, 0);
+
+  const entitlements = await client.getMyEntitlements('jwt');
+  assert.equal(entitlements.active.length, 1);
+
+  const conflictMsg = toPlainEnglishErrorMessage(409, 'CONFLICT', 'checkout');
+  assert.equal(conflictMsg.includes('409'), false);
+  assert.equal(conflictMsg.includes('CONFLICT'), false);
+  assert.ok(conflictMsg.includes('payment order'));
+});

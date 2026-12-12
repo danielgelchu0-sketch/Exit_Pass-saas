@@ -12,6 +12,8 @@ import { createPrismaCatalogRepository } from './catalog/catalog-repository.ts';
 import { createCatalogService } from './catalog/catalog-service.ts';
 import { loadApiConfig } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
+import { createPrismaEntitlementRepository } from './entitlements/entitlement-repository.ts';
+import { createEntitlementService } from './entitlements/entitlement-service.ts';
 import { createPrismaExamRepository } from './exams/exam-repository.ts';
 import { createExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
@@ -85,6 +87,11 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: examRepository,
     logger,
   });
+  const entitlementRepository = createPrismaEntitlementRepository(prisma);
+  const entitlementService = createEntitlementService({
+    repository: entitlementRepository,
+    logger,
+  });
   const orderRepository = createPrismaOrderRepository(prisma);
   const orderService = createOrderService({
     repository: orderRepository,
@@ -125,6 +132,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     catalogService,
     profileService,
     examService,
+    entitlementService,
     orderService,
     paymentService,
   });
