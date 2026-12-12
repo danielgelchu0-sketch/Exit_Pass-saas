@@ -96,7 +96,7 @@
   - **Goal:** Implement `POST /v1/payments/chapa/webhook` (raw body capture, constant-time HMAC check, `PaymentEvent` persistence before `200`, mandatory `/transaction/verify/<tx_ref>` verifying `tx_ref`, `amount`, `currency === "ETB"`, `status === "success"`, and atomic `Payment`/`Order`/`Entitlement` TX).
   - **Satisfies:** `FR-010`, `FR-011`, `BR-001`, `BR-002`
   - **Acceptance Criteria:** Signed-fixture, concurrent replay, and amount/currency mismatch tests pass; client redirect never grants access.
-- [ ] **P4-04 pg-boss Payment Reconciliation Worker**
+- [x] **P4-04 pg-boss Payment Reconciliation Worker**
   - **Goal:** Implement 2-minute `pg-boss` cron verifying `PENDING` orders > 5 min old against Chapa, expiring orders > 24h old, and marking mismatches `DISPUTED`.
   - **Satisfies:** `FR-012`, `BR-002`
   - **Acceptance Criteria:** Integration tests verify recovery of missed-webhook orders, expiration of stale orders, and mismatch flagging.

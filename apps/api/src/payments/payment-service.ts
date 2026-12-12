@@ -41,6 +41,8 @@ export type VerifyPaymentOutcome =
   | 'not_found'
   | 'verification_deferred';
 
+export type VerifyDeferredReason = 'GATEWAY_TIMEOUT' | 'SERVICE_UNAVAILABLE' | 'NOT_FOUND';
+
 export interface VerifyPaymentOptions {
   readonly existingTarget?: PaymentVerificationTarget | undefined;
   readonly eventId?: string | undefined;
@@ -49,6 +51,7 @@ export interface VerifyPaymentOptions {
 export interface VerifyPaymentResult {
   readonly outcome: VerifyPaymentOutcome;
   readonly txRef: string;
+  readonly deferredReason?: VerifyDeferredReason | undefined;
 }
 
 export interface PaymentService {
@@ -147,7 +150,7 @@ function validateReturnUrl(rawUrl: string, allowedOrigins: ReadonlySet<string>):
   return parsed.toString();
 }
 
-function isDeferrableVerifyError(err: unknown): err is AppError {
+function isDeferrableVerifyError(err: unknown): err is AppError & { code: VerifyDeferredReason } {
   return (
     err instanceof AppError &&
     (err.code === 'GATEWAY_TIMEOUT' ||
@@ -224,7 +227,11 @@ export function createPaymentService(deps: PaymentServiceDeps): PaymentService {
           eventId: options?.eventId,
           processingError: `VERIFY_${err.code}`,
         });
-        return { outcome: 'verification_deferred', txRef: target.txRef };
+        return {
+          outcome: 'verification_deferred',
+          txRef: target.txRef,
+          deferredReason: err.code,
+        };
       }
       throw err;
     }

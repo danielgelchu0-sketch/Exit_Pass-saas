@@ -1,27 +1,58 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PgBoss } from 'pg-boss';
+import { createPrismaClient } from '@exit-pass/api/db';
+import { createLogger } from '@exit-pass/api/observability/logger';
+import {
+  createChapaHttpGateway,
+  createMockChapaGateway,
+  createPaymentService,
+  createPrismaPaymentRepository,
+  DEFAULT_CHAPA_API_BASE_URL,
+  DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS,
+} from '@exit-pass/api/payments';
+import { createPrismaReconciliationRepository } from './reconciliation/reconciliation-repository.ts';
+import {
+  createPaymentReconciliationService,
+  PAYMENT_RECONCILIATION_CRON,
+  PAYMENT_RECONCILIATION_QUEUE,
+  type PaymentReconciliationService,
+} from './reconciliation/reconciliation-service.ts';
 
 export const PACKAGE_NAME = 'worker' as const;
+
+export type WorkerNodeEnv = 'development' | 'test' | 'production';
 
 export interface WorkerConfig {
   readonly databaseUrl: string;
   readonly logLevel: string;
+  readonly nodeEnv: WorkerNodeEnv;
+  readonly chapaBaseUrl: string;
+  readonly chapaSecretKey: string | undefined;
+  readonly chapaTimeoutMs: number;
 }
 
 export interface WorkerLogger {
-  info(payload: Record<string, unknown>): void;
-  error(payload: Record<string, unknown>): void;
+  info(payload: Record<string, unknown>, message?: string): void;
+  warn?(payload: Record<string, unknown>, message?: string): void;
+  error(payload: Record<string, unknown>, message?: string): void;
 }
 
 export interface WorkerBoss {
   on(event: 'error', listener: (err: Error) => void): unknown;
   start(): Promise<unknown>;
   stop(options?: { graceful?: boolean; timeout?: number }): Promise<void>;
+  createQueue(
+    name: string,
+    options?: { readonly policy?: 'singleton' | 'standard' },
+  ): Promise<void>;
+  schedule(name: string, cron: string, data?: object | null): Promise<void>;
+  work(name: string, handler: () => Promise<unknown>): Promise<string>;
 }
 
 export interface WorkerHandle {
   readonly boss: WorkerBoss;
+  readonly reconciliationService: PaymentReconciliationService;
   stop(): Promise<void>;
 }
 
@@ -29,13 +60,50 @@ export interface StartWorkerOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly createBoss?: (connectionString: string) => WorkerBoss;
   readonly logger?: WorkerLogger;
+  readonly reconciliationService?: PaymentReconciliationService;
 }
 
+const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
 const VALID_LOG_LEVELS = new Set(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
 /** Scrub any Postgres credentials from error strings before logging. */
 export function redactConnectionCredentials(message: string): string {
   return message.replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgresql://[REDACTED]@');
+}
+
+function parseChapaBaseUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return DEFAULT_CHAPA_API_BASE_URL;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid CHAPA_BASE_URL: "${raw}"`);
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`CHAPA_BASE_URL must use http:// or https://: "${raw}"`);
+  }
+
+  return trimmed.replace(/\/+$/, '');
+}
+
+function parseChapaTimeoutMs(raw: string | undefined): number {
+  if (raw === undefined || raw.trim().length === 0) {
+    return DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid CHAPA_TIMEOUT_MS: "${raw}"`);
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < 1000 || value > 30_000) {
+    throw new Error(`CHAPA_TIMEOUT_MS out of range (1000-30000): "${raw}"`);
+  }
+  return value;
 }
 
 export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
@@ -55,41 +123,73 @@ export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
     throw new Error('DATABASE_URL must use postgres:// or postgresql:// protocol');
   }
 
+  const rawEnv = env['NODE_ENV']?.trim() || 'development';
+  if (!VALID_NODE_ENVS.has(rawEnv)) {
+    throw new Error(`Invalid NODE_ENV: "${rawEnv}"`);
+  }
+  const nodeEnv = rawEnv as WorkerNodeEnv;
+
   const logLevel = env['LOG_LEVEL']?.trim() || 'info';
   if (!VALID_LOG_LEVELS.has(logLevel)) {
     throw new Error(`Invalid LOG_LEVEL: ${logLevel}`);
   }
 
+  const rawSecretKey = env['CHAPA_SECRET_KEY']?.trim();
+
   return {
     databaseUrl: rawDbUrl,
     logLevel,
-  };
-}
-
-function createDefaultLogger(): WorkerLogger {
-  const emit = (level: string, payload: Record<string, unknown>): void => {
-    const line = JSON.stringify({
-      service: 'exit-pass-worker',
-      level,
-      time: new Date().toISOString(),
-      ...payload,
-    });
-    if (level === 'error') {
-      console.error(line);
-    } else {
-      console.log(line);
-    }
-  };
-
-  return {
-    info: (payload): void => emit('info', payload),
-    error: (payload): void => emit('error', payload),
+    nodeEnv,
+    chapaBaseUrl: parseChapaBaseUrl(env['CHAPA_BASE_URL']),
+    chapaSecretKey:
+      rawSecretKey !== undefined && rawSecretKey.length > 0 ? rawSecretKey : undefined,
+    chapaTimeoutMs: parseChapaTimeoutMs(env['CHAPA_TIMEOUT_MS']),
   };
 }
 
 export async function startWorker(options: StartWorkerOptions = {}): Promise<WorkerHandle> {
   const config = parseWorkerConfig(options.env);
-  const logger = options.logger ?? createDefaultLogger();
+  const pinoLogger = createLogger(undefined, config.logLevel).child({
+    service: 'exit-pass-worker',
+  });
+  const logger: WorkerLogger = options.logger ?? pinoLogger;
+
+  let prisma: ReturnType<typeof createPrismaClient> | undefined;
+  let reconciliationService = options.reconciliationService;
+
+  if (reconciliationService === undefined) {
+    if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
+      throw new Error('CHAPA_SECRET_KEY is required in production');
+    }
+
+    prisma = createPrismaClient(config.databaseUrl);
+    await prisma.$connect();
+
+    const chapaGateway =
+      config.chapaSecretKey !== undefined
+        ? createChapaHttpGateway({
+            secretKey: config.chapaSecretKey,
+            baseUrl: config.chapaBaseUrl,
+            timeoutMs: config.chapaTimeoutMs,
+            logger: pinoLogger,
+          })
+        : createMockChapaGateway({ logger: pinoLogger });
+
+    const paymentRepository = createPrismaPaymentRepository(prisma);
+    const paymentService = createPaymentService({
+      repository: paymentRepository,
+      chapaGateway,
+      allowedReturnOrigins: [],
+      logger: pinoLogger,
+    });
+    const reconciliationRepository = createPrismaReconciliationRepository(prisma);
+    reconciliationService = createPaymentReconciliationService({
+      repository: reconciliationRepository,
+      paymentService,
+      logger: pinoLogger,
+    });
+  }
+
   const boss: WorkerBoss = options.createBoss
     ? options.createBoss(config.databaseUrl)
     : new PgBoss({ connectionString: config.databaseUrl });
@@ -101,16 +201,35 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
     });
   });
 
-  await boss.start();
-  logger.info({ event: 'worker_started', logLevel: config.logLevel });
+  try {
+    await boss.start();
+    await boss.createQueue(PAYMENT_RECONCILIATION_QUEUE, { policy: 'singleton' });
+    await boss.work(PAYMENT_RECONCILIATION_QUEUE, async () => reconciliationService.runOnce());
+    await boss.schedule(PAYMENT_RECONCILIATION_QUEUE, PAYMENT_RECONCILIATION_CRON);
+  } catch (err: unknown) {
+    await prisma?.$disconnect();
+    throw err;
+  }
+
+  logger.info({
+    event: 'worker_started',
+    logLevel: config.logLevel,
+    reconciliationQueue: PAYMENT_RECONCILIATION_QUEUE,
+    reconciliationCron: PAYMENT_RECONCILIATION_CRON,
+  });
 
   let stopped = false;
   return {
     boss,
+    reconciliationService,
     stop: async (): Promise<void> => {
       if (stopped) return;
       stopped = true;
-      await boss.stop({ graceful: true, timeout: 10_000 });
+      try {
+        await boss.stop({ graceful: true, timeout: 10_000 });
+      } finally {
+        await prisma?.$disconnect();
+      }
       logger.info({ event: 'worker_stopped' });
     },
   };
