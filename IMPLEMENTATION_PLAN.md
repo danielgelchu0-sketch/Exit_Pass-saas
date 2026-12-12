@@ -92,7 +92,7 @@
   - **Goal:** Implement `POST /v1/payments/chapa/initialize` generating unique `tx_ref` and calling Chapa `/v1/transaction/initialize` (`docs/05`), reusing valid active `checkout_url` on duplicate taps.
   - **Satisfies:** `FR-009`
   - **Acceptance Criteria:** Unique `tx_ref` persisted; duplicate taps reuse active `checkout_url`; sandbox/mock tests pass.
-- [ ] **P4-03 Hardened Chapa Webhook & Server-Side Verify Activation**
+- [x] **P4-03 Hardened Chapa Webhook & Server-Side Verify Activation**
   - **Goal:** Implement `POST /v1/payments/chapa/webhook` (raw body capture, constant-time HMAC check, `PaymentEvent` persistence before `200`, mandatory `/transaction/verify/<tx_ref>` verifying `tx_ref`, `amount`, `currency === "ETB"`, `status === "success"`, and atomic `Payment`/`Order`/`Entitlement` TX).
   - **Satisfies:** `FR-010`, `FR-011`, `BR-001`, `BR-002`
   - **Acceptance Criteria:** Signed-fixture, concurrent replay, and amount/currency mismatch tests pass; client redirect never grants access.

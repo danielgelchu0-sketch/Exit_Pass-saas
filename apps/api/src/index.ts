@@ -93,6 +93,9 @@ export async function startApiServer(): Promise<StartedApiServer> {
   if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
     throw new Error('CHAPA_SECRET_KEY is required in production');
   }
+  if (config.nodeEnv === 'production' && config.chapaWebhookSecret === undefined) {
+    throw new Error('CHAPA_WEBHOOK_SECRET is required in production');
+  }
   const chapaGateway =
     config.chapaSecretKey !== undefined
       ? createChapaHttpGateway({
@@ -107,6 +110,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: paymentRepository,
     chapaGateway,
     allowedReturnOrigins: config.corsAllowedOrigins,
+    chapaWebhookSecret: config.chapaWebhookSecret,
     logger,
   });
 

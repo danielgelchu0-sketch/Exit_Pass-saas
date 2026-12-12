@@ -1,4 +1,4 @@
-import type { PaymentStatus, Prisma, PrismaClient } from '@prisma/client';
+import type { OrderStatus, PaymentStatus, Prisma, PrismaClient, ProductType } from '@prisma/client';
 import { AppError, CURRENCY_ETB, assertMinorUnits } from '@exit-pass/shared';
 
 export const IN_FLIGHT_INIT_GRACE_MS = 15_000;
@@ -32,13 +32,118 @@ export type ReservePaymentResult =
       readonly phoneNumber?: string | undefined;
     };
 
+export interface PaymentVerificationTarget {
+  readonly paymentId: string;
+  readonly orderId: string;
+  readonly userId: string;
+  readonly txRef: string;
+  readonly paymentStatus: PaymentStatus;
+  readonly orderStatus: OrderStatus;
+  readonly expectedAmountMinor: number;
+  readonly currency: string;
+  readonly productType: ProductType;
+  readonly examSittingId: string;
+  readonly passValidFrom: Date;
+  readonly passValidUntil: Date;
+}
+
+export interface RecordPaymentEventInput {
+  readonly paymentId: string | null;
+  readonly txRef: string | null;
+  readonly eventType: string;
+  readonly rawHeadersJson: Prisma.InputJsonValue;
+  readonly rawBodyText: string;
+  readonly signatureValid: boolean;
+  readonly processedAt?: Date | undefined;
+  readonly processingError?: string | undefined;
+  readonly receivedAt: Date;
+}
+
+export interface MarkPaymentEventProcessedInput {
+  readonly eventId: string;
+  readonly processedAt?: Date | undefined;
+  readonly processingError?: string | undefined;
+}
+
+export interface ActivateVerifiedPaymentInput {
+  readonly paymentId: string;
+  readonly orderId: string;
+  readonly userId: string;
+  readonly examSittingId: string;
+  readonly passValidFrom: Date;
+  readonly passValidUntil: Date;
+  readonly verifiedAmountMinor: number;
+  readonly providerRef?: string | undefined;
+  readonly paymentChannel?: string | undefined;
+  readonly now: Date;
+}
+
+export type ActivatePaymentOutcome =
+  | { readonly outcome: 'activated'; readonly entitlementId: string }
+  | { readonly outcome: 'already_processed' }
+  | { readonly outcome: 'order_not_pending' };
+
+export interface MarkVerificationFailedInput {
+  readonly paymentId: string;
+  readonly orderId: string;
+  readonly providerRef?: string | undefined;
+  readonly paymentChannel?: string | undefined;
+}
+
+export interface MarkOrderDisputedInput {
+  readonly paymentId: string;
+  readonly orderId: string;
+  readonly verifiedAmountMinor: number;
+  readonly providerRef?: string | undefined;
+  readonly paymentChannel?: string | undefined;
+}
+
 export interface PaymentRepository {
   reservePaymentAttempt(input: ReservePaymentInput): Promise<ReservePaymentResult>;
   saveCheckoutUrl(paymentId: string, checkoutUrl: string): Promise<InitializeCheckoutResult>;
   markPaymentInitFailed(paymentId: string): Promise<void>;
+  findPaymentForVerification(txRef: string): Promise<PaymentVerificationTarget | null>;
+  recordPaymentEvent(input: RecordPaymentEventInput): Promise<{ readonly eventId: string }>;
+  markPaymentEventProcessed(input: MarkPaymentEventProcessedInput): Promise<void>;
+  activateVerifiedPayment(input: ActivateVerifiedPaymentInput): Promise<ActivatePaymentOutcome>;
+  markVerificationFailed(input: MarkVerificationFailedInput): Promise<boolean>;
+  markOrderDisputed(input: MarkOrderDisputedInput): Promise<boolean>;
 }
 
-type PaymentTx = Pick<Prisma.TransactionClient, 'order' | 'payment'>;
+type PaymentTx = Pick<Prisma.TransactionClient, 'order' | 'payment' | 'entitlement'>;
+
+async function transitionInitiatedPaymentAndPendingOrderInTx(
+  tx: PaymentTx,
+  input: {
+    readonly paymentId: string;
+    readonly orderId: string;
+    readonly orderStatus: 'FAILED' | 'DISPUTED';
+    readonly verifiedAmountMinor?: number | undefined;
+    readonly providerRef?: string | undefined;
+    readonly paymentChannel?: string | undefined;
+  },
+): Promise<boolean> {
+  const paymentUpdated = await tx.payment.updateMany({
+    where: { id: input.paymentId, status: 'INITIATED' },
+    data: {
+      status: 'FAILED',
+      ...(input.verifiedAmountMinor !== undefined
+        ? { verifiedAmountMinor: input.verifiedAmountMinor }
+        : {}),
+      ...(input.providerRef !== undefined ? { providerRef: input.providerRef } : {}),
+      ...(input.paymentChannel !== undefined ? { paymentChannel: input.paymentChannel } : {}),
+    },
+  });
+  if (paymentUpdated.count === 0) {
+    return false;
+  }
+
+  await tx.order.updateMany({
+    where: { id: input.orderId, status: 'PENDING' },
+    data: { status: input.orderStatus },
+  });
+  return true;
+}
 
 export function buildTxRef(orderId: string, attemptSeq: number): string {
   const shortId = orderId.replace(/-/g, '').slice(0, 12).toUpperCase();
@@ -185,9 +290,9 @@ async function reserveInTx(
   };
 }
 
-/** Prisma-backed repository for Chapa payment initialization and tx_ref lifecycle. */
+/** Prisma-backed repository for Chapa payment initialization, webhook events, and atomic activation. */
 export function createPrismaPaymentRepository(
-  prisma: Pick<PrismaClient, '$transaction' | 'payment'>,
+  prisma: Pick<PrismaClient, '$transaction' | 'payment' | 'paymentEvent'>,
 ): PaymentRepository {
   return {
     async reservePaymentAttempt(input: ReservePaymentInput): Promise<ReservePaymentResult> {
@@ -215,6 +320,158 @@ export function createPrismaPaymentRepository(
         where: { id: paymentId, status: 'INITIATED' },
         data: { status: 'FAILED' },
       });
+    },
+
+    async findPaymentForVerification(txRef: string): Promise<PaymentVerificationTarget | null> {
+      const payment = await prisma.payment.findUnique({
+        where: { txRef },
+        include: {
+          order: {
+            include: {
+              product: {
+                include: {
+                  examSitting: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      if (payment === null) {
+        return null;
+      }
+
+      return {
+        paymentId: payment.id,
+        orderId: payment.order.id,
+        userId: payment.order.userId,
+        txRef: payment.txRef,
+        paymentStatus: payment.status,
+        orderStatus: payment.order.status,
+        expectedAmountMinor: payment.expectedAmountMinor,
+        currency: payment.currency,
+        productType: payment.order.product.type,
+        examSittingId: payment.order.product.examSittingId,
+        passValidFrom: payment.order.product.examSitting.passValidFrom,
+        passValidUntil: payment.order.product.examSitting.passValidUntil,
+      };
+    },
+
+    async recordPaymentEvent(
+      input: RecordPaymentEventInput,
+    ): Promise<{ readonly eventId: string }> {
+      const created = await prisma.paymentEvent.create({
+        data: {
+          paymentId: input.paymentId,
+          txRef: input.txRef,
+          eventType: input.eventType.slice(0, 64),
+          rawHeadersJson: input.rawHeadersJson,
+          rawBodyText: input.rawBodyText,
+          signatureValid: input.signatureValid,
+          receivedAt: input.receivedAt,
+          ...(input.processedAt !== undefined ? { processedAt: input.processedAt } : {}),
+          ...(input.processingError !== undefined
+            ? { processingError: input.processingError }
+            : {}),
+        },
+        select: { id: true },
+      });
+
+      return { eventId: created.id };
+    },
+
+    async markPaymentEventProcessed(input: MarkPaymentEventProcessedInput): Promise<void> {
+      await prisma.paymentEvent.update({
+        where: { id: input.eventId },
+        data: {
+          ...(input.processedAt !== undefined ? { processedAt: input.processedAt } : {}),
+          ...(input.processingError !== undefined
+            ? { processingError: input.processingError }
+            : {}),
+        },
+      });
+    },
+
+    async activateVerifiedPayment(
+      input: ActivateVerifiedPaymentInput,
+    ): Promise<ActivatePaymentOutcome> {
+      return prisma.$transaction(async (tx: PaymentTx): Promise<ActivatePaymentOutcome> => {
+        const paymentUpdated = await tx.payment.updateMany({
+          where: { id: input.paymentId, status: 'INITIATED' },
+          data: {
+            status: 'VERIFIED_PAID',
+            verifiedAmountMinor: input.verifiedAmountMinor,
+            verifiedAt: input.now,
+            ...(input.providerRef !== undefined ? { providerRef: input.providerRef } : {}),
+            ...(input.paymentChannel !== undefined ? { paymentChannel: input.paymentChannel } : {}),
+          },
+        });
+        if (paymentUpdated.count === 0) {
+          return { outcome: 'already_processed' };
+        }
+
+        const orderUpdated = await tx.order.updateMany({
+          where: { id: input.orderId, status: 'PENDING' },
+          data: {
+            status: 'PAID',
+            paidAt: input.now,
+          },
+        });
+        if (orderUpdated.count === 0) {
+          return { outcome: 'order_not_pending' };
+        }
+
+        const existingEntitlement = await tx.entitlement.findFirst({
+          where: {
+            sourceOrderId: input.orderId,
+            sourceType: 'DIRECT_ORDER',
+          },
+          select: { id: true },
+        });
+        if (existingEntitlement !== null) {
+          return { outcome: 'activated', entitlementId: existingEntitlement.id };
+        }
+
+        const createdEntitlement = await tx.entitlement.create({
+          data: {
+            userId: input.userId,
+            examSittingId: input.examSittingId,
+            sourceType: 'DIRECT_ORDER',
+            sourceOrderId: input.orderId,
+            status: 'ACTIVE',
+            validFrom: input.passValidFrom,
+            validUntil: input.passValidUntil,
+          },
+          select: { id: true },
+        });
+
+        return { outcome: 'activated', entitlementId: createdEntitlement.id };
+      });
+    },
+
+    async markVerificationFailed(input: MarkVerificationFailedInput): Promise<boolean> {
+      return prisma.$transaction((tx) =>
+        transitionInitiatedPaymentAndPendingOrderInTx(tx, {
+          paymentId: input.paymentId,
+          orderId: input.orderId,
+          orderStatus: 'FAILED',
+          providerRef: input.providerRef,
+          paymentChannel: input.paymentChannel,
+        }),
+      );
+    },
+
+    async markOrderDisputed(input: MarkOrderDisputedInput): Promise<boolean> {
+      return prisma.$transaction((tx) =>
+        transitionInitiatedPaymentAndPendingOrderInTx(tx, {
+          paymentId: input.paymentId,
+          orderId: input.orderId,
+          orderStatus: 'DISPUTED',
+          verifiedAmountMinor: input.verifiedAmountMinor,
+          providerRef: input.providerRef,
+          paymentChannel: input.paymentChannel,
+        }),
+      );
     },
   };
 }

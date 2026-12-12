@@ -190,8 +190,8 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
     registerOrderRoutes(app, deps.orderService, deps.tokenService);
   }
 
-  if (deps.paymentService !== undefined && deps.tokenService !== undefined) {
-    registerPaymentRoutes(app, deps.paymentService, deps.tokenService);
+  if (deps.paymentService !== undefined) {
+    await registerPaymentRoutes(app, deps.paymentService, deps.tokenService);
   }
 
   return app;

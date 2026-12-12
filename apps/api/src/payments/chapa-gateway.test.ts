@@ -153,3 +153,144 @@ test('createMockChapaGateway returns deterministic sandbox URL without network c
     'https://checkout.chapa.co/checkout/payment/EXITPASS-44444444-1',
   );
 });
+
+test('createChapaHttpGateway.verifyTransaction parses string and decimal ETB amounts into minor units', async () => {
+  let capturedUrl = '';
+  let capturedMethod = '';
+  let capturedAuth = '';
+
+  const gateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    baseUrl: 'https://api.chapa.co/v1',
+    fetchImpl: async (input, init) => {
+      capturedUrl = String(input);
+      capturedMethod = init?.method ?? '';
+      const headers = init?.headers as Record<string, string>;
+      capturedAuth = headers['Authorization'] ?? '';
+      return new Response(
+        JSON.stringify({
+          message: 'Payment details',
+          status: 'success',
+          data: {
+            tx_ref: 'EXITPASS-44444444-1',
+            amount: '299.00',
+            currency: 'ETB',
+            status: 'success',
+            reference: 'AP-CHAPA-999',
+            method: 'telebirr',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  const verified = await gateway.verifyTransaction('EXITPASS-44444444-1');
+  assert.equal(capturedUrl, 'https://api.chapa.co/v1/transaction/verify/EXITPASS-44444444-1');
+  assert.equal(capturedMethod, 'GET');
+  assert.equal(capturedAuth, 'Bearer CHASECK_TEST-unit-key');
+  assert.deepEqual(verified, {
+    status: 'success',
+    txRef: 'EXITPASS-44444444-1',
+    amountMinor: 29900,
+    currency: 'ETB',
+    providerRef: 'AP-CHAPA-999',
+    paymentChannel: 'telebirr',
+  });
+
+  const numericGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          status: 'success',
+          data: {
+            tx_ref: 'EXITPASS-44444444-2',
+            amount: 299.5,
+            currency: 'ETB',
+            status: 'success',
+          },
+        }),
+        { status: 200 },
+      ),
+  });
+
+  const numericVerified = await numericGateway.verifyTransaction('EXITPASS-44444444-2');
+  assert.equal(numericVerified.amountMinor, 29950);
+});
+
+test('createChapaHttpGateway.verifyTransaction maps timeouts, 404, 5xx, and invalid payloads', async () => {
+  const timeoutGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () => {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    },
+  });
+
+  await assert.rejects(
+    () => timeoutGateway.verifyTransaction('EXITPASS-44444444-1'),
+    (err: unknown) =>
+      err instanceof AppError && err.code === 'GATEWAY_TIMEOUT' && err.statusCode === 504,
+  );
+
+  const notFoundGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ status: 'failed', message: 'Not found' }), { status: 404 }),
+  });
+
+  await assert.rejects(
+    () => notFoundGateway.verifyTransaction('EXITPASS-44444444-1'),
+    (err: unknown) => err instanceof AppError && err.code === 'NOT_FOUND' && err.statusCode === 404,
+  );
+
+  const serverErrorGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () => new Response('Bad Gateway', { status: 502 }),
+  });
+
+  await assert.rejects(
+    () => serverErrorGateway.verifyTransaction('EXITPASS-44444444-1'),
+    (err: unknown) =>
+      err instanceof AppError && err.code === 'SERVICE_UNAVAILABLE' && err.statusCode === 503,
+  );
+
+  const malformedGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ status: 'success', data: { status: 'success' } }), {
+        status: 200,
+      }),
+  });
+
+  await assert.rejects(
+    () => malformedGateway.verifyTransaction('EXITPASS-44444444-1'),
+    (err: unknown) =>
+      err instanceof AppError && err.code === 'SERVICE_UNAVAILABLE' && err.statusCode === 503,
+  );
+});
+
+test('createMockChapaGateway.verifyTransaction defaults to pending and supports onVerify hook', async () => {
+  const defaultMock = createMockChapaGateway();
+  const pendingResult = await defaultMock.verifyTransaction('EXITPASS-1');
+  assert.deepEqual(pendingResult, {
+    status: 'pending',
+    txRef: 'EXITPASS-1',
+    amountMinor: 0,
+    currency: CURRENCY_ETB,
+  });
+
+  const customMock = createMockChapaGateway({
+    onVerify: (txRef) => ({
+      status: 'success',
+      txRef,
+      amountMinor: 29900,
+      currency: CURRENCY_ETB,
+    }),
+  });
+  const successResult = await customMock.verifyTransaction('EXITPASS-2');
+  assert.equal(successResult.status, 'success');
+  assert.equal(successResult.amountMinor, 29900);
+});
