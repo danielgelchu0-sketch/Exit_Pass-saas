@@ -109,7 +109,7 @@
 
 ## Phase P5: Lean Offline Dorm Mode & Data-Saver PWA (Prerequisites: P3, P4)
 
-- [ ] **P5-01 Workbox Service Worker & Safe Reload Prompt**
+- [x] **P5-01 Workbox Service Worker & Safe Reload Prompt**
   - **Goal:** Configure `vite-plugin-pwa` (Workbox) app-shell caching so the PWA loads offline and prompts for updates without ever reloading during an active `IN_PROGRESS` exam.
   - **Satisfies:** `FR-026`, `NFR-001`, `NFR-002`
   - **Acceptance Criteria:** SW waiting state never interrupts or reloads an active exam; prompts only outside active attempts.

@@ -15,6 +15,7 @@ import {
   SeasonPassUpgradeCard,
   type UpgradePromptReason,
 } from './components/SeasonPassUpgradeCard.tsx';
+import { SwUpdateBanner } from './components/SwUpdateBanner.tsx';
 import {
   ClientRequestError,
   createApiClient,
@@ -35,6 +36,8 @@ import {
   type ActiveAttemptSession,
 } from './lib/exam-session.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
+import { isExamAttemptActive } from './lib/sw-update.ts';
+import { useSwUpdate } from './lib/use-sw-update.ts';
 import { CheckoutPage } from './pages/CheckoutPage.tsx';
 import { CheckoutStatusPage } from './pages/CheckoutStatusPage.tsx';
 import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
@@ -354,6 +357,8 @@ export function App(): React.JSX.Element {
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
+  const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
+  const swUpdate = useSwUpdate(isAttemptInProgress);
 
   return (
     <AppShell
@@ -364,6 +369,13 @@ export function App(): React.JSX.Element {
       onNavigate={navigate}
       onSignOut={session !== null ? handleSignOut : undefined}
     >
+      {swUpdate.showPrompt && !isAttemptInProgress && (
+        <SwUpdateBanner
+          isApplying={swUpdate.isApplying}
+          onReload={() => void swUpdate.applyUpdate()}
+          onDismiss={swUpdate.dismissUpdate}
+        />
+      )}
       {activeRoute === 'help' && (
         <HelpPage
           isAuthenticated={session !== null}
