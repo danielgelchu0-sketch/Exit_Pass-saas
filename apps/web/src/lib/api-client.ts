@@ -340,6 +340,31 @@ export interface IssueOfflinePackLeaseResponse {
   readonly entitlementValidUntil: string;
 }
 
+export type SyncAttemptEventType = 'ATTEMPT_STARTED' | 'RESPONSE_SAVED' | 'ATTEMPT_SUBMITTED';
+
+export interface SyncAttemptEventPayload {
+  readonly clientEventId: string;
+  readonly attemptId: string;
+  readonly eventType: SyncAttemptEventType;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly clientOccurredAt: string;
+}
+
+export interface SyncAttemptsPayload {
+  readonly deviceId: string;
+  readonly events: readonly SyncAttemptEventPayload[];
+}
+
+export interface SyncRejectedEvent {
+  readonly id: string;
+  readonly reason: string;
+}
+
+export interface SyncAttemptsResponse {
+  readonly ackedIds: readonly string[];
+  readonly rejected: readonly SyncRejectedEvent[];
+}
+
 export type ErrorContext =
   'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'checkout' | 'general';
 
@@ -496,6 +521,7 @@ export interface ExitPassApiClient {
     deviceId: string,
   ): Promise<IssueOfflinePackLeaseResponse>;
   downloadOfflinePack(accessToken: string, downloadUrl: string): Promise<Uint8Array>;
+  syncAttempts(accessToken: string, payload: SyncAttemptsPayload): Promise<SyncAttemptsResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -930,6 +956,24 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         : {};
       const response = await sendRequestRaw(targetUrl, { method: 'GET', headers }, 'general');
       return new Uint8Array(await response.arrayBuffer());
+    },
+
+    async syncAttempts(
+      accessToken: string,
+      payload: SyncAttemptsPayload,
+    ): Promise<SyncAttemptsResponse> {
+      return requestJson<SyncAttemptsResponse>(
+        '/v1/sync/attempts',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify(payload),
+        },
+        'general',
+      );
     },
   };
 }

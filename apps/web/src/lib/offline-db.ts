@@ -88,6 +88,8 @@ export interface StoredOfflineAttemptEventRecord {
   readonly payload: Record<string, unknown>;
   readonly clientOccurredAt: string;
   readonly syncedAt: string | null;
+  readonly rejectedAt?: string | null | undefined;
+  readonly rejectedReason?: string | null | undefined;
 }
 
 export interface OfflineStorageAdapter {
@@ -108,6 +110,11 @@ export interface OfflineStorageAdapter {
   listResponsesByAttempt(attemptId: string): Promise<readonly StoredOfflineResponseRecord[]>;
   appendEvent(event: StoredOfflineAttemptEventRecord): Promise<void>;
   listPendingEvents(): Promise<readonly StoredOfflineAttemptEventRecord[]>;
+  markEventsSynced(clientEventIds: readonly string[], syncedAt: string): Promise<void>;
+  markEventsRejected(
+    rejected: readonly { readonly id: string; readonly reason: string }[],
+    rejectedAt: string,
+  ): Promise<void>;
 }
 
 interface ExitPassOfflineDbTables {
@@ -219,7 +226,47 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
 
     async listPendingEvents(): Promise<readonly StoredOfflineAttemptEventRecord[]> {
       const all = await db.offlineEvents.toArray();
-      return all.filter((e) => e.syncedAt === null);
+      return all.filter(
+        (e) => e.syncedAt === null && (e.rejectedAt === undefined || e.rejectedAt === null),
+      );
+    },
+
+    async markEventsSynced(clientEventIds, syncedAt): Promise<void> {
+      if (clientEventIds.length === 0) return;
+      const existing = await db.offlineEvents.bulkGet([...clientEventIds]);
+      const updated: StoredOfflineAttemptEventRecord[] = [];
+      for (const row of existing) {
+        if (row !== undefined) {
+          updated.push({
+            ...row,
+            syncedAt,
+            rejectedAt: null,
+            rejectedReason: null,
+          });
+        }
+      }
+      if (updated.length > 0) {
+        await db.offlineEvents.bulkPut(updated);
+      }
+    },
+
+    async markEventsRejected(rejected, rejectedAt): Promise<void> {
+      if (rejected.length === 0) return;
+      const reasonById = new Map(rejected.map((r) => [r.id, r.reason]));
+      const existing = await db.offlineEvents.bulkGet(rejected.map((r) => r.id));
+      const updated: StoredOfflineAttemptEventRecord[] = [];
+      for (const row of existing) {
+        if (row !== undefined) {
+          updated.push({
+            ...row,
+            rejectedAt,
+            rejectedReason: reasonById.get(row.clientEventId) ?? 'REJECTED',
+          });
+        }
+      }
+      if (updated.length > 0) {
+        await db.offlineEvents.bulkPut(updated);
+      }
     },
   };
 }
@@ -320,7 +367,36 @@ export function createInMemoryOfflineStorage(): OfflineStorageAdapter & {
     },
 
     async listPendingEvents(): Promise<readonly StoredOfflineAttemptEventRecord[]> {
-      return Array.from(events.values()).filter((e) => e.syncedAt === null);
+      return Array.from(events.values()).filter(
+        (e) => e.syncedAt === null && (e.rejectedAt === undefined || e.rejectedAt === null),
+      );
+    },
+
+    async markEventsSynced(clientEventIds, syncedAt): Promise<void> {
+      for (const id of clientEventIds) {
+        const existing = events.get(id);
+        if (existing !== undefined) {
+          events.set(id, {
+            ...existing,
+            syncedAt,
+            rejectedAt: null,
+            rejectedReason: null,
+          });
+        }
+      }
+    },
+
+    async markEventsRejected(rejected, rejectedAt): Promise<void> {
+      for (const item of rejected) {
+        const existing = events.get(item.id);
+        if (existing !== undefined) {
+          events.set(item.id, {
+            ...existing,
+            rejectedAt,
+            rejectedReason: item.reason,
+          });
+        }
+      }
     },
   };
 }

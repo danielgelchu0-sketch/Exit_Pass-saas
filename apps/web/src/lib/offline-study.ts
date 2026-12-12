@@ -1,16 +1,19 @@
-import type {
-  AttemptDeliveryItem,
-  AttemptQuestionOption,
-  AttemptReviewItem,
-  ExamAttemptMode,
-  ExitPassApiClient,
-  GetAttemptItemsResponse,
-  GetAttemptResultResponse,
-  ModuleBreakdownItem,
-  SaveAttemptResponsesResponse,
-  SaveResponseInput,
-  SubmitAttemptResponse,
-  TutorResponseFeedback,
+import {
+  ClientRequestError,
+  type AttemptDeliveryItem,
+  type AttemptQuestionOption,
+  type AttemptReviewItem,
+  type ExamAttemptMode,
+  type ExitPassApiClient,
+  type GetAttemptItemsResponse,
+  type GetAttemptResultResponse,
+  type ModuleBreakdownItem,
+  type SaveAttemptResponsesResponse,
+  type SaveResponseInput,
+  type SubmitAttemptResponse,
+  type SyncAttemptEventPayload,
+  type SyncRejectedEvent,
+  type TutorResponseFeedback,
 } from './api-client.ts';
 import {
   createSessionMonotonicAnchor,
@@ -31,8 +34,10 @@ import {
   type OfflinePackQuestion,
 } from './offline-crypto.ts';
 import type {
+  OfflineAttemptEventType,
   OfflineStorageAdapter,
   StoredEncryptedPackRecord,
+  StoredOfflineAttemptEventRecord,
   StoredOfflineAttemptRecord,
   StoredOfflineResponseRecord,
   StoredPackLeaseRecord,
@@ -93,6 +98,24 @@ function clockStateKey(userId: string, deviceId: string): string {
 function cacheKey(userId: string, packId: string): string {
   return `${userId}:${packId}`;
 }
+
+export const DEFAULT_SYNC_BATCH_SIZE = 50;
+
+export interface OfflineSyncFlushResult {
+  readonly status: 'idle' | 'completed' | 'partial' | 'failed';
+  readonly ackedCount: number;
+  readonly rejectedCount: number;
+  readonly remainingCount: number;
+  readonly syncedAttemptIds: readonly string[];
+  readonly rejected: readonly SyncRejectedEvent[];
+  readonly errorMessage: string | null;
+}
+
+const SYNC_EVENT_ORDER: Readonly<Record<OfflineAttemptEventType, number>> = {
+  ATTEMPT_STARTED: 0,
+  RESPONSE_SAVED: 1,
+  ATTEMPT_SUBMITTED: 2,
+};
 
 export interface OfflineStudyManager {
   clearMemoryCache(): void;
@@ -164,6 +187,13 @@ export interface OfflineStudyManager {
     readonly deviceFingerprint: string;
   }): Promise<GetAttemptResultResponse>;
   hasOfflineAttempt(attemptId: string): Promise<boolean>;
+  flushPendingAttempts(input: {
+    readonly apiClient: Pick<ExitPassApiClient, 'syncAttempts'>;
+    readonly accessToken: string;
+    readonly userId: string;
+    readonly deviceId: string;
+    readonly batchSize?: number | undefined;
+  }): Promise<OfflineSyncFlushResult>;
 }
 
 /**
@@ -179,6 +209,7 @@ export function createOfflineStudyManager(deps: OfflineStudyDeps): OfflineStudyM
   // Volatile in-memory decrypted packs only (never persisted to IndexedDB/localStorage).
   const decryptedCache = new Map<string, OfflinePackPlaintext>();
   let sessionAnchor: SessionMonotonicAnchor | null = null;
+  let activeFlushPromise: Promise<OfflineSyncFlushResult> | null = null;
 
   async function decryptInMemory(input: {
     readonly pack: StoredEncryptedPackRecord;
@@ -1083,6 +1114,149 @@ export function createOfflineStudyManager(deps: OfflineStudyDeps): OfflineStudyM
     async hasOfflineAttempt(attemptId): Promise<boolean> {
       const existing = await deps.storage.getAttempt(attemptId);
       return existing !== null;
+    },
+
+    async flushPendingAttempts(input): Promise<OfflineSyncFlushResult> {
+      if (activeFlushPromise !== null) {
+        return activeFlushPromise;
+      }
+
+      const runFlush = async (): Promise<OfflineSyncFlushResult> => {
+        const userAttempts = await deps.storage.listAttemptsByUser(input.userId);
+        const attemptById = new Map(userAttempts.map((a) => [a.attemptId, a]));
+
+        const allPending = await deps.storage.listPendingEvents();
+        const readyToFlush: StoredOfflineAttemptEventRecord[] = allPending.filter((ev) => {
+          const attempt = attemptById.get(ev.attemptId);
+          return attempt !== undefined && attempt.status !== 'IN_PROGRESS';
+        });
+
+        if (readyToFlush.length === 0) {
+          return {
+            status: 'idle',
+            ackedCount: 0,
+            rejectedCount: 0,
+            remainingCount: 0,
+            syncedAttemptIds: [],
+            rejected: [],
+            errorMessage: null,
+          };
+        }
+
+        readyToFlush.sort((a, b) => {
+          const timeDiff = Date.parse(a.clientOccurredAt) - Date.parse(b.clientOccurredAt);
+          if (timeDiff !== 0) return timeDiff;
+          return SYNC_EVENT_ORDER[a.eventType] - SYNC_EVENT_ORDER[b.eventType];
+        });
+
+        const batchSize = Math.min(200, Math.max(1, input.batchSize ?? DEFAULT_SYNC_BATCH_SIZE));
+        let ackedCount = 0;
+        let rejectedCount = 0;
+        const allRejected: SyncRejectedEvent[] = [];
+        const attemptIdByEventId = new Map(
+          readyToFlush.map((ev) => [ev.clientEventId, ev.attemptId]),
+        );
+        const rejectedAttemptIds = new Set<string>();
+        const touchedAttemptIds = new Set<string>();
+        let errorMessage: string | null = null;
+
+        for (let i = 0; i < readyToFlush.length; i += batchSize) {
+          const chunk = readyToFlush.slice(i, i + batchSize);
+          const payloadEvents: SyncAttemptEventPayload[] = chunk.map((ev) => ({
+            clientEventId: ev.clientEventId,
+            attemptId: ev.attemptId,
+            eventType: ev.eventType,
+            payload: ev.payload,
+            clientOccurredAt: ev.clientOccurredAt,
+          }));
+
+          try {
+            const response = await input.apiClient.syncAttempts(input.accessToken, {
+              deviceId: input.deviceId,
+              events: payloadEvents,
+            });
+            const syncTimeIso = new Date(nowMsFn()).toISOString();
+
+            if (response.ackedIds.length > 0) {
+              await deps.storage.markEventsSynced(response.ackedIds, syncTimeIso);
+              ackedCount += response.ackedIds.length;
+              for (const eventId of response.ackedIds) {
+                const aid = attemptIdByEventId.get(eventId);
+                if (aid !== undefined) {
+                  touchedAttemptIds.add(aid);
+                }
+              }
+            }
+
+            if (response.rejected.length > 0) {
+              await deps.storage.markEventsRejected(response.rejected, syncTimeIso);
+              rejectedCount += response.rejected.length;
+              allRejected.push(...response.rejected);
+              for (const rej of response.rejected) {
+                const aid = attemptIdByEventId.get(rej.id);
+                if (aid !== undefined) {
+                  rejectedAttemptIds.add(aid);
+                }
+              }
+            }
+          } catch (err: unknown) {
+            if (err instanceof ClientRequestError && err.requiresReauth) {
+              throw err;
+            }
+            errorMessage =
+              err instanceof ClientRequestError
+                ? err.userMessage
+                : 'Connection is slow. Your offline results will sync automatically when you are back online.';
+            break;
+          }
+        }
+
+        const remainingAfter = await deps.storage.listPendingEvents();
+        const remainingForCompleted = remainingAfter.filter((ev) => {
+          const attempt = attemptById.get(ev.attemptId);
+          return attempt !== undefined && attempt.status !== 'IN_PROGRESS';
+        });
+        const attemptsWithPending = new Set(remainingForCompleted.map((ev) => ev.attemptId));
+
+        const syncedAttemptIds: string[] = [];
+        for (const attemptId of touchedAttemptIds) {
+          if (attemptsWithPending.has(attemptId) || rejectedAttemptIds.has(attemptId)) {
+            continue;
+          }
+          const attempt = attemptById.get(attemptId);
+          if (attempt !== undefined && attempt.status !== 'IN_PROGRESS') {
+            if (attempt.syncStatus !== 'SYNCED') {
+              await deps.storage.putAttempt({
+                ...attempt,
+                syncStatus: 'SYNCED',
+              });
+            }
+            syncedAttemptIds.push(attemptId);
+          }
+        }
+
+        const status: OfflineSyncFlushResult['status'] =
+          errorMessage === null
+            ? 'completed'
+            : ackedCount > 0 || rejectedCount > 0
+              ? 'partial'
+              : 'failed';
+
+        return {
+          status,
+          ackedCount,
+          rejectedCount,
+          remainingCount: remainingForCompleted.length,
+          syncedAttemptIds,
+          rejected: allRejected,
+          errorMessage,
+        };
+      };
+
+      activeFlushPromise = runFlush().finally(() => {
+        activeFlushPromise = null;
+      });
+      return activeFlushPromise;
     },
   };
 }

@@ -30,6 +30,7 @@ import { createPrismaPaymentRepository } from './payments/payment-repository.ts'
 import { createPaymentService } from './payments/payment-service.ts';
 import { createPrismaProfileRepository } from './profile/profile-repository.ts';
 import { createProfileService } from './profile/profile-service.ts';
+import { createPrismaSyncRepository, createSyncService } from './sync/index.ts';
 
 export const PACKAGE_NAME = 'api' as const;
 
@@ -162,6 +163,11 @@ export async function startApiServer(): Promise<StartedApiServer> {
     chapaWebhookSecret: config.chapaWebhookSecret,
     logger,
   });
+  const syncRepository = createPrismaSyncRepository(prisma);
+  const syncService = createSyncService({
+    repository: syncRepository,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -178,6 +184,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     orderService,
     paymentService,
     offlinePackService,
+    syncService,
   });
 
   await app.listen({ port: config.port, host: config.host });

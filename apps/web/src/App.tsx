@@ -262,6 +262,70 @@ export function App(): React.JSX.Element {
     }
   }, [deviceFingerprint, deviceId, offlineStudy, session]);
 
+  const syncPendingOfflineAttempts = useCallback(
+    async (options?: { readonly silent?: boolean }): Promise<void> => {
+      if (session === null || !isOnline || deviceId.length === 0) {
+        return;
+      }
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setOfflineBusy(true);
+        setOfflineError(null);
+        setOfflineNotice(null);
+      }
+
+      try {
+        const result = await withTokenRefresh((token) =>
+          offlineStudy.flushPendingAttempts({
+            apiClient,
+            accessToken: token,
+            userId: session.user.id,
+            deviceId,
+          }),
+        );
+
+        if (result.ackedCount > 0 || result.syncedAttemptIds.length > 0) {
+          await loadOfflineState();
+          if (!silent) {
+            setOfflineNotice('Offline results synced to your account.');
+          }
+        } else if (!silent && result.status === 'idle') {
+          setOfflineNotice('All offline results are already synced.');
+        }
+
+        if (!silent && result.errorMessage !== null) {
+          setOfflineError(result.errorMessage);
+        } else if (!silent && result.rejectedCount > 0 && result.ackedCount === 0) {
+          setOfflineError(
+            'Some offline sessions could not be synced because your Season Pass expired more than 24 hours ago.',
+          );
+        }
+      } catch (err: unknown) {
+        if (!silent) {
+          if (err instanceof ClientRequestError) {
+            setOfflineError(err.userMessage);
+          } else {
+            setOfflineError(
+              'Connection is slow. Your offline results will sync automatically when you are back online.',
+            );
+          }
+        }
+      } finally {
+        if (!silent) {
+          setOfflineBusy(false);
+        }
+      }
+    },
+    [apiClient, deviceId, isOnline, loadOfflineState, offlineStudy, session, withTokenRefresh],
+  );
+
+  useEffect(() => {
+    if (session === null || !isOnline) {
+      return;
+    }
+    void syncPendingOfflineAttempts({ silent: true });
+  }, [isOnline, session, syncPendingOfflineAttempts]);
+
   useEffect(() => {
     if (
       session === null ||
@@ -414,8 +478,11 @@ export function App(): React.JSX.Element {
       navigate('review');
       void loadMocks();
       void loadOfflineState();
+      if (isOnline) {
+        void syncPendingOfflineAttempts({ silent: true });
+      }
     },
-    [loadMocks, loadOfflineState, navigate],
+    [isOnline, loadMocks, loadOfflineState, navigate, syncPendingOfflineAttempts],
   );
 
   const handleDownloadOfflinePack = useCallback(async (): Promise<void> => {
@@ -1056,9 +1123,29 @@ export function App(): React.JSX.Element {
               offlineSnapshot.recentAttempts.filter((a) => a.status !== 'IN_PROGRESS').length >
                 0 && (
                 <div className="mt-4 border-t border-border pt-4">
-                  <h3 className="text-[0.875rem] font-semibold text-text">
-                    Recent Offline Results
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[0.875rem] font-semibold text-text">
+                      Recent Offline Results
+                    </h3>
+                    {isOnline &&
+                      offlineSnapshot.recentAttempts.some(
+                        (a) => a.status !== 'IN_PROGRESS' && a.syncStatus === 'PENDING',
+                      ) && (
+                        <button
+                          type="button"
+                          disabled={offlineBusy}
+                          onClick={() => void syncPendingOfflineAttempts({ silent: false })}
+                          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-3 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                        >
+                          <RefreshCw
+                            className="h-4 w-4 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>{offlineBusy ? 'Syncing...' : 'Sync Offline Results'}</span>
+                        </button>
+                      )}
+                  </div>
                   <ul className="mt-2 space-y-2">
                     {offlineSnapshot.recentAttempts
                       .filter((a) => a.status !== 'IN_PROGRESS')
@@ -1073,7 +1160,7 @@ export function App(): React.JSX.Element {
                             <p className="text-muted">
                               {att.scoreCorrect ?? 0} / {att.scoreTotal ?? 0} (
                               {att.scorePercent ?? 0}%) · {att.passed ? 'Passed' : 'Failed'} · Taken
-                              offline
+                              offline · {att.syncStatus === 'SYNCED' ? 'Synced' : 'Waiting to sync'}
                             </p>
                           </div>
                           <button

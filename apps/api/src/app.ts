@@ -32,6 +32,8 @@ import { registerPaymentRoutes } from './payments/payment-routes.ts';
 import type { PaymentService } from './payments/payment-service.ts';
 import { registerProfileRoutes } from './profile/profile-routes.ts';
 import type { ProfileService } from './profile/profile-service.ts';
+import { registerSyncRoutes } from './sync/sync-routes.ts';
+import type { SyncService } from './sync/sync-service.ts';
 
 export type ApiAppInstance = FastifyInstance<Server, IncomingMessage, ServerResponse, Logger>;
 
@@ -50,6 +52,7 @@ export interface BuildAppDeps {
   readonly orderService?: OrderService | undefined;
   readonly paymentService?: PaymentService | undefined;
   readonly offlinePackService?: OfflinePackService | undefined;
+  readonly syncService?: SyncService | undefined;
 }
 
 export interface HealthResponse {
@@ -206,6 +209,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.offlinePackService !== undefined && deps.tokenService !== undefined) {
     registerOfflinePackRoutes(app, deps.offlinePackService, deps.tokenService);
+  }
+
+  if (deps.syncService !== undefined && deps.tokenService !== undefined) {
+    registerSyncRoutes(app, deps.syncService, deps.tokenService);
   }
 
   return app;

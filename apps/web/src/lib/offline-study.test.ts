@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ClientRequestError } from './api-client.ts';
 import type { OfflinePackPlaintext } from './offline-crypto.ts';
 import { createInMemoryOfflineStorage } from './offline-db.ts';
 import { createOfflineStudyManager, OfflineAccessLockedError } from './offline-study.ts';
@@ -417,4 +418,221 @@ test('clock rollback > 5 min locks new offline attempts and prompts online re-sy
       return true;
     },
   );
+});
+
+test('outbox flusher chunks completed offline attempts, preserves unsent events on partial failure (EC-11), and skips IN_PROGRESS attempts', async () => {
+  let currentNowMs = Date.parse('2026-12-12T10:00:00.000Z');
+  const fixture = buildPackFixtures(new Date(currentNowMs).toISOString());
+  const storage = createInMemoryOfflineStorage();
+  const manager = createOfflineStudyManager({
+    storage,
+    nowMs: () => currentNowMs,
+    perfNowMs: () => 1000,
+  });
+
+  await manager.downloadAndStorePack({
+    apiClient: {
+      async listOfflinePacks() {
+        return {
+          packs: [
+            {
+              packId: PACK_ID,
+              packVersion: 1,
+              sizeBytes: fixture.encryptedBlob.byteLength,
+              sha256Checksum: fixture.checksum,
+              downloadUrl: `/v1/offline/packs/${PACK_ID}/download`,
+            },
+          ],
+        };
+      },
+      async downloadOfflinePack() {
+        return fixture.encryptedBlob;
+      },
+      async issueOfflinePackLease() {
+        return fixture.lease;
+      },
+    },
+    accessToken: 'jwt-token',
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    disciplineId: DISCIPLINE_ID,
+  });
+
+  // 1. Completed attempt (4 events: START + 2 SAVEs + SUBMIT)
+  const completedSession = await manager.startOfflineAttempt({
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    disciplineId: DISCIPLINE_ID,
+    mode: 'TIMED',
+    mockExamId: 'mock-offline-1',
+  });
+  currentNowMs += 5000;
+  await manager.saveOfflineAttemptResponses({
+    attemptId: completedSession.attemptId,
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    responses: [
+      { questionId: 'q-1', selectedOptionId: 'q1-a', isFlagged: false },
+      { questionId: 'q-2', selectedOptionId: 'q2-b', isFlagged: false },
+    ],
+  });
+  currentNowMs += 5000;
+  await manager.submitOfflineAttempt({
+    attemptId: completedSession.attemptId,
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+  });
+
+  // 2. An in-progress attempt whose events must NOT be flushed yet
+  currentNowMs += 5000;
+  const inProgressSession = await manager.startOfflineAttempt({
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    disciplineId: DISCIPLINE_ID,
+    mode: 'TUTOR',
+  });
+
+  // Flush with batchSize=2: batch 1 succeeds (2 events), batch 2 fails with network error
+  const sentBatches: string[][] = [];
+  let callNum = 0;
+  const partialResult = await manager.flushPendingAttempts({
+    apiClient: {
+      async syncAttempts(_token, payload) {
+        callNum += 1;
+        sentBatches.push(payload.events.map((e) => e.clientEventId));
+        if (callNum === 2) {
+          throw new ClientRequestError('Connection is slow. Please try again.');
+        }
+        return {
+          ackedIds: payload.events.map((e) => e.clientEventId),
+          rejected: [],
+        };
+      },
+    },
+    accessToken: 'jwt-token',
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    batchSize: 2,
+  });
+
+  assert.equal(partialResult.status, 'partial');
+  assert.equal(partialResult.ackedCount, 2);
+  assert.equal(partialResult.remainingCount, 2);
+  assert.equal(sentBatches.length, 2);
+  assert.equal((await storage.getAttempt(completedSession.attemptId))?.syncStatus, 'PENDING');
+
+  // Retry flush: sends ONLY the 2 remaining events for completed attempt (not the in-progress one)
+  const retryBatches: string[][] = [];
+  const retryResult = await manager.flushPendingAttempts({
+    apiClient: {
+      async syncAttempts(_token, payload) {
+        retryBatches.push(payload.events.map((e) => e.clientEventId));
+        return {
+          ackedIds: payload.events.map((e) => e.clientEventId),
+          rejected: [],
+        };
+      },
+    },
+    accessToken: 'jwt-token',
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    batchSize: 2,
+  });
+
+  assert.equal(retryResult.status, 'completed');
+  assert.equal(retryResult.ackedCount, 2);
+  assert.equal(retryResult.remainingCount, 0);
+  assert.deepEqual(retryResult.syncedAttemptIds, [completedSession.attemptId]);
+  assert.equal(retryBatches.length, 1);
+  assert.equal((await storage.getAttempt(completedSession.attemptId))?.syncStatus, 'SYNCED');
+
+  // In-progress attempt's START event is still pending in outbox
+  const remainingPending = await storage.listPendingEvents();
+  assert.equal(remainingPending.length, 1);
+  assert.equal(remainingPending[0]?.attemptId, inProgressSession.attemptId);
+});
+
+test('outbox flusher marks permanently rejected events so they do not loop and keeps attempt PENDING', async () => {
+  let currentNowMs = Date.parse('2026-12-12T10:00:00.000Z');
+  const fixture = buildPackFixtures(new Date(currentNowMs).toISOString());
+  const storage = createInMemoryOfflineStorage();
+  const manager = createOfflineStudyManager({
+    storage,
+    nowMs: () => currentNowMs,
+    perfNowMs: () => 1000,
+  });
+
+  await manager.downloadAndStorePack({
+    apiClient: {
+      async listOfflinePacks() {
+        return {
+          packs: [
+            {
+              packId: PACK_ID,
+              packVersion: 1,
+              sizeBytes: fixture.encryptedBlob.byteLength,
+              sha256Checksum: fixture.checksum,
+              downloadUrl: `/v1/offline/packs/${PACK_ID}/download`,
+            },
+          ],
+        };
+      },
+      async downloadOfflinePack() {
+        return fixture.encryptedBlob;
+      },
+      async issueOfflinePackLease() {
+        return fixture.lease;
+      },
+    },
+    accessToken: 'jwt-token',
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    disciplineId: DISCIPLINE_ID,
+  });
+
+  const session = await manager.startOfflineAttempt({
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+    disciplineId: DISCIPLINE_ID,
+    mode: 'TIMED',
+    mockExamId: 'mock-offline-1',
+  });
+  currentNowMs += 5000;
+  await manager.submitOfflineAttempt({
+    attemptId: session.attemptId,
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+    deviceFingerprint: DEVICE_FP,
+  });
+
+  const result = await manager.flushPendingAttempts({
+    apiClient: {
+      async syncAttempts(_token, payload) {
+        return {
+          ackedIds: [],
+          rejected: payload.events.map((e) => ({
+            id: e.clientEventId,
+            reason: 'SYNC_GRACE_EXPIRED',
+          })),
+        };
+      },
+    },
+    accessToken: 'jwt-token',
+    userId: USER_ID,
+    deviceId: DEVICE_ID,
+  });
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.rejectedCount, 2);
+  assert.equal(result.ackedCount, 0);
+  assert.deepEqual(result.syncedAttemptIds, []);
+  assert.equal((await storage.listPendingEvents()).length, 0);
+  assert.equal((await storage.getAttempt(session.attemptId))?.syncStatus, 'PENDING');
 });

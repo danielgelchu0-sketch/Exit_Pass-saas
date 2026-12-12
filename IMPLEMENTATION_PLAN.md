@@ -121,7 +121,7 @@
   - **Goal:** Implement `apps/web` Dexie.js storage keeping encrypted pack blobs at rest, in-memory per-item decryption for offline Exam Mode, Practice Mode, and Topic Practice, non-blocking `"Studying Offline"` badge, and monotonic elapsed-time vs `last_known_server_utc` clock-rollback lock (> 5 min rollback or > 7 day lease).
   - **Satisfies:** `FR-015`, `EC-04`, `docs/03 §4`
   - **Acceptance Criteria:** Inspecting IndexedDB shows ciphertext blobs only (no plaintext answer keys); paid user can run offline timed mocks, topic practice, and `Correct`/`Wrong` review; rolling clock back locks new offline attempts and prompts online re-sync in plain English.
-- [ ] **P5-04 Idempotent Offline Attempt Sync**
+- [x] **P5-04 Idempotent Offline Attempt Sync**
   - **Goal:** Implement `POST /v1/sync/attempts` and client Dexie outbox flusher syncing completed offline attempts/responses idempotently by `(device_id, client_event_id)`, honoring a 24h post-expiry sync grace window, and flagging synced attempts `UNVERIFIED_OFFLINE`.
   - **Satisfies:** `FR-016`, `EC-05`, `EC-11`
   - **Acceptance Criteria:** Replayed/duplicate/out-of-order sync batches produce zero duplicate rows; offline attempts appear in history/readiness tagged `UNVERIFIED_OFFLINE`.
