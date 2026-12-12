@@ -113,7 +113,7 @@
   - **Goal:** Configure `vite-plugin-pwa` (Workbox) app-shell caching so the PWA loads offline and prompts for updates without ever reloading during an active `IN_PROGRESS` exam.
   - **Satisfies:** `FR-026`, `NFR-001`, `NFR-002`
   - **Acceptance Criteria:** SW waiting state never interrupts or reloads an active exam; prompts only outside active attempts.
-- [ ] **P5-02 Paid-Only Encrypted Offline Pack API & Builder**
+- [x] **P5-02 Paid-Only Encrypted Offline Pack API & Builder**
   - **Goal:** Implement `GET /v1/offline/packs` and `POST /v1/offline/packs/:packId/lease` (strictly gated to `ACTIVE` entitlements; `403 ENTITLEMENT_REQUIRED` for free tier) delivering versioned discipline packs encrypted with AES-GCM-256 and a short-lived (max 7-day, capped at `Entitlement.valid_until`) device-bound session key.
   - **Satisfies:** `FR-014`, `NFR-004`, `BR-004`
   - **Acceptance Criteria:** Free-tier requests return `403`; paid user receives encrypted pack payload + checksum + bounded key lease; pack contains zero plaintext answers at rest.

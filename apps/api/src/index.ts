@@ -10,13 +10,19 @@ import { createMockSmsGateway } from './auth/sms-gateway.ts';
 import { createTokenService } from './auth/token-service.ts';
 import { createPrismaCatalogRepository } from './catalog/catalog-repository.ts';
 import { createCatalogService } from './catalog/catalog-service.ts';
-import { loadApiConfig } from './config.ts';
+import { loadApiConfig, DEV_ONLY_OFFLINE_PACK_MASTER_KEY } from './config.ts';
 import { createDatabaseHealthCheck, createPrismaClient } from './db.ts';
 import { createPrismaEntitlementRepository } from './entitlements/entitlement-repository.ts';
 import { createEntitlementService } from './entitlements/entitlement-service.ts';
 import { createPrismaExamRepository } from './exams/exam-repository.ts';
 import { createExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
+import {
+  createLocalFilesystemOfflinePackObjectStore,
+  createOfflinePackService,
+  createPrismaOfflinePackRepository,
+  createS3OfflinePackObjectStore,
+} from './offline-packs/index.ts';
 import { createPrismaOrderRepository } from './orders/order-repository.ts';
 import { createOrderService } from './orders/order-service.ts';
 import { createChapaHttpGateway, createMockChapaGateway } from './payments/chapa-gateway.ts';
@@ -103,6 +109,42 @@ export async function startApiServer(): Promise<StartedApiServer> {
   if (config.nodeEnv === 'production' && config.chapaWebhookSecret === undefined) {
     throw new Error('CHAPA_WEBHOOK_SECRET is required in production');
   }
+  if (config.nodeEnv === 'production' && config.offlinePackMasterKey === undefined) {
+    throw new Error('OFFLINE_PACK_MASTER_KEY is required in production');
+  }
+  const offlinePackMasterKey = config.offlinePackMasterKey ?? DEV_ONLY_OFFLINE_PACK_MASTER_KEY;
+  const offlinePackObjectStore =
+    config.offlinePackStorageMode === 's3'
+      ? (() => {
+          if (
+            config.s3Endpoint === undefined ||
+            config.s3Region === undefined ||
+            config.s3Bucket === undefined ||
+            config.s3AccessKeyId === undefined ||
+            config.s3SecretAccessKey === undefined
+          ) {
+            throw new Error(
+              'S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when OFFLINE_PACK_STORAGE_MODE=s3',
+            );
+          }
+          return createS3OfflinePackObjectStore({
+            endpoint: config.s3Endpoint,
+            region: config.s3Region,
+            bucket: config.s3Bucket,
+            accessKeyId: config.s3AccessKeyId,
+            secretAccessKey: config.s3SecretAccessKey,
+          });
+        })()
+      : createLocalFilesystemOfflinePackObjectStore({
+          baseDir: config.offlinePackStorageDir,
+        });
+  const offlinePackRepository = createPrismaOfflinePackRepository(prisma);
+  const offlinePackService = createOfflinePackService({
+    repository: offlinePackRepository,
+    objectStore: offlinePackObjectStore,
+    masterKey: offlinePackMasterKey,
+    logger,
+  });
   const chapaGateway =
     config.chapaSecretKey !== undefined
       ? createChapaHttpGateway({
@@ -135,6 +177,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     entitlementService,
     orderService,
     paymentService,
+    offlinePackService,
   });
 
   await app.listen({ port: config.port, host: config.host });

@@ -11,6 +11,18 @@ import {
   DEFAULT_CHAPA_API_BASE_URL,
   DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS,
 } from '@exit-pass/api/payments';
+import {
+  createLocalFilesystemOfflinePackObjectStore,
+  createOfflinePackService,
+  createPrismaOfflinePackRepository,
+  createS3OfflinePackObjectStore,
+  type OfflinePackService,
+} from '@exit-pass/api/offline-packs';
+import {
+  createOfflinePackBuildJobHandler,
+  OFFLINE_PACK_BUILD_QUEUE,
+  type OfflinePackBuildBossJob,
+} from './offline-packs/build-job.ts';
 import { createPrismaReconciliationRepository } from './reconciliation/reconciliation-repository.ts';
 import {
   createPaymentReconciliationService,
@@ -21,7 +33,12 @@ import {
 
 export const PACKAGE_NAME = 'worker' as const;
 
+export const DEV_ONLY_WORKER_OFFLINE_PACK_MASTER_KEY =
+  'dev_only_offline_pack_master_key_not_for_production';
+export const DEFAULT_WORKER_OFFLINE_PACK_STORAGE_DIR = '.data/offline-packs';
+
 export type WorkerNodeEnv = 'development' | 'test' | 'production';
+export type WorkerOfflinePackStorageMode = 'local' | 's3';
 
 export interface WorkerConfig {
   readonly databaseUrl: string;
@@ -30,6 +47,14 @@ export interface WorkerConfig {
   readonly chapaBaseUrl: string;
   readonly chapaSecretKey: string | undefined;
   readonly chapaTimeoutMs: number;
+  readonly offlinePackMasterKey: string | undefined;
+  readonly offlinePackStorageMode: WorkerOfflinePackStorageMode;
+  readonly offlinePackStorageDir: string;
+  readonly s3Endpoint: string | undefined;
+  readonly s3Region: string | undefined;
+  readonly s3Bucket: string | undefined;
+  readonly s3AccessKeyId: string | undefined;
+  readonly s3SecretAccessKey: string | undefined;
 }
 
 export interface WorkerLogger {
@@ -47,12 +72,16 @@ export interface WorkerBoss {
     options?: { readonly policy?: 'singleton' | 'standard' },
   ): Promise<void>;
   schedule(name: string, cron: string, data?: object | null): Promise<void>;
-  work(name: string, handler: () => Promise<unknown>): Promise<string>;
+  work(
+    name: string,
+    handler: (jobs?: readonly OfflinePackBuildBossJob[]) => Promise<unknown>,
+  ): Promise<string>;
 }
 
 export interface WorkerHandle {
   readonly boss: WorkerBoss;
   readonly reconciliationService: PaymentReconciliationService;
+  readonly offlinePackService?: OfflinePackService | undefined;
   stop(): Promise<void>;
 }
 
@@ -61,6 +90,7 @@ export interface StartWorkerOptions {
   readonly createBoss?: (connectionString: string) => WorkerBoss;
   readonly logger?: WorkerLogger;
   readonly reconciliationService?: PaymentReconciliationService;
+  readonly offlinePackService?: OfflinePackService;
 }
 
 const VALID_NODE_ENVS = new Set(['development', 'test', 'production']);
@@ -106,6 +136,36 @@ function parseChapaTimeoutMs(raw: string | undefined): number {
   return value;
 }
 
+function parseOptionalString(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseOfflinePackStorageMode(raw: string | undefined): WorkerOfflinePackStorageMode {
+  const value = raw?.trim().toLowerCase() || 'local';
+  if (value !== 'local' && value !== 's3') {
+    throw new Error(`Invalid OFFLINE_PACK_STORAGE_MODE: "${raw}"`);
+  }
+  return value;
+}
+
+function parseOptionalHttpUrl(raw: string | undefined, varName: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${varName}: "${raw}"`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`${varName} must use http:// or https://: "${raw}"`);
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
 export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerConfig {
   const rawDbUrl = env['DATABASE_URL']?.trim();
   if (rawDbUrl === undefined || rawDbUrl.length === 0) {
@@ -144,6 +204,15 @@ export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
     chapaSecretKey:
       rawSecretKey !== undefined && rawSecretKey.length > 0 ? rawSecretKey : undefined,
     chapaTimeoutMs: parseChapaTimeoutMs(env['CHAPA_TIMEOUT_MS']),
+    offlinePackMasterKey: parseOptionalString(env['OFFLINE_PACK_MASTER_KEY']),
+    offlinePackStorageMode: parseOfflinePackStorageMode(env['OFFLINE_PACK_STORAGE_MODE']),
+    offlinePackStorageDir:
+      env['OFFLINE_PACK_STORAGE_DIR']?.trim() || DEFAULT_WORKER_OFFLINE_PACK_STORAGE_DIR,
+    s3Endpoint: parseOptionalHttpUrl(env['S3_ENDPOINT'], 'S3_ENDPOINT'),
+    s3Region: parseOptionalString(env['S3_REGION']),
+    s3Bucket: parseOptionalString(env['S3_BUCKET']),
+    s3AccessKeyId: parseOptionalString(env['S3_ACCESS_KEY_ID']),
+    s3SecretAccessKey: parseOptionalString(env['S3_SECRET_ACCESS_KEY']),
   };
 }
 
@@ -156,10 +225,14 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
 
   let prisma: ReturnType<typeof createPrismaClient> | undefined;
   let reconciliationService = options.reconciliationService;
+  let offlinePackService = options.offlinePackService;
 
   if (reconciliationService === undefined) {
     if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
       throw new Error('CHAPA_SECRET_KEY is required in production');
+    }
+    if (config.nodeEnv === 'production' && config.offlinePackMasterKey === undefined) {
+      throw new Error('OFFLINE_PACK_MASTER_KEY is required in production');
     }
 
     prisma = createPrismaClient(config.databaseUrl);
@@ -188,6 +261,40 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
       paymentService,
       logger: pinoLogger,
     });
+
+    if (offlinePackService === undefined) {
+      const objectStore =
+        config.offlinePackStorageMode === 's3'
+          ? (() => {
+              if (
+                config.s3Endpoint === undefined ||
+                config.s3Region === undefined ||
+                config.s3Bucket === undefined ||
+                config.s3AccessKeyId === undefined ||
+                config.s3SecretAccessKey === undefined
+              ) {
+                throw new Error(
+                  'S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, and S3_SECRET_ACCESS_KEY are required when OFFLINE_PACK_STORAGE_MODE=s3',
+                );
+              }
+              return createS3OfflinePackObjectStore({
+                endpoint: config.s3Endpoint,
+                region: config.s3Region,
+                bucket: config.s3Bucket,
+                accessKeyId: config.s3AccessKeyId,
+                secretAccessKey: config.s3SecretAccessKey,
+              });
+            })()
+          : createLocalFilesystemOfflinePackObjectStore({
+              baseDir: config.offlinePackStorageDir,
+            });
+      offlinePackService = createOfflinePackService({
+        repository: createPrismaOfflinePackRepository(prisma),
+        objectStore,
+        masterKey: config.offlinePackMasterKey ?? DEV_ONLY_WORKER_OFFLINE_PACK_MASTER_KEY,
+        logger: pinoLogger,
+      });
+    }
   }
 
   const boss: WorkerBoss = options.createBoss
@@ -206,6 +313,13 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
     await boss.createQueue(PAYMENT_RECONCILIATION_QUEUE, { policy: 'singleton' });
     await boss.work(PAYMENT_RECONCILIATION_QUEUE, async () => reconciliationService.runOnce());
     await boss.schedule(PAYMENT_RECONCILIATION_QUEUE, PAYMENT_RECONCILIATION_CRON);
+    if (offlinePackService !== undefined) {
+      await boss.createQueue(OFFLINE_PACK_BUILD_QUEUE, { policy: 'standard' });
+      await boss.work(
+        OFFLINE_PACK_BUILD_QUEUE,
+        createOfflinePackBuildJobHandler({ offlinePackService, logger }),
+      );
+    }
   } catch (err: unknown) {
     await prisma?.$disconnect();
     throw err;
@@ -216,12 +330,14 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
     logLevel: config.logLevel,
     reconciliationQueue: PAYMENT_RECONCILIATION_QUEUE,
     reconciliationCron: PAYMENT_RECONCILIATION_CRON,
+    offlinePackBuildQueue: offlinePackService !== undefined ? OFFLINE_PACK_BUILD_QUEUE : undefined,
   });
 
   let stopped = false;
   return {
     boss,
     reconciliationService,
+    offlinePackService,
     stop: async (): Promise<void> => {
       if (stopped) return;
       stopped = true;

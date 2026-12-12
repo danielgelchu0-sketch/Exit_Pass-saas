@@ -9,7 +9,8 @@
     ".": "./src/index.ts",
     "./db": "./src/db.ts",
     "./observability/logger": "./src/observability/logger.ts",
-    "./payments": "./src/payments/index.ts"
+    "./payments": "./src/payments/index.ts",
+    "./offline-packs": "./src/offline-packs/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

@@ -149,4 +149,44 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
       }),
     /CHAPA_TIMEOUT_MS out of range/,
   );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        OFFLINE_PACK_STORAGE_MODE: 'gcs',
+      }),
+    /Invalid OFFLINE_PACK_STORAGE_MODE/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        S3_ENDPOINT: 'ftp://minio:9000',
+      }),
+    /S3_ENDPOINT must use http/,
+  );
+});
+
+test('loadApiConfig parses offline pack storage defaults and explicit S3 options', () => {
+  const defaultCfg = loadApiConfig({
+    DATABASE_URL: 'postgresql://localhost:5432/db',
+  });
+  assert.equal(defaultCfg.offlinePackStorageMode, 'local');
+  assert.equal(defaultCfg.offlinePackStorageDir, '.data/offline-packs');
+  assert.equal(defaultCfg.offlinePackMasterKey, undefined);
+
+  const s3Cfg = loadApiConfig({
+    DATABASE_URL: 'postgresql://localhost:5432/db',
+    OFFLINE_PACK_MASTER_KEY: 'prod-master-key-32-bytes',
+    OFFLINE_PACK_STORAGE_MODE: 's3',
+    S3_ENDPOINT: 'http://localhost:9000/',
+    S3_REGION: 'us-east-1',
+    S3_BUCKET: 'exitpass-local',
+    S3_ACCESS_KEY_ID: 'key',
+    S3_SECRET_ACCESS_KEY: 'secret',
+  });
+  assert.equal(s3Cfg.offlinePackMasterKey, 'prod-master-key-32-bytes');
+  assert.equal(s3Cfg.offlinePackStorageMode, 's3');
+  assert.equal(s3Cfg.s3Endpoint, 'http://localhost:9000');
+  assert.equal(s3Cfg.s3Bucket, 'exitpass-local');
 });

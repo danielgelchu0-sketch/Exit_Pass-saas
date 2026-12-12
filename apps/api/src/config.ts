@@ -1,9 +1,13 @@
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
 export type SmsProvider = 'mock';
+export type OfflinePackStorageMode = 'local' | 's3';
 
 const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
 const DEV_ONLY_JWT_SECRET = 'dev_only_jwt_secret_not_for_production';
+export const DEV_ONLY_OFFLINE_PACK_MASTER_KEY =
+  'dev_only_offline_pack_master_key_not_for_production';
+export const DEFAULT_OFFLINE_PACK_STORAGE_DIR = '.data/offline-packs';
 export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
 export const DEFAULT_CHAPA_BASE_URL = 'https://api.chapa.co/v1';
@@ -28,6 +32,14 @@ export interface ApiConfig {
   readonly chapaSecretKey: string | undefined;
   readonly chapaWebhookSecret: string | undefined;
   readonly chapaTimeoutMs: number;
+  readonly offlinePackMasterKey: string | undefined;
+  readonly offlinePackStorageMode: OfflinePackStorageMode;
+  readonly offlinePackStorageDir: string;
+  readonly s3Endpoint: string | undefined;
+  readonly s3Region: string | undefined;
+  readonly s3Bucket: string | undefined;
+  readonly s3AccessKeyId: string | undefined;
+  readonly s3SecretAccessKey: string | undefined;
 }
 
 const VALID_NODE_ENVS: ReadonlySet<string> = new Set(['development', 'test', 'production']);
@@ -179,6 +191,31 @@ function parseOptionalSecret(raw: string | undefined): string | undefined {
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined;
 }
 
+function parseOfflinePackStorageMode(raw: string | undefined): OfflinePackStorageMode {
+  const value = raw?.trim().toLowerCase() || 'local';
+  if (value !== 'local' && value !== 's3') {
+    throw new Error(`Invalid OFFLINE_PACK_STORAGE_MODE: "${raw}"`);
+  }
+  return value;
+}
+
+function parseOptionalHttpUrl(raw: string | undefined, varName: string): string | undefined {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid ${varName}: "${raw}"`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`${varName} must use http:// or https://: "${raw}"`);
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const rawEnv = env['NODE_ENV']?.trim() || 'development';
   if (!VALID_NODE_ENVS.has(rawEnv)) {
@@ -239,5 +276,14 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       1000,
       30_000,
     ),
+    offlinePackMasterKey: parseOptionalSecret(env['OFFLINE_PACK_MASTER_KEY']),
+    offlinePackStorageMode: parseOfflinePackStorageMode(env['OFFLINE_PACK_STORAGE_MODE']),
+    offlinePackStorageDir:
+      env['OFFLINE_PACK_STORAGE_DIR']?.trim() || DEFAULT_OFFLINE_PACK_STORAGE_DIR,
+    s3Endpoint: parseOptionalHttpUrl(env['S3_ENDPOINT'], 'S3_ENDPOINT'),
+    s3Region: parseOptionalSecret(env['S3_REGION']),
+    s3Bucket: parseOptionalSecret(env['S3_BUCKET']),
+    s3AccessKeyId: parseOptionalSecret(env['S3_ACCESS_KEY_ID']),
+    s3SecretAccessKey: parseOptionalSecret(env['S3_SECRET_ACCESS_KEY']),
   };
 }

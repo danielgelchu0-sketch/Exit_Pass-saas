@@ -26,6 +26,8 @@ import type { ExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
 import { registerOrderRoutes } from './orders/order-routes.ts';
 import type { OrderService } from './orders/order-service.ts';
+import { registerOfflinePackRoutes } from './offline-packs/pack-routes.ts';
+import type { OfflinePackService } from './offline-packs/pack-service.ts';
 import { registerPaymentRoutes } from './payments/payment-routes.ts';
 import type { PaymentService } from './payments/payment-service.ts';
 import { registerProfileRoutes } from './profile/profile-routes.ts';
@@ -47,6 +49,7 @@ export interface BuildAppDeps {
   readonly entitlementService?: EntitlementService | undefined;
   readonly orderService?: OrderService | undefined;
   readonly paymentService?: PaymentService | undefined;
+  readonly offlinePackService?: OfflinePackService | undefined;
 }
 
 export interface HealthResponse {
@@ -199,6 +202,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.paymentService !== undefined) {
     await registerPaymentRoutes(app, deps.paymentService, deps.tokenService);
+  }
+
+  if (deps.offlinePackService !== undefined && deps.tokenService !== undefined) {
+    registerOfflinePackRoutes(app, deps.offlinePackService, deps.tokenService);
   }
 
   return app;
