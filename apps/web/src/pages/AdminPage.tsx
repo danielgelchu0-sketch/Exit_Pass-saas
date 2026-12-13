@@ -12,12 +12,14 @@ import {
   Layers,
   PackageCheck,
   Plus,
+  Receipt,
   RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { AdminOrdersPanel } from '../components/AdminOrdersPanel.tsx';
 import { MathContent } from '../components/MathContent.tsx';
 import {
   ClientRequestError,
@@ -48,7 +50,8 @@ import {
   type QuestionOptionDraft,
 } from '../lib/admin-helpers.ts';
 
-type AdminTab = 'disciplines' | 'blueprints' | 'questions' | 'mocks' | 'sittings' | 'pricing';
+type AdminTab =
+  'disciplines' | 'blueprints' | 'questions' | 'mocks' | 'sittings' | 'pricing' | 'orders';
 
 export interface AdminPageProps {
   readonly apiClient: ExitPassApiClient;
@@ -855,6 +858,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
               { id: 'mocks', label: 'Mock Exams', Icon: ClipboardList },
               { id: 'sittings', label: 'Exam Sittings', Icon: Calendar },
               { id: 'pricing', label: 'ETB Pricing', Icon: Coins },
+              { id: 'orders', label: 'Orders & Chapa', Icon: Receipt },
             ] as const
           ).map(({ id, label, Icon }) => (
             <button
@@ -898,6 +902,15 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
           </div>
         )}
       </section>
+
+      {tab === 'orders' && (
+        <AdminOrdersPanel
+          apiClient={props.apiClient}
+          withTokenRefresh={props.withTokenRefresh}
+          onError={setError}
+          onNotice={setNotice}
+        />
+      )}
 
       {tab === 'disciplines' && (
         <div className="space-y-6">

@@ -4,6 +4,7 @@ import {
   addisInputValueToIsoOffset,
   createDefaultOptionDrafts,
   formatAddisWithGeez,
+  formatAdminReverifyNotice,
   isAdminRole,
   parseBulkQuestionImportJson,
   parseEtbPriceDraft,
@@ -130,4 +131,28 @@ test('validateQuestionDraft and parseBulkQuestionImportJson validate question me
   assert.throws(() => parseBulkQuestionImportJson(''));
   assert.throws(() => parseBulkQuestionImportJson('{bad json'));
   assert.throws(() => parseBulkQuestionImportJson('{"questions":[]}'));
+});
+
+test('formatAdminReverifyNotice formats outcomes into clear operator messages', () => {
+  assert.ok(
+    formatAdminReverifyNotice({
+      orderStatus: 'PAID',
+      outcome: 'activated',
+      txRef: 'EXITPASS-123-1',
+    }).includes('Season Pass is now ACTIVE'),
+  );
+  assert.ok(
+    formatAdminReverifyNotice({
+      orderStatus: 'DISPUTED',
+      outcome: 'disputed',
+      txRef: 'EXITPASS-123-1',
+    }).includes('DISPUTED'),
+  );
+  assert.ok(
+    formatAdminReverifyNotice({
+      orderStatus: 'PAID',
+      outcome: 'already_settled',
+      txRef: 'EXITPASS-123-1',
+    }).includes('already settled'),
+  );
 });

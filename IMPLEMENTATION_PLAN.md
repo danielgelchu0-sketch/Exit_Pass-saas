@@ -155,7 +155,7 @@
   - **Goal:** Build straightforward Admin UI + endpoints (`/v1/admin/questions*`, `/v1/admin/mocks*`, bulk JSON import) allowing the solo owner to create, edit, preview KaTeX, assign custom metadata fields, and directly publish questions and mock exams (`DRAFT` → `PUBLISHED`).
   - **Satisfies:** `FR-024`
   - **Acceptance Criteria:** Owner can create/import questions, preview rendered math, and publish mocks directly to learners and offline packs.
-- [ ] **P7-03 Order Lookup & Manual Chapa Re-Verify**
+- [x] **P7-03 Order Lookup & Manual Chapa Re-Verify**
   - **Goal:** Build Admin Orders screen (`GET /v1/admin/orders`, `GET /v1/admin/orders/:orderId`, `POST /v1/admin/orders/:orderId/reverify`) to inspect `PaymentEvent`s and manually trigger Chapa verification for stuck student payments.
   - **Satisfies:** `FR-023`
   - **Acceptance Criteria:** Owner can look up a student's order by phone/`tx_ref` and re-verify against Chapa idempotently.

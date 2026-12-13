@@ -595,6 +595,120 @@ export interface AdminBuildOfflinePackResponse {
   readonly disciplineId: string;
 }
 
+export interface AdminOrderSummaryItem {
+  readonly orderId: string;
+  readonly userId: string;
+  readonly customerDisplayName: string | null;
+  readonly customerPhone: string | null;
+  readonly productId: string;
+  readonly productCode: string;
+  readonly productName: string;
+  readonly status: OrderStatus;
+  readonly totalAmountMinor: number;
+  readonly taxAmountMinor: number;
+  readonly currency: string;
+  readonly latestTxRef: string | null;
+  readonly latestPaymentStatus: PaymentStatus | null;
+  readonly paymentCount: number;
+  readonly eventCount: number;
+  readonly entitlementStatus: EntitlementStatus | null;
+  readonly paidAt: string | null;
+  readonly expiresAt: string;
+  readonly createdAt: string;
+}
+
+export interface AdminOrderPaymentItem {
+  readonly id: string;
+  readonly orderId: string;
+  readonly provider: 'CHAPA';
+  readonly txRef: string;
+  readonly providerRef: string | null;
+  readonly checkoutUrl: string | null;
+  readonly currency: string;
+  readonly expectedAmountMinor: number;
+  readonly verifiedAmountMinor: number | null;
+  readonly paymentChannel: string | null;
+  readonly status: PaymentStatus;
+  readonly verifiedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface AdminPaymentEventItem {
+  readonly id: string;
+  readonly paymentId: string | null;
+  readonly txRef: string | null;
+  readonly eventType: string;
+  readonly rawHeadersJson: unknown;
+  readonly rawBodyText: string;
+  readonly signatureValid: boolean;
+  readonly processedAt: string | null;
+  readonly processingError: string | null;
+  readonly receivedAt: string;
+}
+
+export interface AdminOrderEntitlementItem {
+  readonly id: string;
+  readonly userId: string;
+  readonly examSittingId: string;
+  readonly examSittingCode: string;
+  readonly examSittingLabel: string;
+  readonly sourceType: EntitlementSourceType;
+  readonly sourceOrderId: string | null;
+  readonly status: EntitlementStatus;
+  readonly validFrom: string;
+  readonly validUntil: string;
+  readonly revokedReason: string | null;
+  readonly createdAt: string;
+}
+
+export interface AdminOrderRefundItem {
+  readonly id: string;
+  readonly orderId: string;
+  readonly refundAmountMinor: number;
+  readonly currency: string;
+  readonly reason: string;
+  readonly providerRefundRef: string | null;
+  readonly status: string;
+  readonly completedAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface AdminOrderDetailResponse {
+  readonly order: {
+    readonly id: string;
+    readonly userId: string;
+    readonly customerDisplayName: string | null;
+    readonly customerPhone: string | null;
+    readonly productId: string;
+    readonly productCode: string;
+    readonly productName: string;
+    readonly priceVersionId: string;
+    readonly quantity: number;
+    readonly currency: string;
+    readonly totalAmountMinor: number;
+    readonly taxAmountMinor: number;
+    readonly status: OrderStatus;
+    readonly idempotencyKey: string | null;
+    readonly paidAt: string | null;
+    readonly expiresAt: string;
+    readonly createdAt: string;
+    readonly updatedAt: string;
+  };
+  readonly payments: readonly AdminOrderPaymentItem[];
+  readonly paymentEvents: readonly AdminPaymentEventItem[];
+  readonly entitlements: readonly AdminOrderEntitlementItem[];
+  readonly refunds: readonly AdminOrderRefundItem[];
+}
+
+export interface AdminOrderReverifyResponse {
+  readonly orderStatus: OrderStatus;
+  readonly paymentStatus: PaymentStatus | null;
+  readonly verifiedAt: string | null;
+  readonly outcome: string;
+  readonly txRef: string | null;
+}
+
 export type ErrorContext =
   | 'otp-request'
   | 'otp-verify'
@@ -952,6 +1066,16 @@ export interface ExitPassApiClient {
     accessToken: string,
     disciplineId: string,
   ): Promise<AdminBuildOfflinePackResponse>;
+  adminListOrders(
+    accessToken: string,
+    filters?: {
+      readonly q?: string | undefined;
+      readonly status?: OrderStatus | undefined;
+      readonly limit?: number | undefined;
+    },
+  ): Promise<readonly AdminOrderSummaryItem[]>;
+  adminGetOrderDetail(accessToken: string, orderId: string): Promise<AdminOrderDetailResponse>;
+  adminReverifyOrder(accessToken: string, orderId: string): Promise<AdminOrderReverifyResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -1735,6 +1859,60 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
           body: JSON.stringify({ disciplineId }),
+        },
+        'admin',
+      );
+    },
+
+    async adminListOrders(
+      accessToken: string,
+      filters?: {
+        readonly q?: string | undefined;
+        readonly status?: OrderStatus | undefined;
+        readonly limit?: number | undefined;
+      },
+    ): Promise<readonly AdminOrderSummaryItem[]> {
+      const params = new URLSearchParams();
+      if (filters?.q !== undefined && filters.q.trim().length > 0) {
+        params.set('q', filters.q.trim());
+      }
+      if (filters?.status !== undefined) {
+        params.set('status', filters.status);
+      }
+      if (filters?.limit !== undefined) {
+        params.set('limit', String(filters.limit));
+      }
+      const qs = params.toString();
+      const suffix = qs.length > 0 ? `?${qs}` : '';
+      const data = await requestJson<{ readonly orders: readonly AdminOrderSummaryItem[] }>(
+        `/v1/admin/orders${suffix}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.orders;
+    },
+
+    async adminGetOrderDetail(
+      accessToken: string,
+      orderId: string,
+    ): Promise<AdminOrderDetailResponse> {
+      return requestJson<AdminOrderDetailResponse>(
+        `/v1/admin/orders/${encodeURIComponent(orderId)}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+    },
+
+    async adminReverifyOrder(
+      accessToken: string,
+      orderId: string,
+    ): Promise<AdminOrderReverifyResponse> {
+      return requestJson<AdminOrderReverifyResponse>(
+        `/v1/admin/orders/${encodeURIComponent(orderId)}/reverify`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({}),
         },
         'admin',
       );

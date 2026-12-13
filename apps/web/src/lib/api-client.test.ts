@@ -639,3 +639,122 @@ test('createApiClient fetches readiness summary and maps 404 blueprint-missing e
       !err.userMessage.includes('NOT_FOUND'),
   );
 });
+
+test('createApiClient calls admin orders list, detail, and reverify endpoints', async () => {
+  const requests: Array<{ url: string; method: string; auth: string | null }> = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const headers = new Headers(init?.headers);
+    requests.push({
+      url,
+      method: init?.method ?? 'GET',
+      auth: headers.get('Authorization'),
+    });
+
+    if (url.includes('/v1/admin/orders?')) {
+      return new Response(
+        JSON.stringify({
+          orders: [
+            {
+              orderId: 'ord-1',
+              userId: 'usr-1',
+              customerDisplayName: 'Abebe',
+              customerPhone: '+2519****4567',
+              productId: 'prod-1',
+              productCode: 'SP_CS',
+              productName: 'CS Season Pass',
+              status: 'PENDING',
+              totalAmountMinor: 29900,
+              taxAmountMinor: 3900,
+              currency: 'ETB',
+              latestTxRef: 'EXITPASS-ORD1-1',
+              latestPaymentStatus: 'INITIATED',
+              paymentCount: 1,
+              eventCount: 1,
+              entitlementStatus: null,
+              paidAt: null,
+              expiresAt: '2026-12-14T10:00:00.000Z',
+              createdAt: '2026-12-13T10:00:00.000Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/admin/orders/ord-1/reverify')) {
+      return new Response(
+        JSON.stringify({
+          orderStatus: 'PAID',
+          paymentStatus: 'VERIFIED_PAID',
+          verifiedAt: '2026-12-13T12:00:00.000Z',
+          outcome: 'activated',
+          txRef: 'EXITPASS-ORD1-1',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.endsWith('/v1/admin/orders/ord-1')) {
+      return new Response(
+        JSON.stringify({
+          order: {
+            id: 'ord-1',
+            userId: 'usr-1',
+            customerDisplayName: 'Abebe',
+            customerPhone: '+2519****4567',
+            productId: 'prod-1',
+            productCode: 'SP_CS',
+            productName: 'CS Season Pass',
+            priceVersionId: 'pv-1',
+            quantity: 1,
+            currency: 'ETB',
+            totalAmountMinor: 29900,
+            taxAmountMinor: 3900,
+            status: 'PENDING',
+            idempotencyKey: 'idem-1',
+            paidAt: null,
+            expiresAt: '2026-12-14T10:00:00.000Z',
+            createdAt: '2026-12-13T10:00:00.000Z',
+            updatedAt: '2026-12-13T10:00:00.000Z',
+          },
+          payments: [],
+          paymentEvents: [],
+          entitlements: [],
+          refunds: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({ error: { code: 'GATEWAY_TIMEOUT', message: 'Timeout' } }),
+      {
+        status: 504,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+  };
+
+  const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
+  const list = await client.adminListOrders('admin-jwt', {
+    q: '0911234567',
+    status: 'PENDING',
+    limit: 25,
+  });
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.latestTxRef, 'EXITPASS-ORD1-1');
+  assert.equal(
+    requests[0]?.url,
+    'https://api.example.test/v1/admin/orders?q=0911234567&status=PENDING&limit=25',
+  );
+  assert.equal(requests[0]?.auth, 'Bearer admin-jwt');
+
+  const detail = await client.adminGetOrderDetail('admin-jwt', 'ord-1');
+  assert.equal(detail.order.id, 'ord-1');
+
+  const reverify = await client.adminReverifyOrder('admin-jwt', 'ord-1');
+  assert.equal(reverify.orderStatus, 'PAID');
+  assert.equal(reverify.paymentStatus, 'VERIFIED_PAID');
+  assert.equal(reverify.outcome, 'activated');
+});

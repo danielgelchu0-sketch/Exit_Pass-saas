@@ -13,6 +13,8 @@ import { registerAdminCatalogRoutes } from './admin/admin-catalog-routes.ts';
 import type { AdminCatalogService } from './admin/admin-catalog-service.ts';
 import { registerAdminContentRoutes } from './admin/admin-content-routes.ts';
 import type { AdminContentService } from './admin/admin-content-service.ts';
+import { registerAdminOrderRoutes } from './admin/admin-order-routes.ts';
+import type { AdminOrderService } from './admin/admin-order-service.ts';
 import type { QuestionService } from './content/question-service.ts';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
@@ -64,6 +66,7 @@ export interface BuildAppDeps {
   readonly adminCatalogService?: AdminCatalogService | undefined;
   readonly questionService?: QuestionService | undefined;
   readonly adminContentService?: AdminContentService | undefined;
+  readonly adminOrderService?: AdminOrderService | undefined;
 }
 
 export interface HealthResponse {
@@ -243,6 +246,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
       adminContentService: deps.adminContentService,
       tokenService: deps.tokenService,
     });
+  }
+
+  if (deps.adminOrderService !== undefined && deps.tokenService !== undefined) {
+    registerAdminOrderRoutes(app, deps.adminOrderService, deps.tokenService);
   }
 
   return app;

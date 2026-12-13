@@ -6,7 +6,7 @@ import {
   minorToEtbString,
   splitVatInclusiveMinor,
 } from '@exit-pass/shared';
-import type { AdminBulkImportQuestionItem, LicenceStatus } from './api-client.ts';
+import type { AdminBulkImportQuestionItem, LicenceStatus, OrderStatus } from './api-client.ts';
 
 const ADDIS_OFFSET_MS = 3 * 60 * 60 * 1000;
 const LOCAL_DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/;
@@ -263,6 +263,36 @@ export function parseBulkQuestionImportJson(
     }
     return item as AdminBulkImportQuestionItem;
   });
+}
+
+/** Format an admin re-verify outcome into a concise operator status message. */
+export function formatAdminReverifyNotice(result: {
+  readonly orderStatus: OrderStatus;
+  readonly outcome: string;
+  readonly txRef: string | null;
+}): string {
+  const refSuffix = result.txRef !== null ? ` (${result.txRef})` : '';
+  switch (result.outcome) {
+    case 'activated':
+      return `Chapa verified payment${refSuffix}. Order is PAID and Season Pass is now ACTIVE.`;
+    case 'already_settled':
+    case 'already_processed':
+      return `Order is already settled as ${result.orderStatus}${refSuffix}. No changes made.`;
+    case 'disputed':
+      return `Chapa reported an amount/currency mismatch${refSuffix}. Order flagged DISPUTED.`;
+    case 'failed':
+      return `Chapa reported payment failure${refSuffix}. Order marked FAILED.`;
+    case 'pending':
+      return `Chapa still reports payment pending${refSuffix}.`;
+    case 'verification_deferred':
+      return `Chapa has not registered ${result.txRef ?? 'this transaction'} yet. Retry shortly.`;
+    case 'no_payment_attempts':
+      return 'Order has no Chapa payment attempt yet.';
+    case 'no_initiated_payment':
+      return `Order has no pending Chapa attempt to verify (current status: ${result.orderStatus}).`;
+    default:
+      return `Order verification checked${refSuffix}: ${result.orderStatus}.`;
+  }
 }
 
 export { formatEtb, minorToEtbString };

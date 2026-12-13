@@ -5,6 +5,8 @@ import { createPrismaAdminCatalogRepository } from './admin/admin-catalog-reposi
 import { createAdminCatalogService } from './admin/admin-catalog-service.ts';
 import { createPrismaAdminContentRepository } from './admin/admin-content-repository.ts';
 import { createAdminContentService } from './admin/admin-content-service.ts';
+import { createPrismaAdminOrderRepository } from './admin/admin-order-repository.ts';
+import { createAdminOrderService } from './admin/admin-order-service.ts';
 import { createPrismaQuestionRepository } from './content/question-repository.ts';
 import { createQuestionService } from './content/question-service.ts';
 import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
@@ -196,6 +198,12 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: adminContentRepository,
     logger,
   });
+  const adminOrderRepository = createPrismaAdminOrderRepository(prisma);
+  const adminOrderService = createAdminOrderService({
+    repository: adminOrderRepository,
+    paymentService,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -217,6 +225,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     adminCatalogService,
     questionService,
     adminContentService,
+    adminOrderService,
   });
 
   await app.listen({ port: config.port, host: config.host });
