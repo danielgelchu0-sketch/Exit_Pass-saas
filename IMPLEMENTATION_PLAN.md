@@ -151,7 +151,7 @@
   - **Goal:** Gate `/admin` and `/v1/admin/*` to `SUPER_ADMIN` / `OPS_ADMIN` (single operator) and build straightforward CRUD UI + endpoints for `Discipline`, `Blueprint`, `ExamSitting` (`Africa/Addis_Ababa`), and ETB `PriceVersion`s.
   - **Satisfies:** `FR-025`, `BR-007`
   - **Acceptance Criteria:** Owner can launch a discipline, edit blueprint weights (100%), set exam sitting dates, and publish new ETB prices without altering past orders.
-- [ ] **P7-02 Question, Mock Exam & Bulk Import Manager**
+- [x] **P7-02 Question, Mock Exam & Bulk Import Manager**
   - **Goal:** Build straightforward Admin UI + endpoints (`/v1/admin/questions*`, `/v1/admin/mocks*`, bulk JSON import) allowing the solo owner to create, edit, preview KaTeX, assign custom metadata fields, and directly publish questions and mock exams (`DRAFT` → `PUBLISHED`).
   - **Satisfies:** `FR-024`
   - **Acceptance Criteria:** Owner can create/import questions, preview rendered math, and publish mocks directly to learners and offline packs.

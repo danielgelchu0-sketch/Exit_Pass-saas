@@ -59,8 +59,28 @@ interface StoredAttemptResponse {
 }
 
 function createInMemoryQuestionDb() {
-  const modules = new Map<string, { id: string; disciplineId: string }>([
-    [MODULE_ID, { id: MODULE_ID, disciplineId: DISCIPLINE_ID }],
+  const BLUEPRINT_ID = '44444444-4444-4444-8444-444444444444';
+  const disciplines = new Map<string, { id: string }>([
+    [DISCIPLINE_ID, { id: DISCIPLINE_ID }],
+    [OTHER_DISCIPLINE_ID, { id: OTHER_DISCIPLINE_ID }],
+  ]);
+  const blueprints = new Map<string, { id: string; disciplineId: string; versionNumber: number }>([
+    [BLUEPRINT_ID, { id: BLUEPRINT_ID, disciplineId: DISCIPLINE_ID, versionNumber: 1 }],
+  ]);
+  const modules = new Map<
+    string,
+    { id: string; blueprintId: string; disciplineId: string; code: string; sortOrder: number }
+  >([
+    [
+      MODULE_ID,
+      {
+        id: MODULE_ID,
+        blueprintId: BLUEPRINT_ID,
+        disciplineId: DISCIPLINE_ID,
+        code: 'ALG',
+        sortOrder: 1,
+      },
+    ],
   ]);
   const questions = new Map<string, StoredQuestion>();
   const options: StoredOption[] = [];
@@ -84,6 +104,33 @@ function createInMemoryQuestionDb() {
   }
 
   const txClient = {
+    discipline: {
+      async findUnique(args: { where: { id: string } }) {
+        return disciplines.get(args.where.id) ?? null;
+      },
+    },
+    blueprint: {
+      async findUnique(args: { where: { id: string } }) {
+        return blueprints.get(args.where.id) ?? null;
+      },
+      async findMany(args: { where: { id?: string; disciplineId?: string } }) {
+        return Array.from(blueprints.values())
+          .filter(
+            (bp) =>
+              (args.where.id === undefined || bp.id === args.where.id) &&
+              (args.where.disciplineId === undefined ||
+                bp.disciplineId === args.where.disciplineId),
+          )
+          .sort((a, b) => b.versionNumber - a.versionNumber)
+          .map((bp) => ({
+            ...bp,
+            modules: Array.from(modules.values())
+              .filter((m) => m.blueprintId === bp.id)
+              .sort((a, b) => a.sortOrder - b.sortOrder)
+              .map((m) => ({ id: m.id, code: m.code })),
+          }));
+      },
+    },
     blueprintModule: {
       async findUnique(args: { where: { id: string } }) {
         const mod = modules.get(args.where.id);
@@ -290,22 +337,32 @@ function createInMemoryQuestionDb() {
       },
       async findMany(args: {
         where: {
-          disciplineId: string;
+          disciplineId?: string;
           blueprintModuleId?: string;
-          reviewStatus: ReviewStatus;
-          licenceStatus: { in: LicenceStatus[] };
+          reviewStatus?: ReviewStatus;
+          licenceStatus?: LicenceStatus | { in: LicenceStatus[] };
         };
         take?: number;
       }) {
-        const allowedLicences = new Set(args.where.licenceStatus.in);
+        const allowedLicences =
+          args.where.licenceStatus !== undefined &&
+          typeof args.where.licenceStatus === 'object' &&
+          'in' in args.where.licenceStatus
+            ? new Set(args.where.licenceStatus.in)
+            : null;
+        const exactLicence =
+          typeof args.where.licenceStatus === 'string' ? args.where.licenceStatus : null;
         const matching = Array.from(questions.values())
           .filter(
             (q) =>
-              q.disciplineId === args.where.disciplineId &&
+              (args.where.disciplineId === undefined ||
+                q.disciplineId === args.where.disciplineId) &&
               (args.where.blueprintModuleId === undefined ||
                 q.blueprintModuleId === args.where.blueprintModuleId) &&
-              q.reviewStatus === args.where.reviewStatus &&
-              allowedLicences.has(q.licenceStatus),
+              (args.where.reviewStatus === undefined ||
+                q.reviewStatus === args.where.reviewStatus) &&
+              (allowedLicences === null || allowedLicences.has(q.licenceStatus)) &&
+              (exactLicence === null || q.licenceStatus === exactLicence),
           )
           .map(hydrate);
         return args.take !== undefined ? matching.slice(0, args.take) : matching;
@@ -561,4 +618,90 @@ test('QuestionRepository rejects module from different discipline', async () => 
       }),
     (err: unknown) => err instanceof AppError && err.code === 'VALIDATION_ERROR',
   );
+});
+
+test('QuestionRepository bulkImportQuestions resolves moduleCode, pre-renders KaTeX, audits, and rejects unknown moduleCode atomically', async () => {
+  const db = createInMemoryQuestionDb();
+  const repo = createPrismaQuestionRepository(db.prisma);
+  const t0 = new Date('2026-12-13T10:00:00Z');
+
+  await assert.rejects(
+    async () =>
+      repo.bulkImportQuestions({
+        authorId: ADMIN_ID,
+        disciplineId: DISCIPLINE_ID,
+        blueprintId: null,
+        now: t0,
+        questions: [
+          {
+            blueprintModuleId: null,
+            moduleCode: 'UNKNOWN_MOD',
+            stemMarkdown: 'Question 1',
+            mediaObjectKey: null,
+            mediaAltText: null,
+            provenanceNote: 'Original',
+            licenceStatus: 'ORIGINAL_OWNED',
+            options: [
+              { optionIndex: 0, label: 'A', bodyMarkdown: 'Yes', isCorrect: true },
+              { optionIndex: 1, label: 'B', bodyMarkdown: 'No', isCorrect: false },
+            ],
+            explanation: { rationaleMarkdown: 'Yes.', amharicConceptNotes: null },
+            publishNow: false,
+          },
+        ],
+      }),
+    (err: unknown) => err instanceof AppError && err.code === 'VALIDATION_ERROR',
+  );
+  assert.equal((await repo.listQuestionsForAdmin({ disciplineId: DISCIPLINE_ID })).length, 0);
+
+  const imported = await repo.bulkImportQuestions({
+    authorId: ADMIN_ID,
+    disciplineId: DISCIPLINE_ID,
+    blueprintId: null,
+    now: t0,
+    questions: [
+      {
+        blueprintModuleId: null,
+        moduleCode: 'ALG',
+        stemMarkdown: 'Compute $2^3$.',
+        mediaObjectKey: null,
+        mediaAltText: null,
+        provenanceNote: 'Original SME batch',
+        licenceStatus: 'ORIGINAL_OWNED',
+        options: [
+          { optionIndex: 0, label: 'A', bodyMarkdown: '$8$', isCorrect: true },
+          { optionIndex: 1, label: 'B', bodyMarkdown: '$6$', isCorrect: false },
+        ],
+        explanation: { rationaleMarkdown: '$2^3 = 8$.', amharicConceptNotes: null },
+        publishNow: true,
+      },
+      {
+        blueprintModuleId: MODULE_ID,
+        moduleCode: null,
+        stemMarkdown: 'Draft item',
+        mediaObjectKey: null,
+        mediaAltText: null,
+        provenanceNote: 'Pending verification',
+        licenceStatus: 'UNVERIFIED',
+        options: [
+          { optionIndex: 0, label: 'A', bodyMarkdown: 'True', isCorrect: true },
+          { optionIndex: 1, label: 'B', bodyMarkdown: 'False', isCorrect: false },
+        ],
+        explanation: { rationaleMarkdown: 'Draft.', amharicConceptNotes: null },
+        publishNow: false,
+      },
+    ],
+  });
+
+  assert.equal(imported.importedCount, 2);
+  assert.equal(imported.publishedCount, 1);
+  assert.equal(imported.draftCount, 1);
+  assert.ok(imported.questions[0]?.stemRenderedHtml?.includes('katex'));
+  assert.ok(db.auditLogs.some((log) => log.action === 'QUESTION_BULK_IMPORTED'));
+
+  const publishedList = await repo.listQuestionsForAdmin({
+    disciplineId: DISCIPLINE_ID,
+    reviewStatus: 'PUBLISHED',
+  });
+  assert.equal(publishedList.length, 1);
 });

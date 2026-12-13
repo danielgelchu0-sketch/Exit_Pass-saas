@@ -4,6 +4,7 @@ import {
   isVerifiedLicenceStatus,
   renderKatexMarkdown,
   renderQuestionContentHtml,
+  type ValidatedBulkQuestionItem,
   type ValidatedQuestionExplanationInput,
   type ValidatedQuestionOptionInput,
 } from '@exit-pass/content-schema';
@@ -117,11 +118,36 @@ export interface ListLearnerQuestionsFilter {
   readonly limit?: number | undefined;
 }
 
+export interface ListAdminQuestionsFilter {
+  readonly disciplineId?: string | undefined;
+  readonly blueprintModuleId?: string | undefined;
+  readonly reviewStatus?: ReviewStatus | undefined;
+  readonly licenceStatus?: LicenceStatus | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface BulkImportQuestionsRepoInput {
+  readonly authorId: string;
+  readonly disciplineId: string;
+  readonly blueprintId: string | null;
+  readonly questions: readonly ValidatedBulkQuestionItem[];
+  readonly now: Date;
+}
+
+export interface BulkImportQuestionsResult {
+  readonly importedCount: number;
+  readonly publishedCount: number;
+  readonly draftCount: number;
+  readonly questions: readonly AdminQuestionRecord[];
+}
+
 export interface QuestionRepository {
   createQuestion(input: CreateQuestionRepoInput): Promise<AdminQuestionRecord>;
   updateQuestion(input: UpdateQuestionRepoInput): Promise<AdminQuestionRecord>;
   publishQuestion(input: PublishQuestionRepoInput): Promise<AdminQuestionRecord>;
   getQuestionByIdForAdmin(questionId: string): Promise<AdminQuestionRecord | null>;
+  listQuestionsForAdmin(filter: ListAdminQuestionsFilter): Promise<readonly AdminQuestionRecord[]>;
+  bulkImportQuestions(input: BulkImportQuestionsRepoInput): Promise<BulkImportQuestionsResult>;
   listPublishedQuestionsForLearners(
     filter: ListLearnerQuestionsFilter,
   ): Promise<readonly LearnerQuestionItem[]>;
@@ -654,6 +680,223 @@ export function createPrismaQuestionRepository(
         include: QUESTION_FULL_INCLUDE,
       });
       return row === null ? null : toAdminQuestionRecord(row);
+    },
+
+    async listQuestionsForAdmin(
+      filter: ListAdminQuestionsFilter,
+    ): Promise<readonly AdminQuestionRecord[]> {
+      const rows = await prisma.question.findMany({
+        where: {
+          ...(filter.disciplineId !== undefined ? { disciplineId: filter.disciplineId } : {}),
+          ...(filter.blueprintModuleId !== undefined
+            ? { blueprintModuleId: filter.blueprintModuleId }
+            : {}),
+          ...(filter.reviewStatus !== undefined ? { reviewStatus: filter.reviewStatus } : {}),
+          ...(filter.licenceStatus !== undefined ? { licenceStatus: filter.licenceStatus } : {}),
+        },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        take: filter.limit ?? 100,
+        include: QUESTION_FULL_INCLUDE,
+      });
+      return rows.map((row) => toAdminQuestionRecord(row));
+    },
+
+    async bulkImportQuestions(
+      input: BulkImportQuestionsRepoInput,
+    ): Promise<BulkImportQuestionsResult> {
+      for (let i = 0; i < input.questions.length; i += 1) {
+        const q = input.questions[i];
+        if (q !== undefined && q.publishNow && !isVerifiedLicenceStatus(q.licenceStatus)) {
+          throw new AppError(
+            'VALIDATION_ERROR',
+            `questions[${i}] cannot publish without verified ORIGINAL_OWNED or LICENSED_PARTNER licenceStatus`,
+          );
+        }
+      }
+
+      const renderedList = input.questions.map((q) =>
+        runKatexPreRender(() =>
+          renderQuestionContentHtml({
+            stemMarkdown: q.stemMarkdown,
+            options: q.options,
+            rationaleMarkdown: q.explanation.rationaleMarkdown,
+          }),
+        ),
+      );
+
+      return prisma.$transaction(async (tx) => {
+        const discipline = await tx.discipline.findUnique({
+          where: { id: input.disciplineId },
+          select: { id: true },
+        });
+        if (discipline === null) {
+          throw new AppError('NOT_FOUND', 'Discipline not found');
+        }
+
+        if (input.blueprintId !== null) {
+          const bp = await tx.blueprint.findUnique({
+            where: { id: input.blueprintId },
+            select: { id: true, disciplineId: true },
+          });
+          if (bp === null) {
+            throw new AppError('NOT_FOUND', 'Blueprint not found');
+          }
+          if (bp.disciplineId !== input.disciplineId) {
+            throw new AppError(
+              'VALIDATION_ERROR',
+              'Blueprint does not belong to the specified discipline',
+            );
+          }
+        }
+
+        const candidateBlueprints = await tx.blueprint.findMany({
+          where:
+            input.blueprintId !== null
+              ? { id: input.blueprintId }
+              : { disciplineId: input.disciplineId },
+          orderBy: [{ versionNumber: 'desc' }],
+          include: {
+            modules: {
+              orderBy: [{ sortOrder: 'asc' }],
+              select: { id: true, code: true },
+            },
+          },
+        });
+
+        const moduleIdsById = new Map<string, { readonly code: string }>();
+        const moduleIdByCode = new Map<string, string>();
+        for (const bp of candidateBlueprints) {
+          for (const mod of bp.modules) {
+            if (!moduleIdsById.has(mod.id)) {
+              moduleIdsById.set(mod.id, { code: mod.code });
+            }
+            if (!moduleIdByCode.has(mod.code)) {
+              moduleIdByCode.set(mod.code, mod.id);
+            }
+          }
+        }
+
+        const resolvedModuleIds: string[] = [];
+        for (let i = 0; i < input.questions.length; i += 1) {
+          const item = input.questions[i];
+          if (item === undefined) continue;
+          let resolvedId: string | undefined;
+
+          if (item.blueprintModuleId !== null) {
+            const matched = moduleIdsById.get(item.blueprintModuleId);
+            if (matched === undefined) {
+              throw new AppError(
+                'VALIDATION_ERROR',
+                `questions[${i}].blueprintModuleId does not belong to the target discipline/blueprint`,
+              );
+            }
+            if (item.moduleCode !== null && matched.code !== item.moduleCode) {
+              throw new AppError(
+                'VALIDATION_ERROR',
+                `questions[${i}].moduleCode "${item.moduleCode}" does not match blueprintModuleId`,
+              );
+            }
+            resolvedId = item.blueprintModuleId;
+          } else if (item.moduleCode !== null) {
+            resolvedId = moduleIdByCode.get(item.moduleCode);
+            if (resolvedId === undefined) {
+              throw new AppError(
+                'VALIDATION_ERROR',
+                `questions[${i}].moduleCode "${item.moduleCode}" not found in discipline blueprint`,
+              );
+            }
+          } else {
+            throw new AppError(
+              'VALIDATION_ERROR',
+              `questions[${i}] must specify blueprintModuleId or moduleCode`,
+            );
+          }
+
+          resolvedModuleIds.push(resolvedId);
+        }
+
+        const createdQuestions: AdminQuestionRecord[] = [];
+        let publishedCount = 0;
+        let draftCount = 0;
+
+        for (let i = 0; i < input.questions.length; i += 1) {
+          const item = input.questions[i];
+          const rendered = renderedList[i];
+          const blueprintModuleId = resolvedModuleIds[i];
+          if (item === undefined || rendered === undefined || blueprintModuleId === undefined) {
+            continue;
+          }
+
+          const reviewStatus: ReviewStatus = item.publishNow ? 'PUBLISHED' : 'DRAFT';
+          if (item.publishNow) {
+            publishedCount += 1;
+          } else {
+            draftCount += 1;
+          }
+
+          const created = await tx.question.create({
+            data: {
+              disciplineId: input.disciplineId,
+              blueprintModuleId,
+              authorId: input.authorId,
+              versionNumber: 1,
+              stemMarkdown: item.stemMarkdown,
+              stemRenderedHtml: rendered.stemRenderedHtml,
+              mediaObjectKey: item.mediaObjectKey,
+              mediaAltText: item.mediaAltText,
+              provenanceNote: item.provenanceNote,
+              licenceStatus: item.licenceStatus,
+              reviewStatus,
+              publishedAt: item.publishNow ? input.now : null,
+              options: {
+                create: item.options.map((opt) => ({
+                  optionIndex: opt.optionIndex,
+                  label: opt.label,
+                  bodyMarkdown: opt.bodyMarkdown,
+                  bodyRenderedHtml: rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
+                  isCorrect: opt.isCorrect,
+                })),
+              },
+              explanation: {
+                create: {
+                  rationaleMarkdown: item.explanation.rationaleMarkdown,
+                  rationaleHtml: rendered.rationaleHtml,
+                  amharicConceptNotes: item.explanation.amharicConceptNotes,
+                  reviewStatus,
+                  amharicReviewStatus:
+                    item.explanation.amharicConceptNotes !== null ? reviewStatus : 'DRAFT',
+                },
+              },
+            },
+            include: QUESTION_FULL_INCLUDE,
+          });
+          createdQuestions.push(toAdminQuestionRecord(created));
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: input.authorId,
+            action: 'QUESTION_BULK_IMPORTED',
+            targetType: 'DISCIPLINE',
+            targetId: input.disciplineId,
+            afterJson: {
+              disciplineId: input.disciplineId,
+              blueprintId: input.blueprintId,
+              importedCount: createdQuestions.length,
+              publishedCount,
+              draftCount,
+              questionIds: createdQuestions.map((q) => q.id),
+            },
+          },
+        });
+
+        return {
+          importedCount: createdQuestions.length,
+          publishedCount,
+          draftCount,
+          questions: createdQuestions,
+        };
+      });
     },
 
     async listPublishedQuestionsForLearners(

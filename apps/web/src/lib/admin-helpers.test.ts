@@ -2,12 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addisInputValueToIsoOffset,
+  createDefaultOptionDrafts,
   formatAddisWithGeez,
   isAdminRole,
+  parseBulkQuestionImportJson,
   parseEtbPriceDraft,
   sumBlueprintWeights,
   utcIsoToAddisInputValue,
   validateBlueprintDrafts,
+  validateQuestionDraft,
 } from './admin-helpers.ts';
 
 test('isAdminRole grants access only to SUPER_ADMIN and OPS_ADMIN', () => {
@@ -78,4 +81,53 @@ test('parseEtbPriceDraft converts decimal ETB to exact integer santim without fl
   assert.throws(() =>
     parseEtbPriceDraft({ amountEtb: '100', taxEtb: '120', isTaxInclusive: true }),
   );
+});
+
+test('validateQuestionDraft and parseBulkQuestionImportJson validate question metadata and JSON bundles', () => {
+  const defaults = createDefaultOptionDrafts();
+  assert.equal(defaults.length, 4);
+  assert.equal(defaults.filter((o) => o.isCorrect).length, 1);
+
+  assert.equal(
+    validateQuestionDraft({
+      disciplineId: 'disc-1',
+      blueprintModuleId: 'mod-1',
+      stemMarkdown: 'What is $2+2$?',
+      provenanceNote: 'Original SME item',
+      licenceStatus: 'UNVERIFIED',
+      mediaObjectKey: '',
+      mediaAltText: '',
+      options: defaults.map((o, idx) => ({ ...o, bodyMarkdown: `Option ${idx}` })),
+      rationaleMarkdown: 'Because $2+2=4$.',
+      publishNow: true,
+    })?.includes('ORIGINAL_OWNED'),
+    true,
+  );
+
+  assert.equal(
+    validateQuestionDraft({
+      disciplineId: 'disc-1',
+      blueprintModuleId: 'mod-1',
+      stemMarkdown: 'What is $2+2$?',
+      provenanceNote: 'Original SME item',
+      licenceStatus: 'ORIGINAL_OWNED',
+      mediaObjectKey: '',
+      mediaAltText: '',
+      options: defaults.map((o, idx) => ({ ...o, bodyMarkdown: `Option ${idx}` })),
+      rationaleMarkdown: 'Because $2+2=4$.',
+      publishNow: true,
+    }),
+    null,
+  );
+
+  const parsedArr = parseBulkQuestionImportJson('[{"moduleCode":"ALG","stemMarkdown":"Q1"}]');
+  assert.equal(parsedArr.length, 1);
+  const parsedObj = parseBulkQuestionImportJson(
+    '{"questions":[{"moduleCode":"ALG","stemMarkdown":"Q2"}]}',
+  );
+  assert.equal(parsedObj.length, 1);
+
+  assert.throws(() => parseBulkQuestionImportJson(''));
+  assert.throws(() => parseBulkQuestionImportJson('{bad json'));
+  assert.throws(() => parseBulkQuestionImportJson('{"questions":[]}'));
 });

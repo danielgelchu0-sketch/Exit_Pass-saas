@@ -11,6 +11,9 @@ import type { Logger } from 'pino';
 import { AppError, toErrorEnvelope } from '@exit-pass/shared';
 import { registerAdminCatalogRoutes } from './admin/admin-catalog-routes.ts';
 import type { AdminCatalogService } from './admin/admin-catalog-service.ts';
+import { registerAdminContentRoutes } from './admin/admin-content-routes.ts';
+import type { AdminContentService } from './admin/admin-content-service.ts';
+import type { QuestionService } from './content/question-service.ts';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
 import type { OtpVerifyService } from './auth/otp-verify-service.ts';
@@ -59,6 +62,8 @@ export interface BuildAppDeps {
   readonly offlinePackService?: OfflinePackService | undefined;
   readonly syncService?: SyncService | undefined;
   readonly adminCatalogService?: AdminCatalogService | undefined;
+  readonly questionService?: QuestionService | undefined;
+  readonly adminContentService?: AdminContentService | undefined;
 }
 
 export interface HealthResponse {
@@ -227,6 +232,17 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.adminCatalogService !== undefined && deps.tokenService !== undefined) {
     registerAdminCatalogRoutes(app, deps.adminCatalogService, deps.tokenService);
+  }
+
+  if (
+    (deps.questionService !== undefined || deps.adminContentService !== undefined) &&
+    deps.tokenService !== undefined
+  ) {
+    registerAdminContentRoutes(app, {
+      questionService: deps.questionService,
+      adminContentService: deps.adminContentService,
+      tokenService: deps.tokenService,
+    });
   }
 
   return app;

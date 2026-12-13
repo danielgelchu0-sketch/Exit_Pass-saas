@@ -1,3 +1,4 @@
+import { SLUG_CODE_PATTERN } from './catalog.ts';
 import {
   ContentSchemaValidationError,
   isPlainRecord,
@@ -380,6 +381,403 @@ export function validateUpdateQuestionInput(
 
   if (issues.length > 0) {
     throw new ContentSchemaValidationError('Invalid question update payload', issues);
+  }
+
+  return result;
+}
+
+export const MAX_BULK_IMPORT_QUESTIONS = 200;
+export const MAX_MOCK_EXAM_QUESTIONS = 300;
+
+export interface ValidatedBulkQuestionItem {
+  readonly blueprintModuleId: string | null;
+  readonly moduleCode: string | null;
+  readonly stemMarkdown: string;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly provenanceNote: string;
+  readonly licenceStatus: QuestionLicenceStatus;
+  readonly options: readonly ValidatedQuestionOptionInput[];
+  readonly explanation: ValidatedQuestionExplanationInput;
+  readonly publishNow: boolean;
+}
+
+export interface ValidatedBulkQuestionImportInput {
+  readonly disciplineId: string;
+  readonly blueprintId: string | null;
+  readonly questions: readonly ValidatedBulkQuestionItem[];
+}
+
+export interface ValidatedCreateMockExamInput {
+  readonly disciplineId: string;
+  readonly blueprintId: string;
+  readonly title: string;
+  readonly isFreeEligible: boolean;
+  readonly durationMinutes: number;
+  readonly questionIds: readonly string[];
+  readonly publishNow: boolean;
+}
+
+export interface ValidatedUpdateMockExamInput {
+  readonly blueprintId?: string | undefined;
+  readonly title?: string | undefined;
+  readonly isFreeEligible?: boolean | undefined;
+  readonly durationMinutes?: number | undefined;
+  readonly questionIds?: readonly string[] | undefined;
+}
+
+function readUuidArray(
+  raw: unknown,
+  path: string,
+  issues: ContentValidationIssue[],
+  minItems: number,
+  maxItems: number,
+): readonly string[] | null {
+  if (!Array.isArray(raw)) {
+    issues.push({ path, code: 'INVALID_TYPE', message: `${path} must be an array` });
+    return null;
+  }
+  if (raw.length < minItems || raw.length > maxItems) {
+    issues.push({
+      path,
+      code: 'OUT_OF_RANGE',
+      message: `${path} must contain between ${minItems} and ${maxItems} items`,
+    });
+    return null;
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  raw.forEach((item, idx) => {
+    const itemPath = `${path}[${idx}]`;
+    const id = readTrimmedString(item, itemPath, issues, { max: 64, pattern: UUID_PATTERN });
+    if (id !== null) {
+      if (seen.has(id)) {
+        issues.push({
+          path: itemPath,
+          code: 'DUPLICATE_VALUE',
+          message: `Duplicate questionId "${id}"`,
+        });
+      } else {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+  });
+  return out.length === raw.length ? out : null;
+}
+
+/**
+ * Validate a bulk JSON question import payload (`POST /v1/admin/questions/import`).
+ * Each question may reference `blueprintModuleId` (UUID) or `moduleCode` (slug).
+ */
+export function validateBulkQuestionImportInput(
+  raw: unknown,
+  basePath = 'import',
+): ValidatedBulkQuestionImportInput {
+  const issues: ContentValidationIssue[] = [];
+  if (!isPlainRecord(raw)) {
+    throw new ContentSchemaValidationError('Invalid bulk question import payload', [
+      { path: basePath, code: 'INVALID_TYPE', message: `${basePath} must be an object` },
+    ]);
+  }
+
+  const disciplineId = readTrimmedString(raw['disciplineId'], `${basePath}.disciplineId`, issues, {
+    max: 64,
+    pattern: UUID_PATTERN,
+  });
+  const blueprintId = readNullableTrimmedString(
+    raw['blueprintId'],
+    `${basePath}.blueprintId`,
+    issues,
+    { max: 64, pattern: UUID_PATTERN },
+  );
+  const defaultPublishNow = readBoolean(raw['publishNow'], `${basePath}.publishNow`, issues, false);
+
+  const rawQuestions = raw['questions'];
+  const questions: ValidatedBulkQuestionItem[] = [];
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+    issues.push({
+      path: `${basePath}.questions`,
+      code: 'REQUIRED',
+      message: `${basePath}.questions must be a non-empty array`,
+    });
+  } else if (rawQuestions.length > MAX_BULK_IMPORT_QUESTIONS) {
+    issues.push({
+      path: `${basePath}.questions`,
+      code: 'OUT_OF_RANGE',
+      message: `${basePath}.questions cannot exceed ${MAX_BULK_IMPORT_QUESTIONS} items per request`,
+    });
+  } else {
+    rawQuestions.forEach((itemRaw, idx) => {
+      const itemPath = `${basePath}.questions[${idx}]`;
+      if (!isPlainRecord(itemRaw)) {
+        issues.push({
+          path: itemPath,
+          code: 'INVALID_TYPE',
+          message: `${itemPath} must be an object`,
+        });
+        return;
+      }
+
+      const blueprintModuleId = readNullableTrimmedString(
+        itemRaw['blueprintModuleId'],
+        `${itemPath}.blueprintModuleId`,
+        issues,
+        { max: 64, pattern: UUID_PATTERN },
+      );
+      const rawModuleCode = itemRaw['moduleCode'];
+      const moduleCode =
+        rawModuleCode === undefined || rawModuleCode === null
+          ? null
+          : readTrimmedString(
+              typeof rawModuleCode === 'string'
+                ? rawModuleCode.trim().toUpperCase()
+                : rawModuleCode,
+              `${itemPath}.moduleCode`,
+              issues,
+              { max: 40, pattern: SLUG_CODE_PATTERN },
+            );
+
+      if (blueprintModuleId === null && moduleCode === null) {
+        issues.push({
+          path: itemPath,
+          code: 'REQUIRED',
+          message: `${itemPath} must provide blueprintModuleId or moduleCode`,
+        });
+      }
+
+      const stemMarkdown = readTrimmedString(
+        itemRaw['stemMarkdown'],
+        `${itemPath}.stemMarkdown`,
+        issues,
+        { max: 5000 },
+      );
+      const mediaObjectKey = readNullableTrimmedString(
+        itemRaw['mediaObjectKey'],
+        `${itemPath}.mediaObjectKey`,
+        issues,
+        { max: 255 },
+      );
+      const mediaAltText = readNullableTrimmedString(
+        itemRaw['mediaAltText'],
+        `${itemPath}.mediaAltText`,
+        issues,
+        { max: 255 },
+      );
+      if (mediaObjectKey !== null && mediaAltText === null) {
+        issues.push({
+          path: `${itemPath}.mediaAltText`,
+          code: 'REQUIRED',
+          message: `${itemPath}.mediaAltText is required when mediaObjectKey is provided`,
+        });
+      }
+
+      const provenanceNote = readTrimmedString(
+        itemRaw['provenanceNote'],
+        `${itemPath}.provenanceNote`,
+        issues,
+        { max: 2000 },
+      );
+      const licenceStatus = readLicenceStatus(
+        itemRaw['licenceStatus'],
+        `${itemPath}.licenceStatus`,
+        issues,
+      );
+      const options = collectQuestionOptions(itemRaw['options'], `${itemPath}.options`, issues);
+      const explanation = collectQuestionExplanation(
+        itemRaw['explanation'],
+        `${itemPath}.explanation`,
+        issues,
+      );
+      const publishNow = readBoolean(
+        itemRaw['publishNow'],
+        `${itemPath}.publishNow`,
+        issues,
+        defaultPublishNow ?? false,
+      );
+
+      if (
+        publishNow === true &&
+        licenceStatus !== null &&
+        !isVerifiedLicenceStatus(licenceStatus)
+      ) {
+        issues.push({
+          path: `${itemPath}.licenceStatus`,
+          code: 'INVALID_FORMAT',
+          message:
+            'Cannot publish question without verified ORIGINAL_OWNED or LICENSED_PARTNER status',
+        });
+      }
+
+      if (
+        (blueprintModuleId !== null || moduleCode !== null) &&
+        stemMarkdown !== null &&
+        provenanceNote !== null &&
+        licenceStatus !== null &&
+        options !== null &&
+        explanation !== null &&
+        publishNow !== null
+      ) {
+        questions.push({
+          blueprintModuleId,
+          moduleCode,
+          stemMarkdown,
+          mediaObjectKey,
+          mediaAltText,
+          provenanceNote,
+          licenceStatus,
+          options,
+          explanation,
+          publishNow,
+        });
+      }
+    });
+  }
+
+  if (issues.length > 0 || disciplineId === null) {
+    throw new ContentSchemaValidationError('Invalid bulk question import payload', issues);
+  }
+
+  return {
+    disciplineId,
+    blueprintId: blueprintId ?? null,
+    questions,
+  };
+}
+
+/** Validate Mock Exam creation payload (`POST /v1/admin/mocks`). */
+export function validateCreateMockExamInput(
+  raw: unknown,
+  basePath = 'mock',
+): ValidatedCreateMockExamInput {
+  const issues: ContentValidationIssue[] = [];
+  if (!isPlainRecord(raw)) {
+    throw new ContentSchemaValidationError('Invalid mock exam payload', [
+      { path: basePath, code: 'INVALID_TYPE', message: `${basePath} must be an object` },
+    ]);
+  }
+
+  const disciplineId = readTrimmedString(raw['disciplineId'], `${basePath}.disciplineId`, issues, {
+    max: 64,
+    pattern: UUID_PATTERN,
+  });
+  const blueprintId = readTrimmedString(raw['blueprintId'], `${basePath}.blueprintId`, issues, {
+    max: 64,
+    pattern: UUID_PATTERN,
+  });
+  const title = readTrimmedString(raw['title'], `${basePath}.title`, issues, { max: 160 });
+  const isFreeEligible = readBoolean(
+    raw['isFreeEligible'],
+    `${basePath}.isFreeEligible`,
+    issues,
+    false,
+  );
+  const durationMinutes = readIntRange(
+    raw['durationMinutes'],
+    `${basePath}.durationMinutes`,
+    issues,
+    5,
+    480,
+  );
+  const questionIds = readUuidArray(
+    raw['questionIds'],
+    `${basePath}.questionIds`,
+    issues,
+    1,
+    MAX_MOCK_EXAM_QUESTIONS,
+  );
+  const publishNow = readBoolean(raw['publishNow'], `${basePath}.publishNow`, issues, false);
+
+  if (
+    issues.length > 0 ||
+    disciplineId === null ||
+    blueprintId === null ||
+    title === null ||
+    isFreeEligible === null ||
+    durationMinutes === null ||
+    questionIds === null ||
+    publishNow === null
+  ) {
+    throw new ContentSchemaValidationError('Invalid mock exam payload', issues);
+  }
+
+  return {
+    disciplineId,
+    blueprintId,
+    title,
+    isFreeEligible,
+    durationMinutes,
+    questionIds,
+    publishNow,
+  };
+}
+
+/** Validate partial Mock Exam update payload (`PATCH /v1/admin/mocks/:mockId`). */
+export function validateUpdateMockExamInput(
+  raw: unknown,
+  basePath = 'mock',
+): ValidatedUpdateMockExamInput {
+  const issues: ContentValidationIssue[] = [];
+  if (!isPlainRecord(raw)) {
+    throw new ContentSchemaValidationError('Invalid mock exam update payload', [
+      { path: basePath, code: 'INVALID_TYPE', message: `${basePath} must be an object` },
+    ]);
+  }
+
+  const result: {
+    blueprintId?: string;
+    title?: string;
+    isFreeEligible?: boolean;
+    durationMinutes?: number;
+    questionIds?: readonly string[];
+  } = {};
+
+  if (raw['blueprintId'] !== undefined) {
+    const val = readTrimmedString(raw['blueprintId'], `${basePath}.blueprintId`, issues, {
+      max: 64,
+      pattern: UUID_PATTERN,
+    });
+    if (val !== null) result.blueprintId = val;
+  }
+
+  if (raw['title'] !== undefined) {
+    const val = readTrimmedString(raw['title'], `${basePath}.title`, issues, { max: 160 });
+    if (val !== null) result.title = val;
+  }
+
+  if (raw['isFreeEligible'] !== undefined) {
+    const val = readBoolean(raw['isFreeEligible'], `${basePath}.isFreeEligible`, issues);
+    if (val !== null) result.isFreeEligible = val;
+  }
+
+  if (raw['durationMinutes'] !== undefined) {
+    const val = readIntRange(raw['durationMinutes'], `${basePath}.durationMinutes`, issues, 5, 480);
+    if (val !== null) result.durationMinutes = val;
+  }
+
+  if (raw['questionIds'] !== undefined) {
+    const val = readUuidArray(
+      raw['questionIds'],
+      `${basePath}.questionIds`,
+      issues,
+      1,
+      MAX_MOCK_EXAM_QUESTIONS,
+    );
+    if (val !== null) result.questionIds = val;
+  }
+
+  if (Object.keys(raw).length === 0 || Object.keys(result).length === 0) {
+    if (issues.length === 0) {
+      issues.push({
+        path: basePath,
+        code: 'REQUIRED',
+        message: 'At least one updatable field must be provided',
+      });
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new ContentSchemaValidationError('Invalid mock exam update payload', issues);
   }
 
   return result;

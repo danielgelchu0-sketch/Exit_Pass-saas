@@ -482,6 +482,119 @@ export interface AdminProductWithPricesItem {
   readonly priceVersions: readonly AdminPriceVersionItem[];
 }
 
+export type LicenceStatus = 'UNVERIFIED' | 'ORIGINAL_OWNED' | 'LICENSED_PARTNER' | 'REJECTED';
+
+export interface AdminQuestionOptionItem {
+  readonly id: string;
+  readonly optionIndex: number;
+  readonly label: string;
+  readonly bodyMarkdown: string;
+  readonly bodyRenderedHtml: string | null;
+  readonly isCorrect: boolean;
+}
+
+export interface AdminQuestionExplanationItem {
+  readonly id: string;
+  readonly rationaleMarkdown: string;
+  readonly rationaleHtml: string | null;
+  readonly amharicConceptNotes: string | null;
+  readonly amharicReviewStatus: ReviewStatus;
+  readonly reviewStatus: ReviewStatus;
+}
+
+export interface AdminQuestionItem {
+  readonly id: string;
+  readonly disciplineId: string;
+  readonly blueprintModuleId: string;
+  readonly authorId: string;
+  readonly versionNumber: number;
+  readonly stemMarkdown: string;
+  readonly stemRenderedHtml: string | null;
+  readonly mediaObjectKey: string | null;
+  readonly mediaAltText: string | null;
+  readonly provenanceNote: string;
+  readonly licenceStatus: LicenceStatus;
+  readonly reviewStatus: ReviewStatus;
+  readonly publishedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly options: readonly AdminQuestionOptionItem[];
+  readonly explanation: AdminQuestionExplanationItem | null;
+}
+
+export interface AdminKatexPreviewResponse {
+  readonly stemRenderedHtml: string | null;
+  readonly options: ReadonlyArray<{
+    readonly optionIndex: number;
+    readonly bodyRenderedHtml: string;
+  }>;
+  readonly rationaleHtml: string | null;
+}
+
+export interface AdminQuestionOptionPayload {
+  readonly optionIndex: number;
+  readonly label: string;
+  readonly bodyMarkdown: string;
+  readonly isCorrect: boolean;
+}
+
+export interface AdminQuestionExplanationPayload {
+  readonly rationaleMarkdown: string;
+  readonly amharicConceptNotes?: string | null | undefined;
+}
+
+export interface AdminBulkImportQuestionItem {
+  readonly blueprintModuleId?: string | null | undefined;
+  readonly moduleCode?: string | null | undefined;
+  readonly stemMarkdown: string;
+  readonly mediaObjectKey?: string | null | undefined;
+  readonly mediaAltText?: string | null | undefined;
+  readonly provenanceNote: string;
+  readonly licenceStatus: LicenceStatus;
+  readonly options: readonly AdminQuestionOptionPayload[];
+  readonly explanation: AdminQuestionExplanationPayload;
+  readonly publishNow?: boolean | undefined;
+}
+
+export interface AdminBulkImportResponse {
+  readonly importedCount: number;
+  readonly publishedCount: number;
+  readonly draftCount: number;
+  readonly questions: readonly AdminQuestionItem[];
+}
+
+export interface AdminMockExamItemEntry {
+  readonly id: string;
+  readonly questionId: string;
+  readonly sortOrder: number;
+  readonly stemMarkdown: string;
+  readonly blueprintModuleId: string;
+  readonly licenceStatus: LicenceStatus;
+  readonly reviewStatus: ReviewStatus;
+  readonly versionNumber: number;
+}
+
+export interface AdminMockExamItem {
+  readonly id: string;
+  readonly disciplineId: string;
+  readonly disciplineCode: string;
+  readonly disciplineName: string;
+  readonly blueprintId: string;
+  readonly blueprintVersion: number;
+  readonly title: string;
+  readonly isFreeEligible: boolean;
+  readonly durationMinutes: number;
+  readonly questionCount: number;
+  readonly reviewStatus: ReviewStatus;
+  readonly createdAt: string;
+  readonly items: readonly AdminMockExamItemEntry[];
+}
+
+export interface AdminBuildOfflinePackResponse {
+  readonly jobId: string;
+  readonly disciplineId: string;
+}
+
 export type ErrorContext =
   | 'otp-request'
   | 'otp-verify'
@@ -750,6 +863,95 @@ export interface ExitPassApiClient {
       readonly effectiveUntil?: string | null | undefined;
     },
   ): Promise<AdminPriceVersionItem>;
+  adminListQuestions(
+    accessToken: string,
+    filter?: {
+      readonly disciplineId?: string | undefined;
+      readonly blueprintModuleId?: string | undefined;
+      readonly reviewStatus?: ReviewStatus | undefined;
+      readonly licenceStatus?: LicenceStatus | undefined;
+      readonly limit?: number | undefined;
+    },
+  ): Promise<readonly AdminQuestionItem[]>;
+  adminCreateQuestion(
+    accessToken: string,
+    payload: {
+      readonly disciplineId: string;
+      readonly blueprintModuleId: string;
+      readonly stemMarkdown: string;
+      readonly mediaObjectKey?: string | null | undefined;
+      readonly mediaAltText?: string | null | undefined;
+      readonly provenanceNote: string;
+      readonly licenceStatus: LicenceStatus;
+      readonly options: readonly AdminQuestionOptionPayload[];
+      readonly explanation: AdminQuestionExplanationPayload;
+      readonly publishNow?: boolean | undefined;
+    },
+  ): Promise<AdminQuestionItem>;
+  adminUpdateQuestion(
+    accessToken: string,
+    questionId: string,
+    payload: {
+      readonly blueprintModuleId?: string | undefined;
+      readonly stemMarkdown?: string | undefined;
+      readonly mediaObjectKey?: string | null | undefined;
+      readonly mediaAltText?: string | null | undefined;
+      readonly provenanceNote?: string | undefined;
+      readonly licenceStatus?: LicenceStatus | undefined;
+      readonly options?: readonly AdminQuestionOptionPayload[] | undefined;
+      readonly explanation?: AdminQuestionExplanationPayload | undefined;
+    },
+  ): Promise<AdminQuestionItem>;
+  adminPublishQuestion(accessToken: string, questionId: string): Promise<AdminQuestionItem>;
+  adminPreviewQuestionKatex(
+    accessToken: string,
+    payload: {
+      readonly stemMarkdown?: string | undefined;
+      readonly options?: ReadonlyArray<{
+        readonly optionIndex: number;
+        readonly bodyMarkdown: string;
+      }>;
+      readonly rationaleMarkdown?: string | undefined;
+    },
+  ): Promise<AdminKatexPreviewResponse>;
+  adminBulkImportQuestions(
+    accessToken: string,
+    payload: {
+      readonly disciplineId: string;
+      readonly blueprintId?: string | null | undefined;
+      readonly publishNow?: boolean | undefined;
+      readonly questions: readonly AdminBulkImportQuestionItem[];
+    },
+  ): Promise<AdminBulkImportResponse>;
+  adminListMocks(accessToken: string, disciplineId?: string): Promise<readonly AdminMockExamItem[]>;
+  adminCreateMock(
+    accessToken: string,
+    payload: {
+      readonly disciplineId: string;
+      readonly blueprintId: string;
+      readonly title: string;
+      readonly isFreeEligible?: boolean | undefined;
+      readonly durationMinutes: number;
+      readonly questionIds: readonly string[];
+      readonly publishNow?: boolean | undefined;
+    },
+  ): Promise<AdminMockExamItem>;
+  adminUpdateMock(
+    accessToken: string,
+    mockId: string,
+    payload: {
+      readonly blueprintId?: string | undefined;
+      readonly title?: string | undefined;
+      readonly isFreeEligible?: boolean | undefined;
+      readonly durationMinutes?: number | undefined;
+      readonly questionIds?: readonly string[] | undefined;
+    },
+  ): Promise<AdminMockExamItem>;
+  adminPublishMock(accessToken: string, mockId: string): Promise<AdminMockExamItem>;
+  adminBuildOfflinePack(
+    accessToken: string,
+    disciplineId: string,
+  ): Promise<AdminBuildOfflinePackResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -1393,6 +1595,149 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         'admin',
       );
       return data.priceVersion;
+    },
+
+    async adminListQuestions(accessToken, filter): Promise<readonly AdminQuestionItem[]> {
+      const params = new URLSearchParams();
+      if (filter?.disciplineId) params.set('disciplineId', filter.disciplineId);
+      if (filter?.blueprintModuleId) params.set('blueprintModuleId', filter.blueprintModuleId);
+      if (filter?.reviewStatus) params.set('reviewStatus', filter.reviewStatus);
+      if (filter?.licenceStatus) params.set('licenceStatus', filter.licenceStatus);
+      if (filter?.limit !== undefined) params.set('limit', String(filter.limit));
+      const qs = params.toString();
+      const data = await requestJson<{ readonly questions: readonly AdminQuestionItem[] }>(
+        `/v1/admin/questions${qs ? `?${qs}` : ''}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.questions;
+    },
+
+    async adminCreateQuestion(accessToken, payload): Promise<AdminQuestionItem> {
+      const data = await requestJson<{ readonly question: AdminQuestionItem }>(
+        '/v1/admin/questions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.question;
+    },
+
+    async adminUpdateQuestion(accessToken, questionId, payload): Promise<AdminQuestionItem> {
+      const data = await requestJson<{ readonly question: AdminQuestionItem }>(
+        `/v1/admin/questions/${encodeURIComponent(questionId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.question;
+    },
+
+    async adminPublishQuestion(accessToken, questionId): Promise<AdminQuestionItem> {
+      const data = await requestJson<{ readonly question: AdminQuestionItem }>(
+        `/v1/admin/questions/${encodeURIComponent(questionId)}/publish`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({}),
+        },
+        'admin',
+      );
+      return data.question;
+    },
+
+    async adminPreviewQuestionKatex(accessToken, payload): Promise<AdminKatexPreviewResponse> {
+      return requestJson<AdminKatexPreviewResponse>(
+        '/v1/admin/questions/preview-katex',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+    },
+
+    async adminBulkImportQuestions(accessToken, payload): Promise<AdminBulkImportResponse> {
+      return requestJson<AdminBulkImportResponse>(
+        '/v1/admin/questions/import',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+    },
+
+    async adminListMocks(accessToken, disciplineId): Promise<readonly AdminMockExamItem[]> {
+      const qs = disciplineId ? `?disciplineId=${encodeURIComponent(disciplineId)}` : '';
+      const data = await requestJson<{ readonly mocks: readonly AdminMockExamItem[] }>(
+        `/v1/admin/mocks${qs}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.mocks;
+    },
+
+    async adminCreateMock(accessToken, payload): Promise<AdminMockExamItem> {
+      const data = await requestJson<{ readonly mock: AdminMockExamItem }>(
+        '/v1/admin/mocks',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.mock;
+    },
+
+    async adminUpdateMock(accessToken, mockId, payload): Promise<AdminMockExamItem> {
+      const data = await requestJson<{ readonly mock: AdminMockExamItem }>(
+        `/v1/admin/mocks/${encodeURIComponent(mockId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.mock;
+    },
+
+    async adminPublishMock(accessToken, mockId): Promise<AdminMockExamItem> {
+      const data = await requestJson<{ readonly mock: AdminMockExamItem }>(
+        `/v1/admin/mocks/${encodeURIComponent(mockId)}/publish`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({}),
+        },
+        'admin',
+      );
+      return data.mock;
+    },
+
+    async adminBuildOfflinePack(
+      accessToken: string,
+      disciplineId: string,
+    ): Promise<AdminBuildOfflinePackResponse> {
+      return requestJson<AdminBuildOfflinePackResponse>(
+        '/v1/admin/offline-packs/build',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify({ disciplineId }),
+        },
+        'admin',
+      );
     },
   };
 }

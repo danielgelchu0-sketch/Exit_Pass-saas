@@ -3,6 +3,10 @@ import { fileURLToPath } from 'node:url';
 import { buildApp, type ApiAppInstance } from './app.ts';
 import { createPrismaAdminCatalogRepository } from './admin/admin-catalog-repository.ts';
 import { createAdminCatalogService } from './admin/admin-catalog-service.ts';
+import { createPrismaAdminContentRepository } from './admin/admin-content-repository.ts';
+import { createAdminContentService } from './admin/admin-content-service.ts';
+import { createPrismaQuestionRepository } from './content/question-repository.ts';
+import { createQuestionService } from './content/question-service.ts';
 import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
 import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
@@ -182,6 +186,16 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: adminCatalogRepository,
     logger,
   });
+  const questionRepository = createPrismaQuestionRepository(prisma);
+  const questionService = createQuestionService({
+    repository: questionRepository,
+    logger,
+  });
+  const adminContentRepository = createPrismaAdminContentRepository(prisma);
+  const adminContentService = createAdminContentService({
+    repository: adminContentRepository,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -201,6 +215,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
     offlinePackService,
     syncService,
     adminCatalogService,
+    questionService,
+    adminContentService,
   });
 
   await app.listen({ port: config.port, host: config.host });

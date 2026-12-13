@@ -6,6 +6,7 @@ import {
   minorToEtbString,
   splitVatInclusiveMinor,
 } from '@exit-pass/shared';
+import type { AdminBulkImportQuestionItem, LicenceStatus } from './api-client.ts';
 
 const ADDIS_OFFSET_MS = 3 * 60 * 60 * 1000;
 const LOCAL_DATETIME_PATTERN = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/;
@@ -161,6 +162,107 @@ export function parseEtbPriceDraft(input: {
     taxMinor,
     isTaxInclusive: input.isTaxInclusive,
   };
+}
+
+export interface QuestionOptionDraft {
+  readonly optionIndex: number;
+  readonly label: string;
+  readonly bodyMarkdown: string;
+  readonly isCorrect: boolean;
+}
+
+/** Return 4 blank multiple-choice option drafts (`A`–`D`), defaulting `A` as correct. */
+export function createDefaultOptionDrafts(): readonly QuestionOptionDraft[] {
+  return [
+    { optionIndex: 0, label: 'A', bodyMarkdown: '', isCorrect: true },
+    { optionIndex: 1, label: 'B', bodyMarkdown: '', isCorrect: false },
+    { optionIndex: 2, label: 'C', bodyMarkdown: '', isCorrect: false },
+    { optionIndex: 3, label: 'D', bodyMarkdown: '', isCorrect: false },
+  ];
+}
+
+/** Validate a single question draft before submitting to `/v1/admin/questions`. */
+export function validateQuestionDraft(input: {
+  readonly disciplineId: string;
+  readonly blueprintModuleId: string;
+  readonly stemMarkdown: string;
+  readonly provenanceNote: string;
+  readonly licenceStatus: LicenceStatus;
+  readonly mediaObjectKey: string;
+  readonly mediaAltText: string;
+  readonly options: readonly QuestionOptionDraft[];
+  readonly rationaleMarkdown: string;
+  readonly publishNow: boolean;
+}): string | null {
+  if (!input.disciplineId.trim()) return 'Select a discipline.';
+  if (!input.blueprintModuleId.trim()) return 'Select a blueprint topic module.';
+  if (!input.stemMarkdown.trim()) return 'Question stem is required.';
+  if (!input.provenanceNote.trim()) return 'Provenance / source note is required.';
+  if (input.mediaObjectKey.trim() && !input.mediaAltText.trim()) {
+    return 'Media alt text is required when a media object key is set.';
+  }
+  if (input.options.length < 2) return 'Add at least 2 answer options.';
+  let correctCount = 0;
+  for (let i = 0; i < input.options.length; i += 1) {
+    const opt = input.options[i];
+    if (opt === undefined) continue;
+    if (!opt.label.trim()) return `Option #${i + 1} needs a label.`;
+    if (!opt.bodyMarkdown.trim()) return `Option ${opt.label} needs option text.`;
+    if (opt.isCorrect) correctCount += 1;
+  }
+  if (correctCount !== 1) return 'Select exactly 1 correct option.';
+  if (!input.rationaleMarkdown.trim()) return 'Explanation rationale is required.';
+  if (
+    input.publishNow &&
+    input.licenceStatus !== 'ORIGINAL_OWNED' &&
+    input.licenceStatus !== 'LICENSED_PARTNER'
+  ) {
+    return 'Only ORIGINAL_OWNED or LICENSED_PARTNER questions can be published immediately.';
+  }
+  return null;
+}
+
+/**
+ * Parse a bulk JSON import string (`[...]` or `{ "questions": [...] }`) into typed items
+ * for `POST /v1/admin/questions/import`.
+ */
+export function parseBulkQuestionImportJson(
+  rawJson: string,
+): readonly AdminBulkImportQuestionItem[] {
+  const trimmed = rawJson.trim();
+  if (!trimmed) {
+    throw new Error('Paste or load a JSON array (or { "questions": [...] } object) to import.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error('Invalid JSON syntax. Check brackets, quotes, and commas.');
+  }
+
+  let itemsRaw: unknown;
+  if (Array.isArray(parsed)) {
+    itemsRaw = parsed;
+  } else if (
+    typeof parsed === 'object' &&
+    parsed !== null &&
+    Array.isArray((parsed as Record<string, unknown>)['questions'])
+  ) {
+    itemsRaw = (parsed as Record<string, unknown>)['questions'];
+  } else {
+    throw new Error('JSON must be an array of questions or an object with a "questions" array.');
+  }
+
+  if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) {
+    throw new Error('The "questions" array must contain at least 1 question.');
+  }
+
+  return itemsRaw.map((item, idx) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new Error(`questions[${idx}] must be a JSON object.`);
+    }
+    return item as AdminBulkImportQuestionItem;
+  });
 }
 
 export { formatEtb, minorToEtbString };
