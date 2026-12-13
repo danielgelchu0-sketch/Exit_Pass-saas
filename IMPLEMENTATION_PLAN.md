@@ -134,7 +134,7 @@
 
 ## Phase P6: Pass Readiness (Prerequisites: P3, P5)
 
-- [ ] **P6-01 Blueprint Mastery Aggregation & Readiness API**
+- [x] **P6-01 Blueprint Mastery Aggregation & Readiness API**
   - **Goal:** Update `MasterySnapshot` on online submit and offline sync per `(userId, blueprintModuleId)` and implement `GET /v1/readiness/me` computing qualitative band (`Not yet` / `Borderline` / `On track`) + top 3 weak modules + method summary (`BR-008`, strictly zero numeric pass probability).
   - **Satisfies:** `FR-017`, `BR-008`
   - **Acceptance Criteria:** Minimum sample threshold enforced before issuing `On track`; response never contains numeric pass probability; unit tests cover edge cases.

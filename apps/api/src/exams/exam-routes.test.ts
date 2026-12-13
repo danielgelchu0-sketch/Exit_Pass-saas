@@ -354,6 +354,15 @@ function createExamTestSetup(options?: {
   const entitlements: StoredEntitlement[] = [];
   const attempts: StoredAttempt[] = [];
   const attemptResponses: StoredAttemptResponse[] = [];
+  const masterySnapshots: Array<{
+    id: string;
+    userId: string;
+    blueprintModuleId: string;
+    answeredCount: number;
+    correctCount: number;
+    accuracyPercent: number;
+    includesOffline: boolean;
+  }> = [];
 
   const txClient = {
     user: {
@@ -739,12 +748,24 @@ function createExamTestSetup(options?: {
       },
       async findMany(args: {
         where: {
-          attemptId: string;
+          attemptId?: string;
+          selectedOptionId?: { not: null };
+          isCorrect?: { not: null };
+          attempt?: { userId: string; status: { in: AttemptStatus[] } };
           questionId?: { in: string[] };
-          question?: { reviewStatus: ReviewStatus; licenceStatus: { in: LicenceStatus[] } };
+          question?: {
+            reviewStatus?: ReviewStatus;
+            licenceStatus?: { in: LicenceStatus[] };
+            blueprintModuleId?: { in: string[] };
+          };
         };
         skip?: number;
         take?: number;
+        select?: {
+          isCorrect?: boolean;
+          question?: unknown;
+          attempt?: unknown;
+        };
         include?: {
           question: {
             include: {
@@ -755,18 +776,47 @@ function createExamTestSetup(options?: {
         };
       }) {
         const filtered = attemptResponses.filter((resp) => {
-          if (resp.attemptId !== args.where.attemptId) return false;
+          if (args.where.attemptId !== undefined && resp.attemptId !== args.where.attemptId) {
+            return false;
+          }
+          if (args.where.selectedOptionId?.not === null && resp.selectedOptionId === null) {
+            return false;
+          }
+          if (args.where.isCorrect?.not === null && resp.isCorrect === null) {
+            return false;
+          }
+          if (args.where.attempt !== undefined) {
+            const att = attempts.find((cand) => cand.id === resp.attemptId);
+            if (
+              att === undefined ||
+              att.userId !== args.where.attempt.userId ||
+              !args.where.attempt.status.in.includes(att.status)
+            ) {
+              return false;
+            }
+          }
           if (args.where.questionId !== undefined) {
             return args.where.questionId.in.includes(resp.questionId);
           }
           if (args.where.question !== undefined) {
-            const allowed = new Set(args.where.question.licenceStatus.in);
             const q = questions.find((cand) => cand.id === resp.questionId);
-            return (
-              q !== undefined &&
-              q.reviewStatus === args.where.question.reviewStatus &&
-              allowed.has(q.licenceStatus)
-            );
+            if (q === undefined) return false;
+            if (
+              args.where.question.blueprintModuleId !== undefined &&
+              !args.where.question.blueprintModuleId.in.includes(q.blueprintModuleId)
+            ) {
+              return false;
+            }
+            if (
+              args.where.question.reviewStatus !== undefined &&
+              q.reviewStatus !== args.where.question.reviewStatus
+            ) {
+              return false;
+            }
+            if (args.where.question.licenceStatus !== undefined) {
+              const allowed = new Set(args.where.question.licenceStatus.in);
+              if (!allowed.has(q.licenceStatus)) return false;
+            }
           }
           return true;
         });
@@ -775,6 +825,17 @@ function createExamTestSetup(options?: {
           args.take !== undefined
             ? filtered.slice(start, start + args.take)
             : filtered.slice(start);
+        if (args.select !== undefined) {
+          return sliced.map((resp) => {
+            const q = questions.find((cand) => cand.id === resp.questionId);
+            const att = attempts.find((cand) => cand.id === resp.attemptId);
+            return {
+              ...resp,
+              ...(args.select?.question !== undefined && q !== undefined ? { question: q } : {}),
+              ...(args.select?.attempt !== undefined && att !== undefined ? { attempt: att } : {}),
+            };
+          });
+        }
         if (args.include === undefined) {
           return sliced;
         }
@@ -797,6 +858,44 @@ function createExamTestSetup(options?: {
             },
           };
         });
+      },
+    },
+    masterySnapshot: {
+      async upsert(args: {
+        where: { userId_blueprintModuleId: { userId: string; blueprintModuleId: string } };
+        create: {
+          userId: string;
+          blueprintModuleId: string;
+          answeredCount: number;
+          correctCount: number;
+          accuracyPercent: number;
+          includesOffline: boolean;
+        };
+        update: {
+          answeredCount: number;
+          correctCount: number;
+          accuracyPercent: number;
+          includesOffline: boolean;
+        };
+      }) {
+        const existing = masterySnapshots.find(
+          (row) =>
+            row.userId === args.where.userId_blueprintModuleId.userId &&
+            row.blueprintModuleId === args.where.userId_blueprintModuleId.blueprintModuleId,
+        );
+        if (existing !== undefined) {
+          existing.answeredCount = args.update.answeredCount;
+          existing.correctCount = args.update.correctCount;
+          existing.accuracyPercent = args.update.accuracyPercent;
+          existing.includesOffline = args.update.includesOffline;
+          return existing;
+        }
+        const created = {
+          id: randomUUID(),
+          ...args.create,
+        };
+        masterySnapshots.push(created);
+        return created;
       },
     },
   };
@@ -871,6 +970,7 @@ function createExamTestSetup(options?: {
     examSittings,
     attempts,
     attemptResponses,
+    masterySnapshots,
     questions,
     q1Id,
     q2Id,
@@ -1899,9 +1999,10 @@ test('POST /submit auto-submits as EXPIRED_SUBMITTED on timeout and TUTOR PUT /r
 
 test('EC-03: pass expiry during an active TIMED attempt allows completion & scoring, then blocks new paid attempts', async () => {
   let now = new Date('2026-12-11T23:00:00.000Z');
-  const { appPromise, accessToken, entitlements, questions, q1Id, q2Id } = createExamTestSetup({
-    now: () => now,
-  });
+  const { appPromise, accessToken, entitlements, questions, q1Id, q2Id, masterySnapshots } =
+    createExamTestSetup({
+      now: () => now,
+    });
 
   entitlements.push({
     id: randomUUID(),
@@ -1976,6 +2077,12 @@ test('EC-03: pass expiry during an active TIMED attempt allows completion & scor
     assert.equal(resultRes.statusCode, 200);
     assert.equal(resultRes.json<{ passed: boolean }>().passed, true);
     assert.equal(entitlements[0]?.status, 'EXPIRED');
+    assert.equal(masterySnapshots.length, 1);
+    assert.equal(masterySnapshots[0]?.blueprintModuleId, MODULE_ID);
+    assert.equal(masterySnapshots[0]?.answeredCount, 2);
+    assert.equal(masterySnapshots[0]?.correctCount, 2);
+    assert.equal(masterySnapshots[0]?.accuracyPercent, 100);
+    assert.equal(masterySnapshots[0]?.includesOffline, false);
 
     // 3. Starting a new paid-only attempt after validUntil must fail with 403 ENTITLEMENT_REQUIRED
     const newPaidAttempt = await app.inject({

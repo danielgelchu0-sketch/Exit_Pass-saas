@@ -30,6 +30,8 @@ import { createPrismaPaymentRepository } from './payments/payment-repository.ts'
 import { createPaymentService } from './payments/payment-service.ts';
 import { createPrismaProfileRepository } from './profile/profile-repository.ts';
 import { createProfileService } from './profile/profile-service.ts';
+import { createPrismaReadinessRepository } from './readiness/readiness-repository.ts';
+import { createReadinessService } from './readiness/readiness-service.ts';
 import { createPrismaSyncRepository, createSyncService } from './sync/index.ts';
 
 export const PACKAGE_NAME = 'api' as const;
@@ -87,6 +89,11 @@ export async function startApiServer(): Promise<StartedApiServer> {
   const profileRepository = createPrismaProfileRepository(prisma);
   const profileService = createProfileService({
     repository: profileRepository,
+    logger,
+  });
+  const readinessRepository = createPrismaReadinessRepository(prisma);
+  const readinessService = createReadinessService({
+    repository: readinessRepository,
     logger,
   });
   const examRepository = createPrismaExamRepository(prisma);
@@ -179,6 +186,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     tokenService,
     catalogService,
     profileService,
+    readinessService,
     examService,
     entitlementService,
     orderService,

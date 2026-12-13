@@ -32,6 +32,8 @@ import { registerPaymentRoutes } from './payments/payment-routes.ts';
 import type { PaymentService } from './payments/payment-service.ts';
 import { registerProfileRoutes } from './profile/profile-routes.ts';
 import type { ProfileService } from './profile/profile-service.ts';
+import { registerReadinessRoutes } from './readiness/readiness-routes.ts';
+import type { ReadinessService } from './readiness/readiness-service.ts';
 import { registerSyncRoutes } from './sync/sync-routes.ts';
 import type { SyncService } from './sync/sync-service.ts';
 
@@ -47,6 +49,7 @@ export interface BuildAppDeps {
   readonly tokenService?: TokenService | undefined;
   readonly catalogService?: CatalogService | undefined;
   readonly profileService?: ProfileService | undefined;
+  readonly readinessService?: ReadinessService | undefined;
   readonly examService?: ExamService | undefined;
   readonly entitlementService?: EntitlementService | undefined;
   readonly orderService?: OrderService | undefined;
@@ -189,6 +192,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.profileService !== undefined && deps.tokenService !== undefined) {
     registerProfileRoutes(app, deps.profileService, deps.tokenService);
+  }
+
+  if (deps.readinessService !== undefined && deps.tokenService !== undefined) {
+    registerReadinessRoutes(app, deps.readinessService, deps.tokenService);
   }
 
   if (deps.examService !== undefined && deps.tokenService !== undefined) {

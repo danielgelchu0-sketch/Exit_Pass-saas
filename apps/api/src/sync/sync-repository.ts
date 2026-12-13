@@ -1,5 +1,6 @@
 import type { AttemptMode, Prisma, PrismaClient } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
+import { updateMasterySnapshotsForAttempt } from '../readiness/mastery-updater.ts';
 
 export const OFFLINE_SYNC_GRACE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
@@ -51,6 +52,7 @@ type SyncTx = Pick<
   | 'attempt'
   | 'attemptResponse'
   | 'attemptEvent'
+  | 'masterySnapshot'
 >;
 
 const PUBLISHED_VERIFIED_QUESTION_FILTER = {
@@ -812,6 +814,10 @@ export function createPrismaSyncRepository(
               mockExamId: currentAttempt.mockExamId,
               status: finalStatus,
               submittedAt: finalSubmittedAt ?? input.now,
+            });
+            await updateMasterySnapshotsForAttempt(tx, {
+              userId: user.id,
+              attemptId,
             });
           }
         }

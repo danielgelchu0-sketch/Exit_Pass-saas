@@ -1,5 +1,6 @@
 import type { AttemptMode, AttemptStatus, Prisma, PrismaClient } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
+import { updateMasterySnapshotsForAttempt } from '../readiness/mastery-updater.ts';
 
 export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 2;
 export const DEFAULT_TOPIC_PRACTICE_LIMIT = 20;
@@ -216,6 +217,7 @@ type ExamTx = Pick<
   | 'questionOption'
   | 'attempt'
   | 'attemptResponse'
+  | 'masterySnapshot'
 >;
 
 interface DeliveryQuestionRecord {
@@ -426,7 +428,7 @@ async function requireOwnedAttemptAndActiveUser(tx: ExamTx, attemptId: string, u
 
 async function finalizeAndScoreAttempt(
   tx: ExamTx,
-  attempt: { readonly id: string; readonly mockExamId: string | null },
+  attempt: { readonly id: string; readonly userId: string; readonly mockExamId: string | null },
   targetStatus: 'SUBMITTED' | 'EXPIRED_SUBMITTED',
   now: Date,
 ): Promise<{
@@ -537,6 +539,11 @@ async function finalizeAndScoreAttempt(
       };
     }
   }
+
+  await updateMasterySnapshotsForAttempt(tx, {
+    userId: attempt.userId,
+    attemptId: attempt.id,
+  });
 
   return {
     status: targetStatus,

@@ -244,6 +244,15 @@ export function createSyncTestHarness(options?: {
   const attempts = new Map<string, StoredAttemptRow>();
   const attemptResponses: StoredAttemptResponseRow[] = [];
   const attemptEvents: StoredAttemptEventRow[] = [];
+  const masterySnapshots: Array<{
+    id: string;
+    userId: string;
+    blueprintModuleId: string;
+    answeredCount: number;
+    correctCount: number;
+    accuracyPercent: number;
+    includesOffline: boolean;
+  }> = [];
 
   const txClient = {
     user: {
@@ -359,17 +368,57 @@ export function createSyncTestHarness(options?: {
     attemptResponse: {
       count: async (args: { where: { attemptId: string } }) =>
         attemptResponses.filter((r) => r.attemptId === args.where.attemptId).length,
-      findMany: async (args: { where: { attemptId: string } }) =>
+      findMany: async (args: {
+        where: {
+          attemptId?: string;
+          selectedOptionId?: { not: null };
+          isCorrect?: { not: null };
+          attempt?: { userId: string; status: { in: AttemptStatus[] } };
+          question?: { blueprintModuleId?: { in: string[] } };
+        };
+      }) =>
         attemptResponses
-          .filter((r) => r.attemptId === args.where.attemptId)
+          .filter((r) => {
+            if (args.where.attemptId !== undefined && r.attemptId !== args.where.attemptId) {
+              return false;
+            }
+            if (args.where.selectedOptionId?.not === null && r.selectedOptionId === null) {
+              return false;
+            }
+            if (args.where.isCorrect?.not === null && r.isCorrect === null) {
+              return false;
+            }
+            if (args.where.attempt !== undefined) {
+              const att = attempts.get(r.attemptId);
+              if (
+                att === undefined ||
+                att.userId !== args.where.attempt.userId ||
+                !args.where.attempt.status.in.includes(att.status)
+              ) {
+                return false;
+              }
+            }
+            if (args.where.question?.blueprintModuleId !== undefined) {
+              const q = questions.find((item) => item.id === r.questionId);
+              if (
+                q === undefined ||
+                !args.where.question.blueprintModuleId.in.includes(q.blueprintModuleId)
+              ) {
+                return false;
+              }
+            }
+            return true;
+          })
           .map((r) => {
             const q = questions.find((item) => item.id === r.questionId);
             if (q === undefined) {
               throw new Error(`Missing question ${r.questionId}`);
             }
+            const att = attempts.get(r.attemptId);
             return {
               ...r,
               question: q,
+              ...(att !== undefined ? { attempt: att } : {}),
             };
           }),
       createMany: async (args: {
@@ -518,6 +567,44 @@ export function createSyncTestHarness(options?: {
         return { count };
       },
     },
+    masterySnapshot: {
+      upsert: async (args: {
+        where: { userId_blueprintModuleId: { userId: string; blueprintModuleId: string } };
+        create: {
+          userId: string;
+          blueprintModuleId: string;
+          answeredCount: number;
+          correctCount: number;
+          accuracyPercent: number;
+          includesOffline: boolean;
+        };
+        update: {
+          answeredCount: number;
+          correctCount: number;
+          accuracyPercent: number;
+          includesOffline: boolean;
+        };
+      }) => {
+        const existing = masterySnapshots.find(
+          (row) =>
+            row.userId === args.where.userId_blueprintModuleId.userId &&
+            row.blueprintModuleId === args.where.userId_blueprintModuleId.blueprintModuleId,
+        );
+        if (existing !== undefined) {
+          existing.answeredCount = args.update.answeredCount;
+          existing.correctCount = args.update.correctCount;
+          existing.accuracyPercent = args.update.accuracyPercent;
+          existing.includesOffline = args.update.includesOffline;
+          return existing;
+        }
+        const created = {
+          id: randomUUID(),
+          ...args.create,
+        };
+        masterySnapshots.push(created);
+        return created;
+      },
+    },
   };
 
   const prismaStub = {
@@ -541,6 +628,7 @@ export function createSyncTestHarness(options?: {
     attempts,
     attemptResponses,
     attemptEvents,
+    masterySnapshots,
     entitlements,
     setNow(next: Date): void {
       currentNow = next;
@@ -649,6 +737,12 @@ test('syncAttempts persists offline attempt idempotently across duplicate replay
   });
   assert.equal(reviewResult.attempt.verificationStatus, 'UNVERIFIED_OFFLINE');
   assert.equal(reviewResult.passed, true);
+
+  assert.equal(harness.masterySnapshots.length, 1);
+  assert.deepEqual(harness.masterySnapshots[0]?.answeredCount, 2);
+  assert.deepEqual(harness.masterySnapshots[0]?.correctCount, 1);
+  assert.deepEqual(harness.masterySnapshots[0]?.accuracyPercent, 50);
+  assert.deepEqual(harness.masterySnapshots[0]?.includesOffline, true);
 });
 
 test('out-of-order cross-batch events and stale RESPONSE_SAVED converge to deterministic final score', async () => {
