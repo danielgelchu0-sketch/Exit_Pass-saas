@@ -1,6 +1,8 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp, type ApiAppInstance } from './app.ts';
+import { createPrismaAdminCatalogRepository } from './admin/admin-catalog-repository.ts';
+import { createAdminCatalogService } from './admin/admin-catalog-service.ts';
 import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
 import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
@@ -175,6 +177,11 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: syncRepository,
     logger,
   });
+  const adminCatalogRepository = createPrismaAdminCatalogRepository(prisma);
+  const adminCatalogService = createAdminCatalogService({
+    repository: adminCatalogRepository,
+    logger,
+  });
 
   const app = await buildApp({
     config,
@@ -193,6 +200,7 @@ export async function startApiServer(): Promise<StartedApiServer> {
     paymentService,
     offlinePackService,
     syncService,
+    adminCatalogService,
   });
 
   await app.listen({ port: config.port, host: config.host });

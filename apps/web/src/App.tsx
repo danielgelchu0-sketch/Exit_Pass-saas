@@ -36,6 +36,7 @@ import {
   type ReadinessMeResponse,
 } from './lib/api-client.ts';
 import { formatSittingValidityLabel, saveStoredCheckoutOrder } from './lib/checkout-helpers.ts';
+import { isAdminRole } from './lib/admin-helpers.ts';
 import {
   buildReadinessViewModel,
   loadStoredReadinessSnapshot,
@@ -60,6 +61,7 @@ import {
 import { getTelegramHandle, getTelegramSupportUrl } from './lib/support.ts';
 import { isExamAttemptActive } from './lib/sw-update.ts';
 import { useSwUpdate } from './lib/use-sw-update.ts';
+import { AdminPage } from './pages/AdminPage.tsx';
 import { CheckoutPage } from './pages/CheckoutPage.tsx';
 import { CheckoutStatusPage } from './pages/CheckoutStatusPage.tsx';
 import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
@@ -78,6 +80,7 @@ function routeFromPathname(pathname: string): AppRoute {
   if (pathname === '/review') return 'review';
   if (pathname === '/checkout') return 'checkout';
   if (pathname === '/checkout/status') return 'checkout-status';
+  if (pathname === '/admin') return 'admin';
   return 'home';
 }
 
@@ -183,19 +186,21 @@ export function App(): React.JSX.Element {
       ? 'help'
       : session === null
         ? 'login'
-        : needsOnboarding || requestedRoute === 'onboarding'
-          ? 'onboarding'
-          : requestedRoute === 'exam' && activeAttempt !== null
-            ? 'exam'
-            : requestedRoute === 'review' && reviewAttemptId !== null
-              ? 'review'
-              : requestedRoute === 'checkout'
-                ? 'checkout'
-                : requestedRoute === 'checkout-status'
-                  ? 'checkout-status'
-                  : requestedRoute === 'readiness'
-                    ? 'readiness'
-                    : 'home';
+        : requestedRoute === 'admin'
+          ? 'admin'
+          : needsOnboarding || requestedRoute === 'onboarding'
+            ? 'onboarding'
+            : requestedRoute === 'exam' && activeAttempt !== null
+              ? 'exam'
+              : requestedRoute === 'review' && reviewAttemptId !== null
+                ? 'review'
+                : requestedRoute === 'checkout'
+                  ? 'checkout'
+                  : requestedRoute === 'checkout-status'
+                    ? 'checkout-status'
+                    : requestedRoute === 'readiness'
+                      ? 'readiness'
+                      : 'home';
 
   const withTokenRefresh = useCallback(
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
@@ -831,6 +836,7 @@ export function App(): React.JSX.Element {
     <AppShell
       route={activeRoute}
       isAuthenticated={session !== null}
+      isAdmin={isAdminRole(session?.user.role)}
       isTimedExamActive={isTimedExamActive}
       isOffline={!isOnline || activeAttempt?.isOffline === true}
       dataSaverActive={effectiveDataSaver.enabled}
@@ -948,6 +954,16 @@ export function App(): React.JSX.Element {
           onPracticeTopic={handlePracticeTopic}
           onStartCheckout={() => navigate('checkout')}
           onDismissUpgrade={() => setUpgradePrompt(null)}
+          onBackHome={() => navigate('home')}
+        />
+      )}
+
+      {activeRoute === 'admin' && session !== null && (
+        <AdminPage
+          apiClient={apiClient}
+          userRole={session.user.role}
+          withTokenRefresh={withTokenRefresh}
+          onCatalogChanged={() => void loadMocks()}
           onBackHome={() => navigate('home')}
         />
       )}

@@ -3,6 +3,7 @@ import type { UserRole } from '@prisma/client';
 import type { Logger } from 'pino';
 import { UUID_PATTERN } from '@exit-pass/content-schema';
 import { AppError } from '@exit-pass/shared';
+import { assertSingleOperatorAdmin } from '../auth/auth-guard.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
 import {
   derivePackCek,
@@ -96,12 +97,6 @@ function assertUuid(value: string, fieldName: string): string {
     throw new AppError('VALIDATION_ERROR', `Invalid ${fieldName} format`);
   }
   return trimmed;
-}
-
-function assertSingleOperatorAdmin(role: UserRole): void {
-  if (role !== 'SUPER_ADMIN' && role !== 'OPS_ADMIN') {
-    throw new AppError('FORBIDDEN', 'Admin access required');
-  }
 }
 
 /**

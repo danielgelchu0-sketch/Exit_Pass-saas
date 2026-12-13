@@ -9,6 +9,8 @@ import Fastify, {
 } from 'fastify';
 import type { Logger } from 'pino';
 import { AppError, toErrorEnvelope } from '@exit-pass/shared';
+import { registerAdminCatalogRoutes } from './admin/admin-catalog-routes.ts';
+import type { AdminCatalogService } from './admin/admin-catalog-service.ts';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
 import type { OtpVerifyService } from './auth/otp-verify-service.ts';
@@ -56,6 +58,7 @@ export interface BuildAppDeps {
   readonly paymentService?: PaymentService | undefined;
   readonly offlinePackService?: OfflinePackService | undefined;
   readonly syncService?: SyncService | undefined;
+  readonly adminCatalogService?: AdminCatalogService | undefined;
 }
 
 export interface HealthResponse {
@@ -220,6 +223,10 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.syncService !== undefined && deps.tokenService !== undefined) {
     registerSyncRoutes(app, deps.syncService, deps.tokenService);
+  }
+
+  if (deps.adminCatalogService !== undefined && deps.tokenService !== undefined) {
+    registerAdminCatalogRoutes(app, deps.adminCatalogService, deps.tokenService);
   }
 
   return app;

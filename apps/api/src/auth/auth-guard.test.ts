@@ -1,7 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AppError } from '@exit-pass/shared';
-import { authenticateRequest, extractBearerToken } from './auth-guard.ts';
+import {
+  assertSingleOperatorAdmin,
+  authenticateAdminRequest,
+  authenticateRequest,
+  extractBearerToken,
+  isSingleOperatorAdminRole,
+} from './auth-guard.ts';
 import { createTokenService } from './token-service.ts';
 
 const TEST_JWT_SECRET = 'test_jwt_secret_value_at_least_32_bytes_long';
@@ -46,5 +52,67 @@ test('authenticateRequest verifies JWT claims and rejects expired tokens with 40
         new Date('2026-04-01T10:15:01.000Z'),
       ),
     (err: unknown) => err instanceof AppError && err.statusCode === 401,
+  );
+});
+
+test('authenticateAdminRequest allows SUPER_ADMIN and OPS_ADMIN and rejects non-admin roles with 403', () => {
+  const tokenService = createTokenService({ jwtSecret: TEST_JWT_SECRET, accessTokenTtlSec: 900 });
+  const issuedAt = new Date('2026-04-01T10:00:00.000Z');
+  const checkNow = new Date('2026-04-01T10:05:00.000Z');
+
+  assert.equal(isSingleOperatorAdminRole('SUPER_ADMIN'), true);
+  assert.equal(isSingleOperatorAdminRole('OPS_ADMIN'), true);
+  assert.equal(isSingleOperatorAdminRole('LEARNER'), false);
+
+  for (const allowedRole of ['SUPER_ADMIN', 'OPS_ADMIN'] as const) {
+    assert.doesNotThrow(() => assertSingleOperatorAdmin(allowedRole));
+    const jwt = tokenService.signAccessToken({
+      userId: `admin-${allowedRole}`,
+      role: allowedRole,
+      deviceId: 'device-admin',
+      now: issuedAt,
+    });
+    const claims = authenticateAdminRequest(
+      { headers: { authorization: `Bearer ${jwt}` } },
+      tokenService,
+      checkNow,
+    );
+    assert.equal(claims.role, allowedRole);
+  }
+
+  for (const forbiddenRole of [
+    'LEARNER',
+    'GROUP_ADMIN',
+    'CONTENT_AUTHOR',
+    'CONTENT_REVIEWER',
+  ] as const) {
+    assert.throws(
+      () => assertSingleOperatorAdmin(forbiddenRole),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 403 && err.code === 'FORBIDDEN',
+    );
+
+    const jwt = tokenService.signAccessToken({
+      userId: `user-${forbiddenRole}`,
+      role: forbiddenRole,
+      deviceId: 'device-user',
+      now: issuedAt,
+    });
+    assert.throws(
+      () =>
+        authenticateAdminRequest(
+          { headers: { authorization: `Bearer ${jwt}` } },
+          tokenService,
+          checkNow,
+        ),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 403 && err.code === 'FORBIDDEN',
+    );
+  }
+
+  assert.throws(
+    () => authenticateAdminRequest({ headers: {} }, tokenService, checkNow),
+    (err: unknown) =>
+      err instanceof AppError && err.statusCode === 401 && err.code === 'UNAUTHORIZED',
   );
 });

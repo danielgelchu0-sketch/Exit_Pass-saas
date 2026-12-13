@@ -7,6 +7,7 @@ import {
   validateUpdateQuestionInput,
 } from '@exit-pass/content-schema';
 import { AppError } from '@exit-pass/shared';
+import { assertSingleOperatorAdmin } from '../auth/auth-guard.ts';
 import type {
   AdminQuestionRecord,
   LearnerQuestionItem,
@@ -44,12 +45,6 @@ export interface QuestionServiceDeps {
   readonly repository: QuestionRepository;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
-}
-
-function assertSingleOperatorAdmin(role: UserRole): void {
-  if (role !== 'SUPER_ADMIN' && role !== 'OPS_ADMIN') {
-    throw new AppError('FORBIDDEN', 'Single-operator admin access required');
-  }
 }
 
 function assertUuid(value: string, fieldName: string): string {

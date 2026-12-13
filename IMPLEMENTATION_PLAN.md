@@ -147,7 +147,7 @@
 
 ## Phase P7: Single-Operator Admin Dashboard (Prerequisites: P2, P4)
 
-- [ ] **P7-01 Single-Admin Auth Guard & Catalog / Sitting / Pricing Manager**
+- [x] **P7-01 Single-Admin Auth Guard & Catalog / Sitting / Pricing Manager**
   - **Goal:** Gate `/admin` and `/v1/admin/*` to `SUPER_ADMIN` / `OPS_ADMIN` (single operator) and build straightforward CRUD UI + endpoints for `Discipline`, `Blueprint`, `ExamSitting` (`Africa/Addis_Ababa`), and ETB `PriceVersion`s.
   - **Satisfies:** `FR-025`, `BR-007`
   - **Acceptance Criteria:** Owner can launch a discipline, edit blueprint weights (100%), set exam sitting dates, and publish new ETB prices without altering past orders.

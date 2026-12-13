@@ -5,6 +5,7 @@ import {
   LogOut,
   MessageCircle,
   Settings,
+  ShieldCheck,
   TrendingUp,
   WifiOff,
 } from 'lucide-react';
@@ -19,11 +20,13 @@ export type AppRoute =
   | 'exam'
   | 'review'
   | 'checkout'
-  | 'checkout-status';
+  | 'checkout-status'
+  | 'admin';
 
 export interface AppShellProps {
   readonly route: AppRoute;
   readonly isAuthenticated: boolean;
+  readonly isAdmin?: boolean | undefined;
   readonly isTimedExamActive?: boolean | undefined;
   readonly isOffline?: boolean | undefined;
   readonly dataSaverActive?: boolean | undefined;
@@ -146,6 +149,26 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                     <Settings className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                     <span>Profile</span>
                   </button>
+
+                  {props.isAdmin === true && (
+                    <button
+                      type="button"
+                      onClick={() => props.onNavigate('admin')}
+                      aria-current={props.route === 'admin' ? 'page' : undefined}
+                      className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                        props.route === 'admin'
+                          ? 'bg-surface-alt text-primary'
+                          : 'text-text hover:bg-surface-alt'
+                      }`}
+                    >
+                      <ShieldCheck
+                        className="h-5 w-5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Admin</span>
+                    </button>
+                  )}
 
                   {props.onSignOut !== undefined && (
                     <button

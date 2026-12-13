@@ -399,6 +399,89 @@ export interface ReadinessMeResponse {
   readonly computedAt: string;
 }
 
+export type ReviewStatus =
+  'DRAFT' | 'IN_REVIEW' | 'CHANGES_REQUESTED' | 'APPROVED' | 'PUBLISHED' | 'ARCHIVED';
+
+export interface AdminDisciplineItem {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly amharicName: string | null;
+  readonly isLaunched: boolean;
+  readonly examQuestionCount: number | null;
+  readonly examDurationMinutes: number | null;
+  readonly permittedAidsJson: Record<string, boolean | string | number> | null;
+  readonly createdAt: string;
+}
+
+export interface AdminBlueprintModuleItem {
+  readonly id: string;
+  readonly blueprintId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly weightPercent: number;
+  readonly sortOrder: number;
+}
+
+export interface AdminBlueprintModulePayload {
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle?: string | null | undefined;
+  readonly weightPercent: number;
+  readonly sortOrder?: number | undefined;
+}
+
+export interface AdminBlueprintItem {
+  readonly id: string;
+  readonly disciplineId: string;
+  readonly disciplineCode: string;
+  readonly disciplineName: string;
+  readonly versionNumber: number;
+  readonly sourceRef: string;
+  readonly reviewStatus: ReviewStatus;
+  readonly effectiveFrom: string | null;
+  readonly createdAt: string;
+  readonly modules: readonly AdminBlueprintModuleItem[];
+}
+
+export interface AdminExamSittingItem {
+  readonly id: string;
+  readonly code: string;
+  readonly label: string;
+  readonly examWindowStart: string;
+  readonly examWindowEnd: string;
+  readonly passValidFrom: string;
+  readonly passValidUntil: string;
+  readonly passMarkPercent: number;
+  readonly isActive: boolean;
+  readonly createdAt: string;
+}
+
+export interface AdminPriceVersionItem {
+  readonly id: string;
+  readonly productId: string;
+  readonly currency: string;
+  readonly amountMinor: number;
+  readonly taxMinor: number;
+  readonly isTaxInclusive: boolean;
+  readonly effectiveFrom: string;
+  readonly effectiveUntil: string | null;
+  readonly createdAt: string;
+}
+
+export interface AdminProductWithPricesItem {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly type: 'SEASON_PASS' | 'GROUP_SEAT_PACK';
+  readonly disciplineId: string | null;
+  readonly examSittingId: string;
+  readonly isActive: boolean;
+  readonly createdAt: string;
+  readonly priceVersions: readonly AdminPriceVersionItem[];
+}
+
 export type ErrorContext =
   | 'otp-request'
   | 'otp-verify'
@@ -407,6 +490,7 @@ export type ErrorContext =
   | 'exam'
   | 'checkout'
   | 'readiness'
+  | 'admin'
   | 'general';
 
 export class ClientRequestError extends Error {
@@ -567,6 +651,105 @@ export interface ExitPassApiClient {
   downloadOfflinePack(accessToken: string, downloadUrl: string): Promise<Uint8Array>;
   syncAttempts(accessToken: string, payload: SyncAttemptsPayload): Promise<SyncAttemptsResponse>;
   getMyReadiness(accessToken: string, disciplineId?: string): Promise<ReadinessMeResponse>;
+  adminListDisciplines(accessToken: string): Promise<readonly AdminDisciplineItem[]>;
+  adminCreateDiscipline(
+    accessToken: string,
+    payload: {
+      readonly code: string;
+      readonly name: string;
+      readonly amharicName?: string | null | undefined;
+      readonly isLaunched?: boolean | undefined;
+      readonly examQuestionCount?: number | null | undefined;
+      readonly examDurationMinutes?: number | null | undefined;
+    },
+  ): Promise<AdminDisciplineItem>;
+  adminUpdateDiscipline(
+    accessToken: string,
+    disciplineId: string,
+    payload: {
+      readonly name?: string | undefined;
+      readonly amharicName?: string | null | undefined;
+      readonly isLaunched?: boolean | undefined;
+      readonly examQuestionCount?: number | null | undefined;
+      readonly examDurationMinutes?: number | null | undefined;
+    },
+  ): Promise<AdminDisciplineItem>;
+  adminListBlueprints(
+    accessToken: string,
+    disciplineId?: string,
+  ): Promise<readonly AdminBlueprintItem[]>;
+  adminCreateBlueprint(
+    accessToken: string,
+    payload: {
+      readonly disciplineId: string;
+      readonly sourceRef: string;
+      readonly reviewStatus?: ReviewStatus | undefined;
+      readonly modules: readonly AdminBlueprintModulePayload[];
+    },
+  ): Promise<AdminBlueprintItem>;
+  adminUpdateBlueprint(
+    accessToken: string,
+    blueprintId: string,
+    payload: {
+      readonly sourceRef?: string | undefined;
+      readonly reviewStatus?: ReviewStatus | undefined;
+      readonly modules?: readonly AdminBlueprintModulePayload[] | undefined;
+    },
+  ): Promise<AdminBlueprintItem>;
+  adminListSittings(accessToken: string): Promise<readonly AdminExamSittingItem[]>;
+  adminCreateSitting(
+    accessToken: string,
+    payload: {
+      readonly code: string;
+      readonly label: string;
+      readonly examWindowStart: string;
+      readonly examWindowEnd: string;
+      readonly passValidFrom: string;
+      readonly passValidUntil: string;
+      readonly passMarkPercent?: number | undefined;
+      readonly isActive?: boolean | undefined;
+    },
+  ): Promise<AdminExamSittingItem>;
+  adminUpdateSitting(
+    accessToken: string,
+    sittingId: string,
+    payload: {
+      readonly label?: string | undefined;
+      readonly examWindowStart?: string | undefined;
+      readonly examWindowEnd?: string | undefined;
+      readonly passValidFrom?: string | undefined;
+      readonly passValidUntil?: string | undefined;
+      readonly passMarkPercent?: number | undefined;
+      readonly isActive?: boolean | undefined;
+    },
+  ): Promise<AdminExamSittingItem>;
+  adminListPricing(accessToken: string): Promise<readonly AdminProductWithPricesItem[]>;
+  adminCreateProduct(
+    accessToken: string,
+    payload: {
+      readonly code: string;
+      readonly name: string;
+      readonly disciplineId?: string | null | undefined;
+      readonly examSittingId: string;
+      readonly isActive?: boolean | undefined;
+    },
+  ): Promise<AdminProductWithPricesItem>;
+  adminUpdateProduct(
+    accessToken: string,
+    productId: string,
+    payload: { readonly name?: string | undefined; readonly isActive?: boolean | undefined },
+  ): Promise<AdminProductWithPricesItem>;
+  adminCreatePriceVersion(
+    accessToken: string,
+    payload: {
+      readonly productId: string;
+      readonly amountMinor: number;
+      readonly taxMinor: number;
+      readonly isTaxInclusive: boolean;
+      readonly effectiveFrom: string;
+      readonly effectiveUntil?: string | null | undefined;
+    },
+  ): Promise<AdminPriceVersionItem>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -586,6 +769,7 @@ function resolveDefaultBaseUrl(): string {
 interface RawErrorEnvelope {
   readonly error?: {
     readonly code?: string | undefined;
+    readonly message?: string | undefined;
   };
 }
 
@@ -607,14 +791,23 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
 
     if (!response.ok) {
       let errorCode: string | undefined;
+      let serverMessage: string | undefined;
       try {
         const body = (await response.json()) as RawErrorEnvelope;
         errorCode = body.error?.code;
+        serverMessage = body.error?.message;
       } catch {
         errorCode = undefined;
+        serverMessage = undefined;
       }
 
-      const message = toPlainEnglishErrorMessage(response.status, errorCode, context);
+      const message =
+        context === 'admin' &&
+        (response.status === 400 || response.status === 404 || response.status === 409) &&
+        typeof serverMessage === 'string' &&
+        serverMessage.trim().length > 0
+          ? serverMessage
+          : toPlainEnglishErrorMessage(response.status, errorCode, context);
       throw new ClientRequestError(message, {
         status: response.status,
         code: errorCode,
@@ -1036,6 +1229,170 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         },
         'readiness',
       );
+    },
+
+    async adminListDisciplines(accessToken: string): Promise<readonly AdminDisciplineItem[]> {
+      const data = await requestJson<{ readonly disciplines: readonly AdminDisciplineItem[] }>(
+        '/v1/admin/disciplines',
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.disciplines;
+    },
+
+    async adminCreateDiscipline(accessToken, payload): Promise<AdminDisciplineItem> {
+      const data = await requestJson<{ readonly discipline: AdminDisciplineItem }>(
+        '/v1/admin/disciplines',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.discipline;
+    },
+
+    async adminUpdateDiscipline(accessToken, disciplineId, payload): Promise<AdminDisciplineItem> {
+      const data = await requestJson<{ readonly discipline: AdminDisciplineItem }>(
+        `/v1/admin/disciplines/${encodeURIComponent(disciplineId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.discipline;
+    },
+
+    async adminListBlueprints(
+      accessToken: string,
+      disciplineId?: string,
+    ): Promise<readonly AdminBlueprintItem[]> {
+      const qs =
+        disciplineId !== undefined && disciplineId.trim().length > 0
+          ? `?disciplineId=${encodeURIComponent(disciplineId.trim())}`
+          : '';
+      const data = await requestJson<{ readonly blueprints: readonly AdminBlueprintItem[] }>(
+        `/v1/admin/blueprints${qs}`,
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.blueprints;
+    },
+
+    async adminCreateBlueprint(accessToken, payload): Promise<AdminBlueprintItem> {
+      const data = await requestJson<{ readonly blueprint: AdminBlueprintItem }>(
+        '/v1/admin/blueprints',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.blueprint;
+    },
+
+    async adminUpdateBlueprint(accessToken, blueprintId, payload): Promise<AdminBlueprintItem> {
+      const data = await requestJson<{ readonly blueprint: AdminBlueprintItem }>(
+        `/v1/admin/blueprints/${encodeURIComponent(blueprintId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.blueprint;
+    },
+
+    async adminListSittings(accessToken: string): Promise<readonly AdminExamSittingItem[]> {
+      const data = await requestJson<{ readonly sittings: readonly AdminExamSittingItem[] }>(
+        '/v1/admin/sittings',
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.sittings;
+    },
+
+    async adminCreateSitting(accessToken, payload): Promise<AdminExamSittingItem> {
+      const data = await requestJson<{ readonly sitting: AdminExamSittingItem }>(
+        '/v1/admin/sittings',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.sitting;
+    },
+
+    async adminUpdateSitting(accessToken, sittingId, payload): Promise<AdminExamSittingItem> {
+      const data = await requestJson<{ readonly sitting: AdminExamSittingItem }>(
+        `/v1/admin/sittings/${encodeURIComponent(sittingId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.sitting;
+    },
+
+    async adminListPricing(accessToken: string): Promise<readonly AdminProductWithPricesItem[]> {
+      const data = await requestJson<{ readonly products: readonly AdminProductWithPricesItem[] }>(
+        '/v1/admin/pricing',
+        { method: 'GET', headers: { Authorization: `Bearer ${accessToken}` } },
+        'admin',
+      );
+      return data.products;
+    },
+
+    async adminCreateProduct(accessToken, payload): Promise<AdminProductWithPricesItem> {
+      const data = await requestJson<{ readonly product: AdminProductWithPricesItem }>(
+        '/v1/admin/products',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.product;
+    },
+
+    async adminUpdateProduct(
+      accessToken: string,
+      productId: string,
+      payload: { readonly name?: string | undefined; readonly isActive?: boolean | undefined },
+    ): Promise<AdminProductWithPricesItem> {
+      const data = await requestJson<{ readonly product: AdminProductWithPricesItem }>(
+        `/v1/admin/products/${encodeURIComponent(productId)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.product;
+    },
+
+    async adminCreatePriceVersion(accessToken, payload): Promise<AdminPriceVersionItem> {
+      const data = await requestJson<{ readonly priceVersion: AdminPriceVersionItem }>(
+        '/v1/admin/pricing',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+          body: JSON.stringify(payload),
+        },
+        'admin',
+      );
+      return data.priceVersion;
     },
   };
 }
