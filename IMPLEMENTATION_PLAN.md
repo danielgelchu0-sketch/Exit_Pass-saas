@@ -164,7 +164,7 @@
 
 ## Phase P8: MVP Verification & Launch Gate (Prerequisites: P1–P7)
 
-- [ ] **P8-01 Core Automated Test Gate & Bundle Budget Check**
+- [x] **P8-01 Core Automated Test Gate & Bundle Budget Check**
   - **Goal:** Verify full test suite passes (Chapa signed webhook/verify/mismatch/reconcile, exam scoring, 2-mock paywall, offline sync deduplication, clock-tamper guard, PII log redaction) and `apps/web` gzipped initial shell ≤ 250 KB.
   - **Satisfies:** `NFR-002`, `NFR-008`, `CLAUDE.md §10`
   - **Acceptance Criteria:** `npm run lint && npm run format && npm run typecheck && npm test --workspaces --if-present && npm run build && npm run budget` all pass green.
