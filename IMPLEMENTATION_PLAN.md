@@ -168,7 +168,7 @@
   - **Goal:** Verify full test suite passes (Chapa signed webhook/verify/mismatch/reconcile, exam scoring, 2-mock paywall, offline sync deduplication, clock-tamper guard, PII log redaction) and `apps/web` gzipped initial shell ≤ 250 KB.
   - **Satisfies:** `NFR-002`, `NFR-008`, `CLAUDE.md §10`
   - **Acceptance Criteria:** `npm run lint && npm run format && npm run typecheck && npm test --workspaces --if-present && npm run build && npm run budget` all pass green.
-- [ ] **P8-02 Staging Smoke Test, Mobile Viewport Check & Backup Runbook**
+- [x] **P8-02 Staging Smoke Test, Mobile Viewport Check & Backup Runbook**
   - **Goal:** Document `infra/` deploy + Postgres PITR backup/restore steps, test full learner flow on Chapa sandbox and `360×800` mobile Chrome viewport, and verify plain-English copy, `/help` How-to-Use/FAQ page, and `@Exit_pass` Telegram DM links across login, app shell, and checkout status (without appearing during `TIMED` exams).
   - **Satisfies:** `NFR-001`, `NFR-006`, `docs/02 §8`
   - **Acceptance Criteria:** End-to-end flow (OTP login → `/help` FAQ → 2 free mocks + `Passed`/`Failed` review → paywall → Chapa sandbox checkout → offline Study & Topic Practice → online sync → readiness) and Telegram links verified on 360px viewport.
