@@ -138,7 +138,7 @@
   - **Goal:** Update `MasterySnapshot` on online submit and offline sync per `(userId, blueprintModuleId)` and implement `GET /v1/readiness/me` computing qualitative band (`Not yet` / `Borderline` / `On track`) + top 3 weak modules + method summary (`BR-008`, strictly zero numeric pass probability).
   - **Satisfies:** `FR-017`, `BR-008`
   - **Acceptance Criteria:** Minimum sample threshold enforced before issuing `On track`; response never contains numeric pass probability; unit tests cover edge cases.
-- [ ] **P6-02 Readiness Dashboard UI**
+- [x] **P6-02 Readiness Dashboard UI**
   - **Goal:** Build learner Readiness view showing plain-English band (`"Needs More Practice"` / `"Almost Ready"` / `"Ready to Pass"`), per-topic progress bars, top 3 weakest topics with a **"Practice This Topic"** button, offline-data note (`"Includes offline practice"`), and method/limits disclosure.
   - **Satisfies:** `FR-017`, `BR-008`, `docs/02 §8`
   - **Acceptance Criteria:** Topic progress bars, plain-English labels, and method/limits disclosure render clearly; zero unverified probability percentages in DOM.

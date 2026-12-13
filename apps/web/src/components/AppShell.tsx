@@ -1,9 +1,25 @@
 import type { ReactNode } from 'react';
-import { BookOpen, HelpCircle, LogOut, MessageCircle, Settings, WifiOff } from 'lucide-react';
+import {
+  BookOpen,
+  HelpCircle,
+  LogOut,
+  MessageCircle,
+  Settings,
+  TrendingUp,
+  WifiOff,
+} from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
 export type AppRoute =
-  'home' | 'login' | 'onboarding' | 'help' | 'exam' | 'review' | 'checkout' | 'checkout-status';
+  | 'home'
+  | 'login'
+  | 'onboarding'
+  | 'help'
+  | 'readiness'
+  | 'exam'
+  | 'review'
+  | 'checkout'
+  | 'checkout-status';
 
 export interface AppShellProps {
   readonly route: AppRoute;
@@ -99,6 +115,24 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
               {props.isAuthenticated && (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => props.onNavigate('readiness')}
+                    aria-current={props.route === 'readiness' ? 'page' : undefined}
+                    className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
+                      props.route === 'readiness'
+                        ? 'bg-surface-alt text-primary'
+                        : 'text-text hover:bg-surface-alt'
+                    }`}
+                  >
+                    <TrendingUp
+                      className="h-5 w-5 shrink-0"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>Readiness</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => props.onNavigate('onboarding')}

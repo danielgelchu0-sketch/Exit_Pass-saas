@@ -11,6 +11,7 @@ import {
   Play,
   RefreshCw,
   Settings,
+  TrendingUp,
   WifiOff,
 } from 'lucide-react';
 import { AppShell, type AppRoute } from './components/AppShell.tsx';
@@ -32,8 +33,14 @@ import {
   type ExamAttemptMode,
   type InstitutionItem,
   type MockExamItem,
+  type ReadinessMeResponse,
 } from './lib/api-client.ts';
 import { formatSittingValidityLabel, saveStoredCheckoutOrder } from './lib/checkout-helpers.ts';
+import {
+  buildReadinessViewModel,
+  loadStoredReadinessSnapshot,
+  saveStoredReadinessSnapshot,
+} from './lib/readiness-helpers.ts';
 import {
   loadDataSaverOverride,
   resolveEffectiveDataSaver,
@@ -60,9 +67,11 @@ import { ExamReviewPage } from './pages/ExamReviewPage.tsx';
 import { HelpPage } from './pages/HelpPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { OnboardingPage } from './pages/OnboardingPage.tsx';
+import { ReadinessPage } from './pages/ReadinessPage.tsx';
 
 function routeFromPathname(pathname: string): AppRoute {
   if (pathname === '/help') return 'help';
+  if (pathname === '/readiness') return 'readiness';
   if (pathname === '/onboarding') return 'onboarding';
   if (pathname === '/login') return 'login';
   if (pathname === '/exam') return 'exam';
@@ -121,6 +130,10 @@ export function App(): React.JSX.Element {
     session !== null ? loadDataSaverOverride(session.user.id) : null,
   );
   const [savingDataSaver, setSavingDataSaver] = useState<boolean>(false);
+  const [readiness, setReadiness] = useState<ReadinessMeResponse | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState<boolean>(false);
+  const [readinessError, setReadinessError] = useState<string | null>(null);
+  const [readinessIsCached, setReadinessIsCached] = useState<boolean>(false);
 
   const deviceId = useMemo(
     () =>
@@ -180,7 +193,9 @@ export function App(): React.JSX.Element {
                 ? 'checkout'
                 : requestedRoute === 'checkout-status'
                   ? 'checkout-status'
-                  : 'home';
+                  : requestedRoute === 'readiness'
+                    ? 'readiness'
+                    : 'home';
 
   const withTokenRefresh = useCallback(
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
@@ -253,6 +268,53 @@ export function App(): React.JSX.Element {
     }
   }, [apiClient, session, withTokenRefresh]);
 
+  const loadReadiness = useCallback(async (): Promise<void> => {
+    if (session === null || session.user.disciplineId === null) {
+      setReadiness(null);
+      setReadinessError(null);
+      setReadinessIsCached(false);
+      return;
+    }
+
+    const disciplineId = session.user.disciplineId;
+    const cached = loadStoredReadinessSnapshot(session.user.id, disciplineId);
+    if (!isOnline) {
+      if (cached !== null) {
+        setReadiness(cached);
+        setReadinessError(null);
+        setReadinessIsCached(true);
+      } else {
+        setReadiness(null);
+        setReadinessIsCached(false);
+        setReadinessError('Connect to the internet to view your pass readiness.');
+      }
+      return;
+    }
+
+    setReadinessLoading(true);
+    setReadinessError(null);
+    try {
+      const result = await withTokenRefresh((token) =>
+        apiClient.getMyReadiness(token, disciplineId),
+      );
+      saveStoredReadinessSnapshot(session.user.id, result);
+      setReadiness(result);
+      setReadinessIsCached(false);
+    } catch (err: unknown) {
+      if (cached !== null) {
+        setReadiness(cached);
+        setReadinessIsCached(true);
+        setReadinessError(null);
+      } else if (err instanceof ClientRequestError) {
+        setReadinessError(err.userMessage);
+      } else {
+        setReadinessError('Connection is slow. Please try again.');
+      }
+    } finally {
+      setReadinessLoading(false);
+    }
+  }, [apiClient, isOnline, session, withTokenRefresh]);
+
   const loadOfflineState = useCallback(async (): Promise<void> => {
     if (session === null || session.user.disciplineId === null) {
       setOfflineSnapshot(null);
@@ -295,6 +357,7 @@ export function App(): React.JSX.Element {
 
         if (result.ackedCount > 0 || result.syncedAttemptIds.length > 0) {
           await loadOfflineState();
+          void loadReadiness();
           if (!silent) {
             setOfflineNotice('Offline results synced to your account.');
           }
@@ -325,7 +388,16 @@ export function App(): React.JSX.Element {
         }
       }
     },
-    [apiClient, deviceId, isOnline, loadOfflineState, offlineStudy, session, withTokenRefresh],
+    [
+      apiClient,
+      deviceId,
+      isOnline,
+      loadOfflineState,
+      loadReadiness,
+      offlineStudy,
+      session,
+      withTokenRefresh,
+    ],
   );
 
   useEffect(() => {
@@ -345,6 +417,9 @@ export function App(): React.JSX.Element {
       setSelectedInstitution(null);
       setMocks([]);
       setOfflineSnapshot(null);
+      setReadiness(null);
+      setReadinessError(null);
+      setReadinessIsCached(false);
       return;
     }
 
@@ -363,11 +438,12 @@ export function App(): React.JSX.Element {
 
     void loadMocks();
     void loadOfflineState();
+    void loadReadiness();
 
     return () => {
       cancelled = true;
     };
-  }, [apiClient, loadMocks, loadOfflineState, session]);
+  }, [apiClient, loadMocks, loadOfflineState, loadReadiness, session]);
 
   const handleSignedIn = useCallback(
     (nextSession: AuthSession): void => {
@@ -403,6 +479,9 @@ export function App(): React.JSX.Element {
     setHasActivePass(false);
     setHasExpiredPass(false);
     setCheckoutOrderId(null);
+    setReadiness(null);
+    setReadinessError(null);
+    setReadinessIsCached(false);
     navigate('login');
     if (current !== null) {
       void apiClient.logout(current.accessToken, current.refreshToken).catch(() => {
@@ -439,7 +518,12 @@ export function App(): React.JSX.Element {
   );
 
   const handleStartAttempt = useCallback(
-    async (mode: ExamAttemptMode, mockExamId?: string, mockTitle?: string): Promise<void> => {
+    async (
+      mode: ExamAttemptMode,
+      mockExamId?: string,
+      mockTitle?: string,
+      blueprintModuleId?: string,
+    ): Promise<void> => {
       setStartingAttempt(true);
       setAttemptError(null);
       setUpgradePrompt(null);
@@ -449,6 +533,7 @@ export function App(): React.JSX.Element {
           apiClient.startAttempt(token, {
             mode,
             ...(mockExamId !== undefined ? { mockExamId } : {}),
+            ...(blueprintModuleId !== undefined ? { blueprintModuleId } : {}),
           }),
         );
         const attemptSession: ActiveAttemptSession = {
@@ -491,11 +576,12 @@ export function App(): React.JSX.Element {
       navigate('review');
       void loadMocks();
       void loadOfflineState();
+      void loadReadiness();
       if (isOnline) {
         void syncPendingOfflineAttempts({ silent: true });
       }
     },
-    [isOnline, loadMocks, loadOfflineState, navigate, syncPendingOfflineAttempts],
+    [isOnline, loadMocks, loadOfflineState, loadReadiness, navigate, syncPendingOfflineAttempts],
   );
 
   const handleDownloadOfflinePack = useCallback(async (): Promise<void> => {
@@ -649,6 +735,23 @@ export function App(): React.JSX.Element {
     [deviceFingerprint, deviceId, loadOfflineState, navigate, offlineStudy, session],
   );
 
+  const handlePracticeTopic = useCallback(
+    (blueprintModuleId: string, topicTitle: string): void => {
+      if (isOnline) {
+        void handleStartAttempt('TUTOR', undefined, `Practice: ${topicTitle}`, blueprintModuleId);
+        return;
+      }
+      if (offlineSnapshot?.unlocked !== null && offlineSnapshot?.unlocked !== undefined) {
+        void handleStartOfflineAttempt('TUTOR', undefined, blueprintModuleId);
+        return;
+      }
+      setAttemptError(
+        'Connect to the internet or download your offline study pack to practice this topic.',
+      );
+    },
+    [handleStartAttempt, handleStartOfflineAttempt, isOnline, offlineSnapshot?.unlocked],
+  );
+
   const effectiveDataSaver = useMemo(
     () =>
       resolveEffectiveDataSaver({
@@ -701,6 +804,18 @@ export function App(): React.JSX.Element {
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
   const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
   const swUpdate = useSwUpdate(isAttemptInProgress);
+
+  const pendingOfflineSyncCount = useMemo(
+    () =>
+      offlineSnapshot?.recentAttempts.filter(
+        (a) => a.status !== 'IN_PROGRESS' && a.syncStatus === 'PENDING',
+      ).length ?? 0,
+    [offlineSnapshot?.recentAttempts],
+  );
+  const homeReadinessVm = useMemo(
+    () => (readiness !== null ? buildReadinessViewModel(readiness) : null),
+    [readiness],
+  );
 
   const offlineAccess =
     session !== null
@@ -814,6 +929,26 @@ export function App(): React.JSX.Element {
             navigate('home');
             void loadMocks();
           }}
+        />
+      )}
+
+      {activeRoute === 'readiness' && session !== null && (
+        <ReadinessPage
+          readiness={readiness}
+          disciplineName={selectedDiscipline?.name ?? null}
+          loading={readinessLoading}
+          error={readinessError}
+          isOnline={isOnline}
+          isCachedFallback={readinessIsCached}
+          pendingOfflineSyncCount={pendingOfflineSyncCount}
+          startingAttempt={startingAttempt}
+          attemptError={attemptError}
+          upgradePrompt={upgradePrompt}
+          onRefresh={() => void loadReadiness()}
+          onPracticeTopic={handlePracticeTopic}
+          onStartCheckout={() => navigate('checkout')}
+          onDismissUpgrade={() => setUpgradePrompt(null)}
+          onBackHome={() => navigate('home')}
         />
       )}
 
@@ -970,6 +1105,59 @@ export function App(): React.JSX.Element {
               {attemptError}
             </div>
           )}
+
+          <section
+            aria-labelledby="home-readiness-heading"
+            className="rounded-lg border border-border bg-surface p-5 sm:p-6"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2
+                    id="home-readiness-heading"
+                    className="text-[1.25rem] font-semibold text-text"
+                  >
+                    Pass Readiness
+                  </h2>
+                  {homeReadinessVm !== null && (
+                    <span className="rounded-sm border border-border bg-surface-alt px-2.5 py-0.5 text-[0.875rem] font-semibold text-text">
+                      {homeReadinessVm.bandDisplay.label}
+                    </span>
+                  )}
+                  {homeReadinessVm !== null && homeReadinessVm.offlineNote !== null && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2 py-0.5 text-[0.75rem] font-semibold text-primary">
+                      <WifiOff
+                        className="h-3.5 w-3.5 shrink-0"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>{homeReadinessVm.offlineNote}</span>
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-[0.875rem] text-muted">
+                  {homeReadinessVm !== null
+                    ? homeReadinessVm.sampleSummary
+                    : readinessLoading
+                      ? 'Checking your topic progress...'
+                      : 'See your progress across exam topics and practice your weakest areas.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => navigate('readiness')}
+                className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-surface-alt px-4 text-[0.875rem] font-semibold text-text hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <TrendingUp
+                  className="h-5 w-5 shrink-0 text-primary"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>View Readiness &amp; Topics</span>
+              </button>
+            </div>
+          </section>
 
           <section
             aria-labelledby="offline-study-heading"

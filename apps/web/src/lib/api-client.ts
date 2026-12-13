@@ -365,8 +365,49 @@ export interface SyncAttemptsResponse {
   readonly rejected: readonly SyncRejectedEvent[];
 }
 
+export type ReadinessBand = 'NOT_YET' | 'BORDERLINE' | 'ON_TRACK';
+
+export interface ReadinessModuleSummary {
+  readonly blueprintModuleId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly weightPercent: number;
+  readonly sortOrder: number;
+  readonly answeredCount: number;
+  readonly correctCount: number;
+  readonly accuracyPercent: number;
+  readonly includesOffline: boolean;
+}
+
+export interface WeakModuleSummary extends ReadinessModuleSummary {
+  readonly weightedGapPoints: number;
+}
+
+export interface ReadinessMeResponse {
+  readonly disciplineId: string;
+  readonly blueprintId: string;
+  readonly band: ReadinessBand;
+  readonly minimumSampleMet: boolean;
+  readonly completedMocksCount: number;
+  readonly totalAnsweredCount: number;
+  readonly passMarkPercent: number;
+  readonly topWeakModules: readonly WeakModuleSummary[];
+  readonly modules: readonly ReadinessModuleSummary[];
+  readonly methodSummary: string;
+  readonly includesOffline: boolean;
+  readonly computedAt: string;
+}
+
 export type ErrorContext =
-  'otp-request' | 'otp-verify' | 'profile' | 'catalog' | 'exam' | 'checkout' | 'general';
+  | 'otp-request'
+  | 'otp-verify'
+  | 'profile'
+  | 'catalog'
+  | 'exam'
+  | 'checkout'
+  | 'readiness'
+  | 'general';
 
 export class ClientRequestError extends Error {
   public readonly status: number | undefined;
@@ -428,6 +469,9 @@ export function toPlainEnglishErrorMessage(
     return 'You do not have access to this action right now.';
   }
   if (code === 'NOT_FOUND' || status === 404) {
+    if (context === 'readiness') {
+      return 'Study topics for your department are not published yet. Please check back soon.';
+    }
     return 'We could not find that option. Please refresh the list and try again.';
   }
   if (code === 'VALIDATION_ERROR' || status === 400) {
@@ -522,6 +566,7 @@ export interface ExitPassApiClient {
   ): Promise<IssueOfflinePackLeaseResponse>;
   downloadOfflinePack(accessToken: string, downloadUrl: string): Promise<Uint8Array>;
   syncAttempts(accessToken: string, payload: SyncAttemptsPayload): Promise<SyncAttemptsResponse>;
+  getMyReadiness(accessToken: string, disciplineId?: string): Promise<ReadinessMeResponse>;
 }
 
 function resolveDefaultBaseUrl(): string {
@@ -973,6 +1018,23 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
           body: JSON.stringify(payload),
         },
         'general',
+      );
+    },
+
+    async getMyReadiness(accessToken: string, disciplineId?: string): Promise<ReadinessMeResponse> {
+      const qs =
+        disciplineId !== undefined && disciplineId.trim().length > 0
+          ? `?disciplineId=${encodeURIComponent(disciplineId.trim())}`
+          : '';
+      return requestJson<ReadinessMeResponse>(
+        `/v1/readiness/me${qs}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'readiness',
       );
     },
   };

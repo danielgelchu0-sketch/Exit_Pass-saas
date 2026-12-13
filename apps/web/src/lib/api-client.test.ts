@@ -560,3 +560,82 @@ test('createApiClient handles offline pack manifest, lease, binary download, and
   assert.equal(decodeAccessTokenDeviceId(`hdr.${payloadB64}.sig`), 'dev-uuid-123');
   assert.equal(decodeAccessTokenDeviceId('not-a-jwt'), null);
 });
+
+test('createApiClient fetches readiness summary and maps 404 blueprint-missing error plainly', async () => {
+  const seenUrls: string[] = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    seenUrls.push(url);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('Authorization'), 'Bearer jwt-readiness');
+
+    if (url.endsWith('/v1/readiness/me?disciplineId=disc-1')) {
+      return new Response(
+        JSON.stringify({
+          disciplineId: 'disc-1',
+          blueprintId: 'bp-1',
+          band: 'BORDERLINE',
+          minimumSampleMet: true,
+          completedMocksCount: 2,
+          totalAnsweredCount: 120,
+          passMarkPercent: 50,
+          topWeakModules: [
+            {
+              blueprintModuleId: 'mod-1',
+              code: 'MOD_1',
+              title: 'Operating Systems',
+              amharicTitle: null,
+              weightPercent: 40,
+              sortOrder: 1,
+              answeredCount: 40,
+              correctCount: 18,
+              accuracyPercent: 45,
+              includesOffline: true,
+              weightedGapPoints: 2,
+            },
+          ],
+          modules: [
+            {
+              blueprintModuleId: 'mod-1',
+              code: 'MOD_1',
+              title: 'Operating Systems',
+              amharicTitle: null,
+              weightPercent: 40,
+              sortOrder: 1,
+              answeredCount: 40,
+              correctCount: 18,
+              accuracyPercent: 45,
+              includesOffline: true,
+            },
+          ],
+          methodSummary: 'Weighted by official blueprint.',
+          includesOffline: true,
+          computedAt: '2026-12-13T10:00:00.000Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({ error: { code: 'NOT_FOUND', message: 'No published blueprint found' } }),
+      { status: 404, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
+  const readiness = await client.getMyReadiness('jwt-readiness', 'disc-1');
+  assert.equal(readiness.band, 'BORDERLINE');
+  assert.equal(readiness.topWeakModules.length, 1);
+  assert.equal(readiness.includesOffline, true);
+  assert.equal(seenUrls[0], 'https://api.example.test/v1/readiness/me?disciplineId=disc-1');
+
+  await assert.rejects(
+    () => client.getMyReadiness('jwt-readiness', 'disc-missing'),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.status === 404 &&
+      err.userMessage.includes('not published yet') &&
+      !err.userMessage.includes('404') &&
+      !err.userMessage.includes('NOT_FOUND'),
+  );
+});
