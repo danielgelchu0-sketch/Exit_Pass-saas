@@ -24,12 +24,12 @@ Exit_Pass explicitly prohibits generic SaaS visual tropes and competitor imitati
 
 | Token Role | Light Hex | Dark Hex | Usage |
 | --- | --- | --- | --- |
-| `--ep-color-bg` | `#F8F9FA` | `#0B0F14` | App canvas background |
-| `--ep-color-surface` | `#FFFFFF` | `#131A22` | Cards, question pane, sheets, top/bottom bars |
-| `--ep-color-surface-alt` | `#F1F3F5` | `#1B2430` | Selected option tint, table headers, subtle containers |
+| `--ep-color-bg` | `#E8EFF5` | `#0B0F14` | App canvas background |
+| `--ep-color-surface` | `#F8FAFC` | `#131A22` | Cards, question pane, sheets, top/bottom bars |
+| `--ep-color-surface-alt` | `#EDF3F8` | `#1B2430` | Selected option tint, table headers, subtle containers |
 | `--ep-color-text` | `#111827` | `#F3F4F6` | Primary body text, stems, headings |
 | `--ep-color-text-muted` | `#4B5563` | `#9CA3AF` | Metadata, secondary labels, timestamps |
-| `--ep-color-border` | `#D1D5DB` | `#2D3748` | 1px flat hairlines, option borders, dividers |
+| `--ep-color-border` | `#CBD5E1` | `#2D3748` | 1px flat hairlines, option borders, dividers |
 | `--ep-color-primary` | `#0F5C4D` | `#34D399` | Primary CTAs, active nav indicator, focus ring |
 | `--ep-color-primary-hover` | `#0A4237` | `#10B981` | Hover/active state for primary button |
 | `--ep-color-on-primary` | `#FFFFFF` | `#052E16` | Text/icon on primary fill |
@@ -47,21 +47,21 @@ Exit_Pass explicitly prohibits generic SaaS visual tropes and competitor imitati
 
 | Foreground / Background Pair | Light Contrast | Dark Contrast | WCAG 2.2 AA Pass |
 | --- | --- | --- | --- |
-| `--ep-color-text` on `--ep-color-bg` | **16.83 : 1** | **17.46 : 1** | PASS |
-| `--ep-color-text` on `--ep-color-surface` | **17.74 : 1** | **15.92 : 1** | PASS |
-| `--ep-color-text` on `--ep-color-surface-alt` | **15.95 : 1** | **14.22 : 1** | PASS |
-| `--ep-color-text-muted` on `--ep-color-bg` | **7.17 : 1** | **7.57 : 1** | PASS |
-| `--ep-color-text-muted` on `--ep-color-surface` | **7.56 : 1** | **6.90 : 1** | PASS |
-| `--ep-color-text-muted` on `--ep-color-surface-alt` | **6.79 : 1** | **6.17 : 1** | PASS |
-| `--ep-color-primary` on `--ep-color-surface` | **7.90 : 1** | **9.11 : 1** | PASS |
+| `--ep-color-text` on `--ep-color-bg` | **15.29 : 1** | **17.46 : 1** | PASS |
+| `--ep-color-text` on `--ep-color-surface` | **16.96 : 1** | **15.92 : 1** | PASS |
+| `--ep-color-text` on `--ep-color-surface-alt` | **15.86 : 1** | **14.22 : 1** | PASS |
+| `--ep-color-text-muted` on `--ep-color-bg` | **6.51 : 1** | **7.57 : 1** | PASS |
+| `--ep-color-text-muted` on `--ep-color-surface` | **7.22 : 1** | **6.90 : 1** | PASS |
+| `--ep-color-text-muted` on `--ep-color-surface-alt` | **6.76 : 1** | **6.17 : 1** | PASS |
+| `--ep-color-primary` on `--ep-color-surface` | **7.55 : 1** | **9.11 : 1** | PASS |
 | `--ep-color-on-primary` on `--ep-color-primary` | **7.90 : 1** | **7.75 : 1** | PASS |
 | `--ep-color-on-primary` on `--ep-color-primary-hover` | **11.37 : 1** | **5.88 : 1** | PASS |
-| `--ep-color-accent` on `--ep-color-surface` | **5.02 : 1** | **10.50 : 1** | PASS |
-| `--ep-color-success` on `--ep-color-surface` | **7.13 : 1** | **10.06 : 1** | PASS |
+| `--ep-color-accent` on `--ep-color-surface` | **4.80 : 1** | **10.50 : 1** | PASS |
+| `--ep-color-success` on `--ep-color-surface` | **6.81 : 1** | **10.06 : 1** | PASS |
 | `--ep-color-success` on `--ep-color-success-bg` | **6.77 : 1** | **8.55 : 1** | PASS |
-| `--ep-color-warning` on `--ep-color-surface` | **7.09 : 1** | **10.50 : 1** | PASS |
+| `--ep-color-warning` on `--ep-color-surface` | **6.78 : 1** | **10.50 : 1** | PASS |
 | `--ep-color-warning` on `--ep-color-warning-bg` | **6.84 : 1** | **8.97 : 1** | PASS |
-| `--ep-color-danger` on `--ep-color-surface` | **6.47 : 1** | **6.33 : 1** | PASS |
+| `--ep-color-danger` on `--ep-color-surface` | **6.18 : 1** | **6.33 : 1** | PASS |
 | `--ep-color-danger` on `--ep-color-danger-bg` | **5.91 : 1** | **5.84 : 1** | PASS |
 | `--ep-color-info` on `--ep-color-surface` | **8.72 : 1** | **6.89 : 1** | PASS |
 | `--ep-color-info` on `--ep-color-info-bg` | **8.01 : 1** | **5.78 : 1** | PASS |
@@ -157,12 +157,12 @@ Every primary screen implements explicit visual & interactive specifications for
 ```css
 :root {
   /* Colors — Light */
-  --ep-color-bg: #F8F9FA;
-  --ep-color-surface: #FFFFFF;
-  --ep-color-surface-alt: #F1F3F5;
+  --ep-color-bg: #E8EFF5;
+  --ep-color-surface: #F8FAFC;
+  --ep-color-surface-alt: #EDF3F8;
   --ep-color-text: #111827;
   --ep-color-text-muted: #4B5563;
-  --ep-color-border: #D1D5DB;
+  --ep-color-border: #CBD5E1;
   --ep-color-primary: #0F5C4D;
   --ep-color-primary-hover: #0A4237;
   --ep-color-on-primary: #FFFFFF;

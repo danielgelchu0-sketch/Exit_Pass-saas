@@ -1,0 +1,358 @@
+import { useState, type FormEvent } from 'react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Trash2 } from 'lucide-react';
+import {
+  ClientRequestError,
+  getOrCreateDeviceFingerprint,
+  getPlatformLabel,
+  type AuthSession,
+  type ExitPassApiClient,
+} from '../lib/api-client.ts';
+import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+
+export interface DeleteAccountPageProps {
+  readonly apiClient: ExitPassApiClient;
+  readonly session: AuthSession | null;
+  readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
+  readonly onAccountDeleted: () => void;
+  readonly onBack: () => void;
+}
+
+/**
+ * Standalone public `/delete-account` & in-app Data Rights page (`FR-028`).
+ * Works both when signed in and for uninstalled-app users via SMS OTP verification.
+ */
+export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Element {
+  const [phoneInput, setPhoneInput] = useState<string>(props.session?.user.phone ?? '');
+  const [challengeId, setChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState<string>('');
+  const [verifiedToken, setVerifiedToken] = useState<string | null>(null);
+  const [confirmPhone, setConfirmPhone] = useState<string>('');
+  const [busy, setBusy] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [deletedTicketId, setDeletedTicketId] = useState<string | null>(null);
+
+  const telegramHandle = getTelegramHandle();
+  const telegramUrl = getTelegramSupportUrl();
+  const hasAuthToken = props.session !== null || verifiedToken !== null;
+
+  const runWithToken = async <T,>(fn: (token: string) => Promise<T>): Promise<T> => {
+    if (props.session !== null) {
+      return props.withTokenRefresh(fn);
+    }
+    if (verifiedToken === null) {
+      throw new ClientRequestError('Verify your phone number first.', {
+        status: 401,
+        code: 'UNAUTHORIZED',
+      });
+    }
+    return fn(verifiedToken);
+  };
+
+  const handleRequestOtp = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErrorMessage(null);
+    setInfoMessage(null);
+    try {
+      const challenge = await props.apiClient.requestOtp({
+        phone: phoneInput.trim(),
+        consentAccepted: true,
+      });
+      setChallengeId(challenge.challengeId);
+      setInfoMessage('We sent a 6-digit verification code to your phone.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof ClientRequestError
+          ? err.userMessage
+          : 'Connection is slow. Please try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (busy || challengeId === null) return;
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      const verified = await props.apiClient.verifyOtp({
+        challengeId,
+        code: otpCode.trim(),
+        deviceFingerprint: getOrCreateDeviceFingerprint(),
+        platformLabel: getPlatformLabel(),
+        transferDevice: true,
+      });
+      setVerifiedToken(verified.accessToken);
+      setConfirmPhone(verified.user.phone);
+      setInfoMessage('Phone verified. You can download your data or delete your account below.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof ClientRequestError
+          ? err.userMessage
+          : 'Connection is slow. Please try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportData = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      const payload = await runWithToken((token) => props.apiClient.exportMyData(token));
+      if (typeof window !== 'undefined' && typeof Blob !== 'undefined') {
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'exit-pass-my-data.json';
+        anchor.click();
+        URL.revokeObjectURL(url);
+      }
+      setInfoMessage('Your account data export was downloaded.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof ClientRequestError
+          ? err.userMessage
+          : 'Could not download your data right now.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      const result = await runWithToken((token) =>
+        props.apiClient.requestAccountErasure(token, confirmPhone.trim()),
+      );
+      setDeletedTicketId(result.ticketId);
+      props.onAccountDeleted();
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof ClientRequestError
+          ? err.userMessage
+          : 'Could not complete deletion right now. Please try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (deletedTicketId !== null) {
+    return (
+      <section className="space-y-4 rounded-lg border border-success bg-[var(--ep-color-success-bg)] p-5 sm:p-6">
+        <div className="flex items-start gap-3">
+          <CheckCircle2
+            className="mt-0.5 h-6 w-6 shrink-0 text-success"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <div>
+            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Account Deleted</h1>
+            <p className="mt-2 text-[1rem] leading-[1.5] text-text">
+              Your phone number, profile name, and active sessions have been permanently deleted
+              from Exit_Pass. Any legally required payment ledger records are retained in anonymized
+              form without personal identity details.
+            </p>
+            <p className="mt-2 text-[0.875rem] text-muted">Reference: {deletedTicketId}</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={props.onBack}
+          className="ep-btn-primary px-4 text-[0.875rem]"
+        >
+          Back to Sign In
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
+            Delete Account &amp; Data Rights
+          </h1>
+          <p className="mt-1 text-[1rem] text-muted">
+            Export your data or permanently delete your Exit_Pass account.
+          </p>
+        </div>
+
+        <button type="button" onClick={props.onBack} className="ep-btn-nav">
+          <ArrowLeft
+            className="h-5 w-5 shrink-0 text-primary"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span>{props.session !== null ? 'Back to Home' : 'Back to Sign In'}</span>
+        </button>
+      </div>
+
+      <section className="rounded-lg border border-warning bg-[var(--ep-color-warning-bg)] p-4 text-[0.875rem] text-text sm:p-5">
+        <div className="flex items-start gap-2.5">
+          <AlertTriangle
+            className="mt-0.5 h-5 w-5 shrink-0 text-warning"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <p className="leading-[1.5]">
+            Deleting your account removes your phone number, display name, devices, and active
+            sessions permanently. Anonymized payment records required by Ethiopian tax law are kept
+            without personal identity details.
+          </p>
+        </div>
+      </section>
+
+      {errorMessage !== null && (
+        <div
+          role="alert"
+          className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-4 text-[0.875rem] text-danger"
+        >
+          {errorMessage}
+        </div>
+      )}
+
+      {infoMessage !== null && (
+        <div
+          role="status"
+          className="rounded-md border border-primary bg-[var(--ep-color-info-bg)] p-4 text-[0.875rem] text-text"
+        >
+          {infoMessage}
+        </div>
+      )}
+
+      {!hasAuthToken ? (
+        <section className="space-y-4 rounded-lg border border-border bg-surface p-5 sm:p-6">
+          <h2 className="text-[1.25rem] font-semibold text-text">
+            Step 1: Verify Your Phone Number
+          </h2>
+          {challengeId === null ? (
+            <form onSubmit={(e) => void handleRequestOtp(e)} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="delete-phone"
+                  className="block text-[0.875rem] font-medium text-text"
+                >
+                  Ethiopian Mobile Number
+                </label>
+                <input
+                  id="delete-phone"
+                  type="tel"
+                  required
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="0911234567"
+                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                />
+              </div>
+              <button type="submit" disabled={busy} className="ep-btn-primary w-full text-[1rem]">
+                {busy ? 'Sending code...' : 'Send Verification Code'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-4">
+              <div>
+                <label htmlFor="delete-otp" className="block text-[0.875rem] font-medium text-text">
+                  6-Digit SMS Code
+                </label>
+                <input
+                  id="delete-otp"
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value)}
+                  placeholder="123456"
+                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                />
+              </div>
+              <button type="submit" disabled={busy} className="ep-btn-primary w-full text-[1rem]">
+                {busy ? 'Verifying...' : 'Verify Phone'}
+              </button>
+            </form>
+          )}
+        </section>
+      ) : (
+        <div className="space-y-4">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-5">
+            <div>
+              <h2 className="text-[1.125rem] font-semibold text-text">Download Your Data</h2>
+              <p className="mt-1 text-[0.875rem] text-muted">
+                Save a JSON copy of your profile, exam history, and orders before deleting.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleExportData()}
+              className="ep-btn-secondary text-[0.875rem]"
+            >
+              <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Export My Data</span>
+            </button>
+          </section>
+
+          <section className="rounded-lg border border-danger bg-surface p-5 sm:p-6">
+            <h2 className="text-[1.125rem] font-semibold text-danger">
+              Permanently Delete Account
+            </h2>
+            <form onSubmit={(e) => void handleDeleteAccount(e)} className="mt-4 space-y-4">
+              <div>
+                <label
+                  htmlFor="confirm-delete-phone"
+                  className="block text-[0.875rem] font-medium text-text"
+                >
+                  Re-enter your phone number to confirm deletion
+                </label>
+                <input
+                  id="confirm-delete-phone"
+                  type="tel"
+                  required
+                  value={confirmPhone}
+                  onChange={(e) => setConfirmPhone(e.target.value)}
+                  placeholder="0911234567"
+                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-danger focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-danger px-4 font-semibold text-white hover:opacity-90 disabled:opacity-60"
+              >
+                <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{busy ? 'Deleting account...' : 'Delete My Account Forever'}</span>
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+
+      <p className="text-[0.875rem] text-muted">
+        Need help with your account?{' '}
+        <a
+          href={telegramUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-primary underline"
+        >
+          Message @{telegramHandle} on Telegram
+        </a>
+        .
+      </p>
+    </div>
+  );
+}

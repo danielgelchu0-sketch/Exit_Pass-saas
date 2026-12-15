@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
 import { buildApp } from './app.ts';
+import { createTokenService } from './auth/token-service.ts';
 import { loadApiConfig } from './config.ts';
 import { createLogger } from './observability/logger.ts';
 
@@ -78,6 +79,44 @@ test('GET /health returns 503 when DB health check fails and rejects disallowed 
     assert.equal(body.status, 'degraded');
     assert.equal(body.db, 'error');
     assert.equal(res.headers['access-control-allow-origin'], undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test('preHandler rejects valid JWT immediately when isDeviceActive returns false', async () => {
+  const tokenService = createTokenService({ jwtSecret: 'test-jwt-secret-123456' });
+  let deviceActive = true;
+  const app = await buildApp({
+    config: testConfig(),
+    checkDbHealth: async () => true,
+    tokenService,
+    isDeviceActive: async () => deviceActive,
+  });
+
+  app.get('/v1/test-protected', async () => ({ ok: true }));
+
+  try {
+    const accessToken = tokenService.signAccessToken({
+      userId: 'user-1',
+      role: 'LEARNER',
+      deviceId: 'device-1',
+    });
+
+    const firstRes = await app.inject({
+      method: 'GET',
+      url: '/v1/test-protected',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(firstRes.statusCode, 200);
+
+    deviceActive = false;
+    const revokedRes = await app.inject({
+      method: 'GET',
+      url: '/v1/test-protected',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(revokedRes.statusCode, 401);
   } finally {
     await app.close();
   }

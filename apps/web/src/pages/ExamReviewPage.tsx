@@ -143,15 +143,6 @@ function ReviewQuestionCard(props: {
                 fallbackText={item.explanation.rationaleMarkdown}
               />
             </div>
-            {item.explanation.amharicConceptNotes !== null &&
-              item.explanation.amharicConceptNotes.trim().length > 0 && (
-                <div
-                  lang="am"
-                  className="mt-3 rounded-md border border-border bg-surface p-3 text-[1rem] leading-[1.75] text-text"
-                >
-                  {item.explanation.amharicConceptNotes}
-                </div>
-              )}
           </div>
         )}
       </div>

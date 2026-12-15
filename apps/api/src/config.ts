@@ -1,6 +1,6 @@
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
-export type SmsProvider = 'mock';
+export type SmsProvider = 'mock' | 'smsethiopia';
 export type OfflinePackStorageMode = 'local' | 's3';
 
 const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
@@ -10,6 +10,8 @@ export const DEV_ONLY_OFFLINE_PACK_MASTER_KEY =
 export const DEFAULT_OFFLINE_PACK_STORAGE_DIR = '.data/offline-packs';
 export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
+export const DEFAULT_SMSETHIOPIA_BASE_URL = 'https://smsethiopia.com';
+export const DEFAULT_SMS_TIMEOUT_MS = 8000;
 export const DEFAULT_CHAPA_BASE_URL = 'https://api.chapa.co/v1';
 export const DEFAULT_CHAPA_TIMEOUT_MS = 8000;
 
@@ -25,6 +27,9 @@ export interface ApiConfig {
   readonly otpCooldownSec: number;
   readonly otpHashPepper: string;
   readonly smsProvider: SmsProvider;
+  readonly smsEthiopiaBaseUrl: string;
+  readonly smsEthiopiaApiKey: string | undefined;
+  readonly smsTimeoutMs: number;
   readonly jwtSecret: string;
   readonly accessTokenTtlSec: number;
   readonly refreshTokenTtlSec: number;
@@ -158,12 +163,16 @@ function parseJwtSecret(raw: string | undefined, nodeEnv: NodeEnv): string {
 
 function parseSmsProvider(raw: string | undefined): SmsProvider {
   const value = raw?.trim().toLowerCase() || 'mock';
-  if (value !== 'mock') {
+  if (value !== 'mock' && value !== 'smsethiopia') {
     throw new Error(
-      `Unsupported SMS_PROVIDER "${raw}": only "mock" is available until OQ-05 live provider is provisioned`,
+      `Unsupported SMS_PROVIDER "${raw}": supported providers are "mock" and "smsethiopia"`,
     );
   }
   return value;
+}
+
+function parseSmsEthiopiaBaseUrl(raw: string | undefined): string {
+  return parseOptionalHttpUrl(raw, 'SMSETHIOPIA_BASE_URL') ?? DEFAULT_SMSETHIOPIA_BASE_URL;
 }
 
 function parseChapaBaseUrl(raw: string | undefined): string {
@@ -239,6 +248,12 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
           })()
         : ['http://localhost:5173'];
 
+  const smsProvider = parseSmsProvider(env['SMS_PROVIDER']);
+  const smsEthiopiaApiKey = parseOptionalSecret(env['SMSETHIOPIA_API_KEY']);
+  if (smsProvider === 'smsethiopia' && smsEthiopiaApiKey === undefined) {
+    throw new Error('SMSETHIOPIA_API_KEY is required when SMS_PROVIDER=smsethiopia');
+  }
+
   return {
     databaseUrl: parseDatabaseUrl(env['DATABASE_URL']),
     port: parsePort(env['API_PORT']),
@@ -250,7 +265,16 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     otpTtlSec: parsePositiveInt(env['OTP_TTL_SEC'], 300, 'OTP_TTL_SEC', 60, 1800),
     otpCooldownSec: parsePositiveInt(env['OTP_COOLDOWN_SEC'], 60, 'OTP_COOLDOWN_SEC', 10, 600),
     otpHashPepper: parseOtpHashPepper(env['OTP_HASH_PEPPER'], nodeEnv),
-    smsProvider: parseSmsProvider(env['SMS_PROVIDER']),
+    smsProvider,
+    smsEthiopiaBaseUrl: parseSmsEthiopiaBaseUrl(env['SMSETHIOPIA_BASE_URL']),
+    smsEthiopiaApiKey,
+    smsTimeoutMs: parsePositiveInt(
+      env['SMS_TIMEOUT_MS'],
+      DEFAULT_SMS_TIMEOUT_MS,
+      'SMS_TIMEOUT_MS',
+      1000,
+      30_000,
+    ),
     jwtSecret: parseJwtSecret(env['JWT_SECRET'], nodeEnv),
     accessTokenTtlSec: parsePositiveInt(
       env['ACCESS_TOKEN_TTL_SEC'],

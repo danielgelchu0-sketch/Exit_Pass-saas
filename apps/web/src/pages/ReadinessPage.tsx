@@ -29,9 +29,12 @@ export interface ReadinessPageProps {
     readonly reason: UpgradePromptReason;
     readonly message?: string | undefined;
   } | null;
+  readonly isCompanionMode?: boolean | undefined;
+  readonly refreshingStatus?: boolean | undefined;
   readonly onRefresh: () => void;
   readonly onPracticeTopic: (blueprintModuleId: string, topicTitle: string) => void;
   readonly onStartCheckout: () => void;
+  readonly onRefreshStatus?: (() => void) | undefined;
   readonly onDismissUpgrade: () => void;
   readonly onBackHome: () => void;
 }
@@ -71,12 +74,12 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={props.onBackHome}
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <ArrowLeft className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+          <ArrowLeft
+            className="h-5 w-5 shrink-0 text-primary"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <span>Back to Home</span>
         </button>
 
@@ -85,7 +88,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
             type="button"
             disabled={props.loading}
             onClick={props.onRefresh}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            className="ep-btn-secondary text-[0.875rem]"
           >
             <RefreshCw
               className={`h-4 w-4 shrink-0 ${props.loading ? 'animate-spin' : ''}`}
@@ -101,7 +104,10 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
         <SeasonPassUpgradeCard
           reason={props.upgradePrompt.reason}
           customMessage={props.upgradePrompt.message}
+          isCompanionMode={props.isCompanionMode}
+          refreshingStatus={props.refreshingStatus}
           onStartCheckout={props.onStartCheckout}
+          onRefreshStatus={props.onRefreshStatus}
           onDismiss={props.onDismissUpgrade}
         />
       )}
@@ -265,11 +271,6 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
                           </span>
                         )}
                       </div>
-                      {topic.amharicTitle !== null && topic.amharicTitle.trim().length > 0 && (
-                        <p lang="am" className="text-[0.875rem] text-muted">
-                          {topic.amharicTitle}
-                        </p>
-                      )}
                       <p className="text-[0.875rem] text-muted tabular-nums">
                         {topic.summaryLabel}
                       </p>
@@ -290,7 +291,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
                       type="button"
                       disabled={props.startingAttempt}
                       onClick={() => props.onPracticeTopic(topic.blueprintModuleId, topic.title)}
-                      className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      className="ep-btn-primary shrink-0 px-4 text-[0.875rem]"
                     >
                       <BookCheck
                         className="h-5 w-5 shrink-0"
@@ -349,12 +350,6 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
                       {topic.statusLabel}
                     </span>
                   </div>
-
-                  {topic.amharicTitle !== null && topic.amharicTitle.trim().length > 0 && (
-                    <p lang="am" className="text-[0.875rem] text-muted">
-                      {topic.amharicTitle}
-                    </p>
-                  )}
 
                   <div className="h-3 w-full overflow-hidden rounded-sm bg-surface-alt">
                     <div

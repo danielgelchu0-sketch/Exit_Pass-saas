@@ -1,47 +1,30 @@
-import { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, WifiOff } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Check, Lock, RefreshCw, Search, X } from 'lucide-react';
+import { isAdminRole } from '../lib/admin-helpers.ts';
 import {
   ClientRequestError,
   type DisciplineItem,
   type ExitPassApiClient,
-  type InstitutionItem,
-  type InstitutionType,
   type LearnerUser,
 } from '../lib/api-client.ts';
-import { detectDefaultDataSaver } from '../lib/support.ts';
+import { searchAndRankDisciplines } from '../lib/discipline-search.ts';
 
 export interface OnboardingPageProps {
   readonly apiClient: ExitPassApiClient;
   readonly user: LearnerUser;
   readonly isFirstSetup: boolean;
-  readonly effectiveDataSaverPref?: boolean | undefined;
-  readonly onSaveProfile: (payload: {
-    readonly displayName: string | null;
-    readonly disciplineId: string;
-    readonly institutionId: string;
-    readonly dataSaverPref: boolean;
-  }) => Promise<void>;
+  readonly onSaveProfile: (payload: { readonly disciplineId: string }) => Promise<void>;
   readonly onCancel?: (() => void) | undefined;
 }
 
-/** Learner onboarding and profile selection screen (department, university, Data-Saver). */
+/** Searchable department selection screen (`disciplineId`). */
 export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
   const [disciplines, setDisciplines] = useState<readonly DisciplineItem[]>([]);
-  const [institutions, setInstitutions] = useState<readonly InstitutionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [displayName, setDisplayName] = useState(props.user.displayName ?? '');
+  const [searchQuery, setSearchQuery] = useState('');
   const [disciplineId, setDisciplineId] = useState(props.user.disciplineId ?? '');
-  const [institutionFilter, setInstitutionFilter] = useState<'ALL' | InstitutionType>('ALL');
-  const [institutionId, setInstitutionId] = useState(props.user.institutionId ?? '');
-  const [dataSaverPref, setDataSaverPref] = useState(
-    props.effectiveDataSaverPref ??
-      (props.user.disciplineId === null && !props.user.dataSaverPref
-        ? detectDefaultDataSaver()
-        : props.user.dataSaverPref),
-  );
-
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -49,12 +32,8 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
     setLoading(true);
     setLoadError(null);
     try {
-      const [loadedDisciplines, loadedInstitutions] = await Promise.all([
-        props.apiClient.listDisciplines(true),
-        props.apiClient.listInstitutions(),
-      ]);
+      const loadedDisciplines = await props.apiClient.listDisciplines(true);
       setDisciplines(loadedDisciplines);
-      setInstitutions(loadedInstitutions);
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
         setLoadError(err.userMessage);
@@ -70,10 +49,14 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
     void loadCatalog();
   }, [loadCatalog]);
 
-  const filteredInstitutions =
-    institutionFilter === 'ALL'
-      ? institutions
-      : institutions.filter((item) => item.type === institutionFilter);
+  const isOperator = isAdminRole(props.user.role);
+  const isSwitchLocked =
+    !props.isFirstSetup && !isOperator && (props.user.disciplineSwitchesUsed ?? 0) >= 1;
+
+  const rankedDisciplines = useMemo(
+    () => searchAndRankDisciplines(disciplines, searchQuery),
+    [disciplines, searchQuery],
+  );
 
   const selectedDiscipline = disciplines.find((d) => d.id === disciplineId);
 
@@ -85,20 +68,10 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
       setSaveError('Please select your department to continue.');
       return;
     }
-    if (institutionId.trim().length === 0) {
-      setSaveError('Please select your university or college to continue.');
-      return;
-    }
 
-    const trimmedName = displayName.trim();
     setSaving(true);
     try {
-      await props.onSaveProfile({
-        displayName: trimmedName.length > 0 ? trimmedName : null,
-        disciplineId,
-        institutionId,
-        dataSaverPref,
-      });
+      await props.onSaveProfile({ disciplineId });
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
         setSaveError(err.userMessage);
@@ -114,11 +87,31 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
     <div className="mx-auto max-w-xl space-y-6">
       <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
         <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
-          {props.isFirstSetup ? 'Set up your study profile' : 'Your study profile'}
+          {props.isFirstSetup ? 'Choose your department' : 'Change department'}
         </h1>
         <p className="mt-1.5 text-[1rem] leading-[1.5] text-muted">
-          Choose your department and university so your mock exams match your exit exam track.
+          Search and select your department to load your exit exams.
         </p>
+
+        {!props.isFirstSetup && (
+          <div
+            role="status"
+            className={`mt-4 flex items-start gap-2.5 rounded-md border p-3 text-[0.875rem] leading-[1.45] ${
+              isSwitchLocked
+                ? 'border-warning bg-[var(--ep-color-warning-bg)] text-warning'
+                : 'border-border bg-surface-alt text-muted'
+            }`}
+          >
+            {isSwitchLocked && <Lock className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
+            <span>
+              {isOperator
+                ? 'Admin account: you can preview any department anytime.'
+                : isSwitchLocked
+                  ? 'Your department is locked because you already used your 1 department change. Message @Exit_pass on Telegram if you transferred departments.'
+                  : 'For fairness, you can fix typos free within 24 hours before taking an exam, plus 1 department change later.'}
+            </span>
+          </div>
+        )}
 
         {loading && (
           <div className="mt-6 space-y-4" aria-label="Loading options">
@@ -137,7 +130,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
             <button
               type="button"
               onClick={() => void loadCatalog()}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-danger bg-surface px-4 font-semibold text-danger hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              className="ep-btn-secondary text-[0.875rem]"
             >
               <RefreshCw className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Retry</span>
@@ -146,7 +139,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
         )}
 
         {!loading && loadError === null && (
-          <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-5" noValidate>
+          <form onSubmit={(e) => void handleSubmit(e)} className="mt-5 space-y-4" noValidate>
             {saveError !== null && (
               <div
                 role="alert"
@@ -158,155 +151,114 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
 
             <div>
               <label
-                htmlFor="display-name-input"
+                htmlFor="discipline-search"
                 className="block text-[0.875rem] font-semibold text-text"
               >
-                Your Name (optional)
+                Search Department ({disciplines.length} available)
               </label>
-              <input
-                id="display-name-input"
-                type="text"
-                maxLength={120}
-                placeholder="e.g. Abebe Kebede"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                disabled={saving}
-                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3 text-[1rem] text-text placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="discipline-select"
-                className="block text-[0.875rem] font-semibold text-text"
-              >
-                Department / Field of Study
-              </label>
-              {disciplines.length === 0 ? (
-                <p className="mt-1.5 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
-                  No active departments are available right now. Please check back soon.
-                </p>
-              ) : (
-                <select
-                  id="discipline-select"
-                  value={disciplineId}
-                  onChange={(e) => setDisciplineId(e.target.value)}
-                  disabled={saving}
-                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3 text-[1rem] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="">Select your department</option>
-                  {disciplines.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {selectedDiscipline !== undefined && (
-                <div className="mt-2 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
-                  {selectedDiscipline.amharicName !== null && (
-                    <p lang="am" className="font-medium text-text">
-                      {selectedDiscipline.amharicName}
-                    </p>
-                  )}
-                  <p>
-                    Exam format: {selectedDiscipline.examQuestionCount ?? 100} questions ·{' '}
-                    {selectedDiscipline.examDurationMinutes ?? 120} minutes
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label
-                  htmlFor="institution-select"
-                  className="block text-[0.875rem] font-semibold text-text"
-                >
-                  University / College
-                </label>
-
-                <div
-                  className="flex items-center gap-1"
-                  role="group"
-                  aria-label="Filter university type"
-                >
-                  {(['ALL', 'PUBLIC', 'PRIVATE'] as const).map((filterOption) => (
-                    <button
-                      key={filterOption}
-                      type="button"
-                      onClick={() => setInstitutionFilter(filterOption)}
-                      className={`min-h-[48px] rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                        institutionFilter === filterOption
-                          ? 'bg-primary text-on-primary'
-                          : 'border border-border bg-surface text-text hover:bg-surface-alt'
-                      }`}
-                    >
-                      {filterOption === 'ALL'
-                        ? 'All'
-                        : filterOption === 'PUBLIC'
-                          ? 'Public'
-                          : 'Private'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {filteredInstitutions.length === 0 ? (
-                <p className="mt-1.5 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
-                  No universities found for this filter.
-                </p>
-              ) : (
-                <select
-                  id="institution-select"
-                  value={institutionId}
-                  onChange={(e) => setInstitutionId(e.target.value)}
-                  disabled={saving}
-                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3 text-[1rem] text-text focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="">Select your university or college</option>
-                  {filteredInstitutions.map((inst) => (
-                    <option key={inst.id} value={inst.id}>
-                      {inst.name} ({inst.type === 'PUBLIC' ? 'Public' : 'Private'})
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-
-            <label className="flex min-h-[48px] cursor-pointer items-start gap-3 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] leading-[1.5] text-text">
-              <input
-                type="checkbox"
-                checked={dataSaverPref}
-                onChange={(e) => setDataSaverPref(e.target.checked)}
-                disabled={saving}
-                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--ep-color-primary)]"
-              />
-              <span className="flex items-start gap-2">
-                <WifiOff
-                  className="mt-0.5 h-5 w-5 shrink-0 text-primary"
+              <div className="relative mt-1.5">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>
-                  <strong className="block font-semibold text-text">Data-Saver Mode</strong>
-                  Skip extra images on mobile data until you tap to load them.
-                </span>
-              </span>
-            </label>
+                <input
+                  id="discipline-search"
+                  name="disciplineSearch"
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  disabled={saving}
+                  placeholder="Type department name (e.g. Accounting, Law, Nursing, Civil)"
+                  className="min-h-[48px] w-full rounded-md border border-border bg-surface pl-10 pr-11 text-[1rem] text-text placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+                {searchQuery.trim().length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted hover:text-text"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-[0.8125rem] text-muted">
+                Showing {rankedDisciplines.length} of {disciplines.length} departments
+                {searchQuery.trim().length > 0 ? ' (sorted by best match)' : ''}.
+              </p>
+            </div>
+
+            {disciplines.length === 0 ? (
+              <p className="rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
+                No active departments are available right now. Please check back soon.
+              </p>
+            ) : rankedDisciplines.length === 0 ? (
+              <div className="rounded-md border border-border bg-surface-alt p-4 text-[0.875rem] text-muted">
+                <p>No department matched &ldquo;{searchQuery.trim()}&rdquo;.</p>
+                <p className="mt-1">
+                  Try a shorter keyword like Engineering, Health, Law, or Management.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="ep-btn-secondary mt-3 text-[0.875rem]"
+                >
+                  Show all {disciplines.length} departments
+                </button>
+              </div>
+            ) : (
+              <div
+                role="radiogroup"
+                aria-label="Departments"
+                className="max-h-72 space-y-2 overflow-y-auto rounded-md border border-border bg-surface-alt p-2"
+              >
+                {rankedDisciplines.map((item) => {
+                  const isSelected = item.id === disciplineId;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={saving || isSwitchLocked}
+                      onClick={() => {
+                        setDisciplineId(item.id);
+                        setSaveError(null);
+                      }}
+                      className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 text-left transition-colors ${
+                        isSelected
+                          ? 'border-primary bg-primary text-on-primary shadow-sm'
+                          : 'border-border bg-surface text-text hover:bg-surface-alt'
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 text-[0.9375rem] font-semibold leading-[1.35]">
+                        {item.name}
+                      </span>
+                      {isSelected && <Check className="h-5 w-5 shrink-0" strokeWidth={2.25} />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedDiscipline !== undefined && (
+              <div className="rounded-md border border-primary bg-surface-alt p-3 text-[0.875rem] text-text">
+                <p className="font-semibold">Selected: {selectedDiscipline.name}</p>
+                <p className="mt-0.5 text-muted">
+                  Exam format: {selectedDiscipline.examQuestionCount ?? 100} questions ·{' '}
+                  {selectedDiscipline.examDurationMinutes ?? 120} minutes
+                </p>
+              </div>
+            )}
 
             <div className="flex flex-col gap-3 sm:flex-row">
               <button
                 type="submit"
-                disabled={saving || disciplines.length === 0 || institutions.length === 0}
-                className="inline-flex min-h-[48px] flex-1 items-center justify-center rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                disabled={saving || disciplines.length === 0 || isSwitchLocked}
+                className="ep-btn-primary flex-1 text-[1rem]"
               >
-                {saving
-                  ? 'Saving profile...'
-                  : props.isFirstSetup
-                    ? 'Save & Continue'
-                    : 'Save Changes'}
+                {saving ? 'Saving...' : props.isFirstSetup ? 'Continue' : 'Save'}
               </button>
 
               {props.onCancel !== undefined && (
@@ -314,7 +266,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
                   type="button"
                   disabled={saving}
                   onClick={props.onCancel}
-                  className="inline-flex min-h-[48px] items-center justify-center rounded-md border border-border bg-surface px-5 text-[1rem] font-medium text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                  className="ep-btn-nav px-5 text-[1rem]"
                 >
                   Cancel
                 </button>

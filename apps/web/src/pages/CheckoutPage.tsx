@@ -10,23 +10,24 @@ import {
 import { formatEtb } from '@exit-pass/shared';
 import {
   ClientRequestError,
+  getOrCreateDeviceFingerprint,
+  getPlatformLabel,
   type CatalogProductItem,
   type ExamSittingItem,
   type ExitPassApiClient,
   type MyOrderItem,
 } from '../lib/api-client.ts';
-import {
-  createClientIdempotencyKey,
-  formatSittingValidityLabel,
-  saveStoredCheckoutOrder,
-} from '../lib/checkout-helpers.ts';
+import { createClientIdempotencyKey, saveStoredCheckoutOrder } from '../lib/checkout-helpers.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
 export interface CheckoutPageProps {
   readonly apiClient: ExitPassApiClient;
+  readonly isAuthenticated: boolean;
   readonly disciplineId: string | null;
   readonly hasActivePass: boolean;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
+  readonly onCheckoutAuthenticated?:
+    ((accessToken: string, disciplineId: string | null) => void) | undefined;
   readonly onOrderStarted: (orderId: string) => void;
   readonly onBackHome: () => void;
 }
@@ -40,12 +41,20 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [authPhone, setAuthPhone] = useState<string>('');
+  const [authPassword, setAuthPassword] = useState<string>('');
+  const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const idempotencyKeyByProductRef = useRef<Map<string, string>>(new Map());
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
 
   const loadCatalog = useCallback(async (): Promise<void> => {
+    if (!props.isAuthenticated) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
@@ -148,22 +157,130 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
     }
   };
 
+  const handleCheckoutLogin = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (authSubmitting) return;
+    setAuthSubmitting(true);
+    setAuthError(null);
+    try {
+      const result = await props.apiClient.loginWithPassword({
+        phone: authPhone,
+        password: authPassword,
+        deviceFingerprint: getOrCreateDeviceFingerprint(),
+        platformLabel: getPlatformLabel(),
+        checkoutOnly: true,
+      });
+      props.onCheckoutAuthenticated?.(result.accessToken, result.user.disciplineId);
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        setAuthError(err.userMessage);
+      } else {
+        setAuthError('Connection is slow. Please try again.');
+      }
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  if (!props.isAuthenticated) {
+    return (
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Get Season Pass</h1>
+            <p className="mt-1 text-[1rem] text-muted">
+              Sign in with your Exit_Pass phone number and password to pay for your pass.
+            </p>
+          </div>
+          <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+            <ArrowLeft
+              className="h-5 w-5 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Back</span>
+          </button>
+        </div>
+
+        <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
+          <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4">
+            <p className="text-[0.875rem] text-muted">
+              Paying here unlocks the Season Pass on your phone without signing out your app device.
+            </p>
+
+            {authError !== null && (
+              <div
+                role="alert"
+                className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+              >
+                {authError}
+              </div>
+            )}
+
+            <div>
+              <label
+                htmlFor="checkout-phone"
+                className="block text-[0.875rem] font-medium text-text"
+              >
+                Phone Number
+              </label>
+              <input
+                id="checkout-phone"
+                type="tel"
+                required
+                value={authPhone}
+                onChange={(e) => setAuthPhone(e.target.value)}
+                placeholder="0911234567"
+                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="checkout-password"
+                className="block text-[0.875rem] font-medium text-text"
+              >
+                Password
+              </label>
+              <input
+                id="checkout-password"
+                type="password"
+                required
+                value={authPassword}
+                onChange={(e) => setAuthPassword(e.target.value)}
+                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="ep-btn-primary w-full text-[1rem]"
+            >
+              {authSubmitting ? 'Signing in...' : 'Continue to Payment'}
+            </button>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Get Season Pass</h1>
           <p className="mt-1 text-[1rem] text-muted">
-            Unlock all timed exams, untimed Practice Mode, and offline study packs.
+            Unlock all exams, Practice Mode, and offline study.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={props.onBackHome}
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <ArrowLeft className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+          <ArrowLeft
+            className="h-5 w-5 shrink-0 text-primary"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
           <span>Back to Home</span>
         </button>
       </div>
@@ -202,7 +319,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               });
               props.onOrderStarted(pendingOrder.orderId);
             }}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-4 text-[0.875rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+            className="ep-btn-primary px-4 text-[0.875rem]"
           >
             Check Payment Status
           </button>
@@ -249,6 +366,120 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               <div className="grid gap-2 sm:grid-cols-2">
                 {products.map((product) => {
                   const isSelected = product.id === selectedProduct.id;
+                  const handleCheckoutLogin = async (
+                    event: React.FormEvent<HTMLFormElement>,
+                  ): Promise<void> => {
+                    event.preventDefault();
+                    if (authSubmitting) return;
+                    setAuthSubmitting(true);
+                    setAuthError(null);
+                    try {
+                      const result = await props.apiClient.loginWithPassword({
+                        phone: authPhone,
+                        password: authPassword,
+                        deviceFingerprint: getOrCreateDeviceFingerprint(),
+                        platformLabel: getPlatformLabel(),
+                        checkoutOnly: true,
+                      });
+                      props.onCheckoutAuthenticated?.(result.accessToken, result.user.disciplineId);
+                    } catch (err: unknown) {
+                      if (err instanceof ClientRequestError) {
+                        setAuthError(err.userMessage);
+                      } else {
+                        setAuthError('Connection is slow. Please try again.');
+                      }
+                    } finally {
+                      setAuthSubmitting(false);
+                    }
+                  };
+
+                  if (!props.isAuthenticated) {
+                    return (
+                      <div className="space-y-6">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
+                              Get Season Pass
+                            </h1>
+                            <p className="mt-1 text-[1rem] text-muted">
+                              Sign in with your Exit_Pass phone number and password to pay for your
+                              pass.
+                            </p>
+                          </div>
+                          <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+                            <ArrowLeft
+                              className="h-5 w-5 shrink-0 text-primary"
+                              strokeWidth={1.75}
+                              aria-hidden="true"
+                            />
+                            <span>Back</span>
+                          </button>
+                        </div>
+
+                        <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
+                          <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4">
+                            <p className="text-[0.875rem] text-muted">
+                              Paying here unlocks the Season Pass on your phone without signing out
+                              your app device.
+                            </p>
+
+                            {authError !== null && (
+                              <div
+                                role="alert"
+                                className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+                              >
+                                {authError}
+                              </div>
+                            )}
+
+                            <div>
+                              <label
+                                htmlFor="checkout-phone"
+                                className="block text-[0.875rem] font-medium text-text"
+                              >
+                                Phone Number
+                              </label>
+                              <input
+                                id="checkout-phone"
+                                type="tel"
+                                required
+                                value={authPhone}
+                                onChange={(e) => setAuthPhone(e.target.value)}
+                                placeholder="0911234567"
+                                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                              />
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="checkout-password"
+                                className="block text-[0.875rem] font-medium text-text"
+                              >
+                                Password
+                              </label>
+                              <input
+                                id="checkout-password"
+                                type="password"
+                                required
+                                value={authPassword}
+                                onChange={(e) => setAuthPassword(e.target.value)}
+                                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              disabled={authSubmitting}
+                              className="ep-btn-primary w-full text-[1rem]"
+                            >
+                              {authSubmitting ? 'Signing in...' : 'Continue to Payment'}
+                            </button>
+                          </form>
+                        </section>
+                      </div>
+                    );
+                  }
+
                   return (
                     <button
                       key={product.id}
@@ -278,10 +509,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             <div>
               <h2 className="text-[1.25rem] font-semibold text-text">{selectedProduct.name}</h2>
               {selectedSitting !== null && (
-                <p className="mt-1 text-[0.875rem] text-muted">
-                  {selectedSitting.label} — Valid until{' '}
-                  {formatSittingValidityLabel(selectedSitting.passValidUntil)}
-                </p>
+                <p className="mt-1 text-[0.875rem] text-muted">{selectedSitting.label}</p>
               )}
             </div>
 
@@ -297,7 +525,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>All full timed mock exams for your department</span>
+              <span>All timed exams for your department</span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2
@@ -305,7 +533,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>Untimed Practice Mode with instant Correct / Wrong explanations</span>
+              <span>Practice Mode with instant answers</span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2
@@ -313,13 +541,12 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>Download study packs on Wi-Fi to study offline anywhere</span>
+              <span>Study offline without mobile data</span>
             </li>
           </ul>
 
           <p className="mt-4 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
-            You will complete payment safely with Telebirr, CBE Birr, or bank card via Chapa and
-            return here automatically.
+            Pay safely with Telebirr, CBE Birr, or bank card via Chapa.
           </p>
 
           {submitError !== null && (
@@ -336,7 +563,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               type="button"
               disabled={submitting}
               onClick={() => void handlePayNow()}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              className="ep-btn-primary text-[1rem]"
             >
               {submitting ? (
                 <Loader2 className="h-5 w-5 shrink-0 animate-spin" aria-hidden="true" />
@@ -354,7 +581,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               href={telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              className="ep-btn-secondary text-[0.875rem]"
             >
               <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Contact Support on Telegram (@{telegramHandle})</span>

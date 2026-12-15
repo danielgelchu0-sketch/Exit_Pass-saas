@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: exitpass-postgres
+    environment:
+      POSTGRES_USER: exitpass
+      POSTGRES_PASSWORD: exitpass_dev_only
+      POSTGRES_DB: exitpass
+    ports:
+      - '5432:5432'
+    volumes:
+      - exitpass_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U exitpass -d exitpass']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  exitpass_pgdata:

@@ -524,6 +524,40 @@ function createSmokeHarness(): SmokeSmokeHarness {
         phone: user.phone,
       };
     },
+    async exportUserData(userId, now = new Date()) {
+      const user = users.get(userId);
+      if (user === undefined) throw new AppError('NOT_FOUND', 'User not found');
+      return {
+        exportedAt: now.toISOString(),
+        profile: {
+          id: user.id,
+          role: user.role,
+          status: user.status,
+          displayName: user.displayName,
+          disciplineId: user.disciplineId,
+          institutionId: user.institutionId,
+          freeMocksUsed: user.freeMocksUsed,
+          dataSaverPref: user.dataSaverPref,
+          phone: user.phone,
+        },
+        attempts: [],
+        orders: [],
+        entitlements: [],
+      };
+    },
+    async eraseUserAccount(userId, confirmationE164Phone, now = new Date()) {
+      const user = users.get(userId);
+      if (user === undefined) throw new AppError('NOT_FOUND', 'User not found');
+      if (user.phone !== confirmationE164Phone) {
+        throw new AppError('VALIDATION_ERROR', 'Confirmation phone mismatch');
+      }
+      user.status = 'ERASED';
+      return {
+        ticketId: 'smoke-erasure-1',
+        status: 'ERASED',
+        erasedAt: now.toISOString(),
+      };
+    },
   };
 
   const entitlementRepo: EntitlementRepository = {

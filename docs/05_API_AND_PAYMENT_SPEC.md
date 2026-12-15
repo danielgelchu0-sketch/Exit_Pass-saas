@@ -10,12 +10,13 @@
 ## 1. API Endpoint Specification
 
 ### 1.1 Auth & Profile
-> *Note for v1.0 MVP:* `GET /v1/me/export`, `POST /v1/me/erasure-request`, `/.well-known/assetlinks.json`, and `/delete-account` are **deferred to v2.0** (Play Store TWA launch). Implement the first 5 endpoints (`otp/request`, `otp/verify`, `refresh`, `logout`, `PATCH /v1/me/profile`) in v1.0 MVP.
+> *Note for v1.0 MVP:* `GET /v1/me/export`, `POST /v1/me/erasure-request`, `/.well-known/assetlinks.json`, and `/delete-account` are **deferred to v2.0** (Play Store TWA launch). Implement the first 6 endpoints (`otp/request`, `otp/verify`, `login`, `refresh`, `logout`, `PATCH /v1/me/profile`) in v1.0 MVP.
 
 | Method | Path | Auth | Request | Response | Error Codes | Idempotency | Rate Limit | DB Tables |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `POST` | `/v1/auth/otp/request` | Public | `{ phone: string, consentAccepted: boolean }` | `202 { challengeId, expiresAt, resendAfterSec }` | `400`, `429` | Per-phone cooldown (60s) | 3/15m per phone, 10/15m per IP | `otp_challenges` |
-| `POST` | `/v1/auth/otp/verify` | Public | `{ challengeId, code, deviceFingerprint, platformLabel }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `423`, `429` | Single-use challenge (`consumed_at`) | 5 attempts/challenge | `otp_challenges`, `users`, `phone_identities`, `devices`, `sessions` |
+| `POST` | `/v1/auth/otp/verify` | Public | `{ challengeId, code, deviceFingerprint, platformLabel, password?, transferDevice? }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `403`, `423`, `429` | Single-use challenge (`consumed_at`); enforces single active device (`maxActiveDevices = 1`) and 30-day `transferDevice` cooldown | 5 attempts/challenge | `otp_challenges`, `users`, `phone_identities`, `devices`, `sessions`, `offline_pack_leases` |
+| `POST` | `/v1/auth/login` | Public | `{ phone, password, deviceFingerprint, platformLabel }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `403`, `429` | Bound strictly to existing single active `Device` | 5/15m per phone, 20/15m per IP | `users`, `phone_identities`, `devices`, `sessions` |
 | `POST` | `/v1/auth/refresh` | Refresh Token | `{ refreshToken, deviceFingerprint }` | `200 { accessToken, refreshToken }` | `401`, `403` | Token rotation; replay revokes family | 20/min per IP | `sessions`, `devices` |
 | `POST` | `/v1/auth/logout` | Bearer JWT | `{ refreshToken }` | `204` | `401` | Idempotent revoke | 20/min | `sessions` |
 | `PATCH` | `/v1/me/profile` | Bearer JWT | `{ displayName?, disciplineId?, institutionId?, dataSaverPref? }` | `200 { user }` | `400`, `401`, `404` | Idempotent PUT/PATCH | 30/min | `users`, `disciplines`, `institutions` |

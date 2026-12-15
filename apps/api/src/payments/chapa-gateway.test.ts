@@ -294,3 +294,84 @@ test('createMockChapaGateway.verifyTransaction defaults to pending and supports 
   assert.equal(successResult.status, 'success');
   assert.equal(successResult.amountMinor, 29900);
 });
+
+test('createChapaHttpGateway supports Chapa v2 (api.chapa.global/v2) hosted checkout and minor-unit verify', async () => {
+  const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+  const gateway = createChapaHttpGateway({
+    secretKey: 'CHAPA_TEST_PRIV_unit',
+    baseUrl: 'https://api.chapa.global/v2',
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const parsedBody =
+        typeof init?.body === 'string'
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : undefined;
+      requests.push({ url, method, ...(parsedBody !== undefined ? { body: parsedBody } : {}) });
+
+      if (url.endsWith('/payments/hosted')) {
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            message: 'Payment initiated successfully',
+            data: {
+              checkout_url: 'https://checkout.chapa.global/test/payment/hosted/TEST1234',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          status: 'success',
+          message: 'Payment verification result',
+          data: {
+            chapa_reference: 'CH0Vn2VASWCi',
+            merchant_reference: 'EP-444444444441-1',
+            amount: 29900,
+            currency: 'ETB',
+            status: 'SUCCESS',
+            payment_method: 'telebirr',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    },
+  });
+
+  const initResult = await gateway.initializeCheckout({
+    txRef: 'EP-444444444441-1',
+    amountMinor: 29900,
+    currency: CURRENCY_ETB,
+    returnUrl: 'https://app.exitpass.et/checkout/status',
+    firstName: 'Daniel',
+    lastName: 'Gelchu',
+    phoneNumber: '+251938890630',
+    productTitle: 'Season Pass',
+  });
+
+  assert.equal(
+    initResult.checkoutUrl,
+    'https://checkout.chapa.global/test/payment/hosted/TEST1234',
+  );
+  assert.equal(requests[0]?.url, 'https://api.chapa.global/v2/payments/hosted');
+  assert.equal(requests[0]?.method, 'POST');
+  assert.equal(requests[0]?.body?.['amount'], 29900);
+  assert.equal(requests[0]?.body?.['merchant_reference'], 'EP-444444444441-1');
+  assert.deepEqual(requests[0]?.body?.['customer'], {
+    first_name: 'Daniel',
+    last_name: 'Gelchu',
+    email: 'learner@exitpass.et',
+    phone_number: '251938890630',
+  });
+
+  const verifyResult = await gateway.verifyTransaction('EP-444444444441-1');
+  assert.equal(requests[1]?.url, 'https://api.chapa.global/v2/payments/EP-444444444441-1/verify');
+  assert.equal(verifyResult.status, 'success');
+  assert.equal(verifyResult.txRef, 'EP-444444444441-1');
+  assert.equal(verifyResult.amountMinor, 29900);
+  assert.equal(verifyResult.currency, 'ETB');
+  assert.equal(verifyResult.providerRef, 'CH0Vn2VASWCi');
+  assert.equal(verifyResult.paymentChannel, 'telebirr');
+});

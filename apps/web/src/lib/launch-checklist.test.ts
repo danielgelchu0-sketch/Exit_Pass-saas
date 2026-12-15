@@ -98,6 +98,7 @@ test('P8-02 learner-facing pages never expose internal jargon (Dorm Mode, Bluepr
     'src/pages/ExamPlayerPage.tsx',
     'src/pages/ExamReviewPage.tsx',
     'src/pages/ReadinessPage.tsx',
+    'src/pages/DeleteAccountPage.tsx',
   ];
 
   const forbiddenTerms = [
@@ -123,4 +124,25 @@ test('P8-02 learner-facing pages never expose internal jargon (Dorm Mode, Bluepr
   assert.ok(examReview.includes('Taken offline'));
   assert.ok(examReview.includes("result.passed ? 'Passed' : 'Failed'"));
   assert.ok(examReview.includes('Wrong Only'));
+});
+
+test('P9-01/P9-02/P9-05 Play Store TWA Companion Mode, assetlinks, and /delete-account invariants hold', () => {
+  const viteConfig = readWebFile('vite.config.ts');
+  assert.ok(viteConfig.includes('/^\\/\\.well-known\\//'));
+
+  const assetlinksRaw = readWebFile('public/.well-known/assetlinks.json');
+  const assetlinks = JSON.parse(assetlinksRaw) as Array<{
+    relation: string[];
+    target: { namespace: string; package_name: string; sha256_cert_fingerprints: string[] };
+  }>;
+  assert.equal(assetlinks[0]?.target.namespace, 'android_app');
+  assert.equal(assetlinks[0]?.target.package_name, 'et.exitpass.app');
+
+  const upgradeCard = readWebFile('src/components/SeasonPassUpgradeCard.tsx');
+  assert.ok(upgradeCard.includes('companionMode'));
+  assert.ok(upgradeCard.includes('Refresh Pass Status'));
+
+  const appTsx = readWebFile('src/App.tsx');
+  assert.ok(appTsx.includes("pathname === '/delete-account'"));
+  assert.ok(appTsx.includes('resolvePlayTwaMode'));
 });

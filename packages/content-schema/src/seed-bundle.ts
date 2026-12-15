@@ -15,12 +15,17 @@ import {
   isPlainRecord,
   readBoolean,
   readIntRange,
+  readNullableTrimmedString,
   readTrimmedString,
+  readUtcDate,
   type ContentValidationIssue,
 } from './errors.ts';
 import {
   collectQuestionExplanation,
   collectQuestionOptions,
+  extractExamYearFromTitle,
+  MAX_EXAM_YEAR,
+  MIN_EXAM_YEAR,
   type ValidatedQuestionExplanationInput,
   type ValidatedQuestionOptionInput,
 } from './question.ts';
@@ -44,10 +49,24 @@ export interface ValidatedSeedMockExam {
   readonly disciplineCode: string;
   readonly blueprintVersion: number;
   readonly title: string;
+  readonly examYear: number | null;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly reviewStatus: SeedPublishStatus;
   readonly questions: readonly ValidatedSeedQuestion[];
+}
+
+export interface ValidatedSeedProduct {
+  readonly code: string;
+  readonly name: string;
+  readonly type: 'SEASON_PASS';
+  readonly disciplineCode: string | null;
+  readonly sittingCode: string;
+  readonly isActive: boolean;
+  readonly amountMinor: number;
+  readonly taxMinor: number;
+  readonly isTaxInclusive: boolean;
+  readonly effectiveFrom: Date;
 }
 
 export interface ValidatedSeedCatalogBundle {
@@ -56,6 +75,7 @@ export interface ValidatedSeedCatalogBundle {
   readonly examSittings: readonly ValidatedExamSitting[];
   readonly blueprints: readonly ValidatedBlueprint[];
   readonly mockExams: readonly ValidatedSeedMockExam[];
+  readonly products: readonly ValidatedSeedProduct[];
 }
 
 function collectSeedQuestion(
@@ -301,6 +321,13 @@ export function validateSeedCatalogBundle(raw: unknown): ValidatedSeedCatalogBun
         1000,
       );
       const title = readTrimmedString(examRaw['title'], `${examPath}.title`, issues, { max: 160 });
+      const rawExamYear = examRaw['examYear'];
+      const examYear =
+        rawExamYear === undefined || rawExamYear === null
+          ? title !== null
+            ? extractExamYearFromTitle(title)
+            : null
+          : readIntRange(rawExamYear, `${examPath}.examYear`, issues, MIN_EXAM_YEAR, MAX_EXAM_YEAR);
       const isFreeEligible = readBoolean(
         examRaw['isFreeEligible'],
         `${examPath}.isFreeEligible`,
@@ -376,10 +403,134 @@ export function validateSeedCatalogBundle(raw: unknown): ValidatedSeedCatalogBun
           disciplineCode,
           blueprintVersion,
           title,
+          examYear: examYear ?? null,
           isFreeEligible,
           durationMinutes,
           reviewStatus,
           questions,
+        });
+      }
+    });
+  }
+
+  const products: ValidatedSeedProduct[] = [];
+  const productCodes = new Set<string>();
+  const rawProducts = raw['products'] ?? [];
+  if (!Array.isArray(rawProducts)) {
+    issues.push({
+      path: 'products',
+      code: 'INVALID_TYPE',
+      message: 'products must be an array',
+    });
+  } else {
+    rawProducts.forEach((prodRaw, idx) => {
+      const prodPath = `products[${idx}]`;
+      if (!isPlainRecord(prodRaw)) {
+        issues.push({
+          path: prodPath,
+          code: 'INVALID_TYPE',
+          message: `${prodPath} must be an object`,
+        });
+        return;
+      }
+
+      const code = readTrimmedString(prodRaw['code'], `${prodPath}.code`, issues, {
+        max: 64,
+        pattern: SLUG_CODE_PATTERN,
+      });
+      if (code !== null && productCodes.has(code)) {
+        issues.push({
+          path: `${prodPath}.code`,
+          code: 'DUPLICATE_VALUE',
+          message: `Duplicate product code "${code}"`,
+        });
+      }
+      const name = readTrimmedString(prodRaw['name'], `${prodPath}.name`, issues, { max: 160 });
+      const rawType = prodRaw['type'] ?? 'SEASON_PASS';
+      if (rawType !== 'SEASON_PASS') {
+        issues.push({
+          path: `${prodPath}.type`,
+          code: 'INVALID_FORMAT',
+          message: `${prodPath}.type must be "SEASON_PASS"`,
+        });
+      }
+      const disciplineCode = readNullableTrimmedString(
+        prodRaw['disciplineCode'],
+        `${prodPath}.disciplineCode`,
+        issues,
+        { max: 40, pattern: DISCIPLINE_CODE_PATTERN },
+      );
+      if (disciplineCode !== null && !disciplineCodes.has(disciplineCode)) {
+        issues.push({
+          path: `${prodPath}.disciplineCode`,
+          code: 'UNKNOWN_REFERENCE',
+          message: `Product references unknown discipline "${disciplineCode}"`,
+        });
+      }
+      const sittingCode = readTrimmedString(
+        prodRaw['sittingCode'],
+        `${prodPath}.sittingCode`,
+        issues,
+        { max: 64, pattern: SLUG_CODE_PATTERN },
+      );
+      if (sittingCode !== null && !sittingCodes.has(sittingCode)) {
+        issues.push({
+          path: `${prodPath}.sittingCode`,
+          code: 'UNKNOWN_REFERENCE',
+          message: `Product references unknown sitting "${sittingCode}"`,
+        });
+      }
+      const isActive = readBoolean(prodRaw['isActive'], `${prodPath}.isActive`, issues, true);
+      const amountMinor = readIntRange(
+        prodRaw['amountMinor'],
+        `${prodPath}.amountMinor`,
+        issues,
+        100,
+        100_000_000,
+      );
+      const taxMinor = readIntRange(
+        prodRaw['taxMinor'] ?? 0,
+        `${prodPath}.taxMinor`,
+        issues,
+        0,
+        100_000_000,
+      );
+      const isTaxInclusive = readBoolean(
+        prodRaw['isTaxInclusive'],
+        `${prodPath}.isTaxInclusive`,
+        issues,
+        true,
+      );
+      const effectiveFrom = readUtcDate(
+        prodRaw['effectiveFrom'],
+        `${prodPath}.effectiveFrom`,
+        issues,
+      );
+
+      if (
+        code !== null &&
+        !productCodes.has(code) &&
+        name !== null &&
+        rawType === 'SEASON_PASS' &&
+        sittingCode !== null &&
+        isActive !== null &&
+        amountMinor !== null &&
+        taxMinor !== null &&
+        isTaxInclusive !== null &&
+        effectiveFrom !== null
+      ) {
+        productCodes.add(code);
+        products.push({
+          code,
+          name,
+          type: 'SEASON_PASS',
+          disciplineCode,
+          sittingCode,
+          isActive,
+          amountMinor,
+          taxMinor,
+          isTaxInclusive,
+          effectiveFrom,
         });
       }
     });
@@ -395,5 +546,6 @@ export function validateSeedCatalogBundle(raw: unknown): ValidatedSeedCatalogBun
     examSittings,
     blueprints,
     mockExams,
+    products,
   };
 }

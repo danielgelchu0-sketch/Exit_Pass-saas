@@ -377,3 +377,48 @@ test('createPrismaCatalogRepository.listProducts skips products without an activ
   assert.equal(result.products[0]?.price.amountMinor, 29900);
   assert.equal(result.sittings.length, 1);
 });
+
+test('createPrismaCatalogRepository.listInstitutions sorts Haramaya University first', async () => {
+  const prismaStub = {
+    discipline: {},
+    institution: {
+      async findMany() {
+        return [
+          {
+            id: '1',
+            name: 'Addis Ababa University',
+            shortCode: 'AAU',
+            type: 'PUBLIC',
+            region: 'Addis Ababa',
+            isActive: true,
+          },
+          {
+            id: '2',
+            name: 'Haramaya University',
+            shortCode: 'HRU',
+            type: 'PUBLIC',
+            region: 'Oromia',
+            isActive: true,
+          },
+          {
+            id: '3',
+            name: 'Hawassa University',
+            shortCode: 'HU',
+            type: 'PUBLIC',
+            region: 'Sidama',
+            isActive: true,
+          },
+        ];
+      },
+    },
+    product: {},
+    examSitting: {},
+  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting'>;
+
+  const repo = createPrismaCatalogRepository(prismaStub);
+  const list = await repo.listInstitutions({});
+  assert.equal(list[0]?.name, 'Haramaya University');
+  assert.equal(list[0]?.shortCode, 'HRU');
+  assert.equal(list[1]?.name, 'Addis Ababa University');
+  assert.equal(list[2]?.name, 'Hawassa University');
+});

@@ -121,9 +121,37 @@ function parseChapaAmountMinor(rawAmount: unknown): number | undefined {
   return undefined;
 }
 
+function isChapaV2BaseUrl(baseUrl: string): boolean {
+  return baseUrl.toLowerCase().includes('chapa.global') || /\/v2$/i.test(baseUrl);
+}
+
+function formatChapaV2PhoneNumber(rawPhone: string | undefined): string | undefined {
+  if (rawPhone === undefined) {
+    return undefined;
+  }
+  const trimmed = rawPhone.trim().replace(/^\+/, '');
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function parseChapaV2MinorUnits(rawAmount: unknown): number | undefined {
+  if (typeof rawAmount === 'number') {
+    return Number.isSafeInteger(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+  }
+  if (typeof rawAmount === 'string') {
+    const trimmed = rawAmount.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return undefined;
+    }
+    const parsed = Number(trimmed);
+    return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  return undefined;
+}
+
 function parseChapaVerifyResponse(
   payload: unknown,
   requestedTxRef: string,
+  isV2: boolean,
 ): ChapaVerifyResult | undefined {
   if (!isRecord(payload)) {
     return undefined;
@@ -154,13 +182,20 @@ function parseChapaVerifyResponse(
   }
   const status = rawStatus.trim().toLowerCase();
 
-  const rawTxRef = typeof source['tx_ref'] === 'string' ? source['tx_ref'].trim() : '';
+  const rawTxRef =
+    typeof source['tx_ref'] === 'string'
+      ? source['tx_ref'].trim()
+      : typeof source['merchant_reference'] === 'string'
+        ? source['merchant_reference'].trim()
+        : '';
   const txRef = rawTxRef.length > 0 ? rawTxRef : status === 'success' ? '' : requestedTxRef;
   if (txRef.length === 0) {
     return undefined;
   }
 
-  const parsedAmountMinor = parseChapaAmountMinor(source['amount']);
+  const parsedAmountMinor = isV2
+    ? parseChapaV2MinorUnits(source['amount'])
+    : parseChapaAmountMinor(source['amount']);
   if (parsedAmountMinor === undefined) {
     if (status === 'success') {
       return undefined;
@@ -173,9 +208,12 @@ function parseChapaVerifyResponse(
     return undefined;
   }
 
-  const providerRef = parseOptionalBoundedString(source['reference'], 120);
+  const providerRef =
+    parseOptionalBoundedString(source['reference'], 120) ??
+    parseOptionalBoundedString(source['chapa_reference'], 120);
   const paymentChannel =
     parseOptionalBoundedString(source['method'], 48) ??
+    parseOptionalBoundedString(source['payment_method'], 48) ??
     parseOptionalBoundedString(source['payment_type'], 48) ??
     parseOptionalBoundedString(source['type'], 48);
 
@@ -200,30 +238,52 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
   }
 
   const baseUrl = (options.baseUrl ?? DEFAULT_CHAPA_API_BASE_URL).replace(/\/+$/, '');
+  const isV2 = isChapaV2BaseUrl(baseUrl);
   const timeoutMs = options.timeoutMs ?? DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS;
   const fetchImpl = options.fetchImpl ?? fetch;
 
   return {
     providerName: 'chapa',
     async initializeCheckout(input: ChapaInitializeInput): Promise<ChapaInitializeResult> {
-      const amount = minorToEtbString(input.amountMinor);
-      const endpoint = `${baseUrl}/transaction/initialize`;
+      const endpoint = isV2 ? `${baseUrl}/payments/hosted` : `${baseUrl}/transaction/initialize`;
 
-      const requestBody: Record<string, unknown> = {
-        amount,
-        currency: input.currency,
-        tx_ref: input.txRef,
-        return_url: input.returnUrl,
-        first_name: input.firstName,
-        last_name: input.lastName,
-        customization: {
-          title: 'Exit_Pass',
-          description: formatChapaDescription(input.productTitle),
-        },
-      };
-      if (input.phoneNumber !== undefined && input.phoneNumber.length > 0) {
-        requestBody['phone_number'] = input.phoneNumber;
-      }
+      const requestBody: Record<string, unknown> = isV2
+        ? {
+            amount: input.amountMinor,
+            currency: input.currency,
+            merchant_reference: input.txRef,
+            return_url: input.returnUrl,
+            customer: {
+              first_name: input.firstName,
+              last_name: input.lastName,
+              email: 'learner@exitpass.et',
+              ...(formatChapaV2PhoneNumber(input.phoneNumber) !== undefined
+                ? { phone_number: formatChapaV2PhoneNumber(input.phoneNumber) }
+                : {}),
+            },
+            customization: {
+              title: 'Exit_Pass',
+              description: formatChapaDescription(input.productTitle),
+            },
+          }
+        : (() => {
+            const v1Body: Record<string, unknown> = {
+              amount: minorToEtbString(input.amountMinor),
+              currency: input.currency,
+              tx_ref: input.txRef,
+              return_url: input.returnUrl,
+              first_name: input.firstName,
+              last_name: input.lastName,
+              customization: {
+                title: 'Exit_Pass',
+                description: formatChapaDescription(input.productTitle),
+              },
+            };
+            if (input.phoneNumber !== undefined && input.phoneNumber.length > 0) {
+              v1Body['phone_number'] = input.phoneNumber;
+            }
+            return v1Body;
+          })();
 
       let response: Response;
       try {
@@ -288,7 +348,9 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
 
     async verifyTransaction(txRef: string): Promise<ChapaVerifyResult> {
       const trimmedTxRef = txRef.trim();
-      const endpoint = `${baseUrl}/transaction/verify/${encodeURIComponent(trimmedTxRef)}`;
+      const endpoint = isV2
+        ? `${baseUrl}/payments/${encodeURIComponent(trimmedTxRef)}/verify`
+        : `${baseUrl}/transaction/verify/${encodeURIComponent(trimmedTxRef)}`;
 
       let response: Response;
       try {
@@ -348,7 +410,7 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
         throw new AppError('SERVICE_UNAVAILABLE', 'Payment verification failed at gateway');
       }
 
-      const verified = parseChapaVerifyResponse(parsedBody, trimmedTxRef);
+      const verified = parseChapaVerifyResponse(parsedBody, trimmedTxRef, isV2);
       if (verified === undefined) {
         options.logger?.error(
           { event: 'chapa_verify_invalid_response', txRef: trimmedTxRef },

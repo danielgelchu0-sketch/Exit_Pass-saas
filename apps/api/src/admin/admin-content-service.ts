@@ -114,6 +114,7 @@ export function createAdminContentService(deps: AdminContentServiceDeps): AdminC
         disciplineId: validated.disciplineId,
         blueprintId: validated.blueprintId,
         title: validated.title,
+        examYear: validated.examYear,
         isFreeEligible: validated.isFreeEligible,
         durationMinutes: validated.durationMinutes,
         questionIds: validated.questionIds,
@@ -155,6 +156,7 @@ export function createAdminContentService(deps: AdminContentServiceDeps): AdminC
         mockId: validMockId,
         ...(validated.blueprintId !== undefined ? { blueprintId: validated.blueprintId } : {}),
         ...(validated.title !== undefined ? { title: validated.title } : {}),
+        ...(validated.examYear !== undefined ? { examYear: validated.examYear } : {}),
         ...(validated.isFreeEligible !== undefined
           ? { isFreeEligible: validated.isFreeEligible }
           : {}),

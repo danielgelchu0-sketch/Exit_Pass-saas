@@ -10,11 +10,12 @@ import { createAdminOrderService } from './admin/admin-order-service.ts';
 import { createPrismaQuestionRepository } from './content/question-repository.ts';
 import { createQuestionService } from './content/question-service.ts';
 import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
+import { createPasswordLoginService } from './auth/login-service.ts';
 import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
 import { createOtpVerifyService } from './auth/otp-verify-service.ts';
 import { createAuthSessionService } from './auth/session-service.ts';
-import { createMockSmsGateway } from './auth/sms-gateway.ts';
+import { createMockSmsGateway, createSmsEthiopiaGateway } from './auth/sms-gateway.ts';
 import { createTokenService } from './auth/token-service.ts';
 import { createPrismaCatalogRepository } from './catalog/catalog-repository.ts';
 import { createCatalogService } from './catalog/catalog-service.ts';
@@ -60,7 +61,15 @@ export async function startApiServer(): Promise<StartedApiServer> {
   await prisma.$connect();
 
   const logger = createLogger(undefined, config.logLevel);
-  const smsGateway = createMockSmsGateway({ logger });
+  const smsGateway =
+    config.smsProvider === 'smsethiopia'
+      ? createSmsEthiopiaGateway({
+          apiKey: config.smsEthiopiaApiKey ?? '',
+          baseUrl: config.smsEthiopiaBaseUrl,
+          timeoutMs: config.smsTimeoutMs,
+          logger,
+        })
+      : createMockSmsGateway({ logger });
   const otpRepository = createPrismaOtpChallengeRepository(prisma);
   const authSessionRepository = createPrismaAuthSessionRepository(prisma);
   const tokenService = createTokenService({
@@ -79,6 +88,12 @@ export async function startApiServer(): Promise<StartedApiServer> {
   const otpVerifyService = createOtpVerifyService({
     otpRepository,
     authSessionRepository,
+    tokenService,
+    otpHashPepper: config.otpHashPepper,
+    logger,
+  });
+  const loginService = createPasswordLoginService({
+    repository: authSessionRepository,
     tokenService,
     otpHashPepper: config.otpHashPepper,
     logger,
@@ -211,6 +226,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
     logger,
     otpService,
     otpVerifyService,
+    loginService,
+    isDeviceActive: authSessionRepository.isDeviceActive,
     sessionService,
     tokenService,
     catalogService,

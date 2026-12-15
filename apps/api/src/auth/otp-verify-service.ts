@@ -4,10 +4,11 @@ import { AppError } from '@exit-pass/shared';
 import type { AuthenticatedUserView, AuthSessionRepository } from './auth-repository.ts';
 import type { OtpChallengeRepository } from './otp-repository.ts';
 import { hashOtpCode, hashRequestIp } from './otp-service.ts';
+import { hashPassword, validatePasswordInput } from './password-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from './rate-limiter.ts';
 import type { TokenService } from './token-service.ts';
 
-export const DEFAULT_MAX_ACTIVE_DEVICES = 3;
+export const DEFAULT_MAX_ACTIVE_DEVICES = 1;
 export const DEFAULT_VERIFY_RATE_WINDOW_SEC = 900;
 export const DEFAULT_VERIFY_MAX_PER_IP_WINDOW = 30;
 export const DEFAULT_VERIFY_MAX_PER_PHONE_WINDOW = 15;
@@ -21,6 +22,8 @@ export interface VerifyOtpInput {
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
   readonly clientIp: string;
+  readonly password?: string | undefined;
+  readonly transferDevice?: boolean | undefined;
 }
 
 export interface VerifyOtpResult {
@@ -39,6 +42,7 @@ export interface OtpVerifyServiceDeps {
   readonly tokenService: TokenService;
   readonly otpHashPepper: string;
   readonly maxActiveDevices?: number | undefined;
+  readonly deviceSwitchCooldownMs?: number | undefined;
   readonly ipRateLimiter?: VerifyRateLimiter | undefined;
   readonly phoneRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
@@ -92,6 +96,9 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
       }
       if (platformLabel.length === 0 || platformLabel.length > 80) {
         throw new AppError('VALIDATION_ERROR', 'Invalid platformLabel');
+      }
+      if (input.password !== undefined) {
+        validatePasswordInput(input.password);
       }
 
       const now = nowFn();
@@ -175,6 +182,9 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         throw new AppError('UNAUTHORIZED', 'Invalid verification code');
       }
 
+      const passwordHash =
+        input.password !== undefined ? await hashPassword(input.password) : undefined;
+
       const refreshToken = deps.tokenService.generateRefreshToken();
       const refreshTokenHash = deps.tokenService.hashRefreshToken(refreshToken);
       const tokenFamilyId = randomUUID();
@@ -193,6 +203,11 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         refreshExpiresAt,
         now,
         maxActiveDevices,
+        ...(passwordHash !== undefined ? { passwordHash } : {}),
+        ...(input.transferDevice !== undefined ? { transferDevice: input.transferDevice } : {}),
+        ...(deps.deviceSwitchCooldownMs !== undefined
+          ? { deviceSwitchCooldownMs: deps.deviceSwitchCooldownMs }
+          : {}),
       });
 
       const accessToken = deps.tokenService.signAccessToken({

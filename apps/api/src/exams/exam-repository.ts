@@ -1,4 +1,5 @@
 import type { AttemptMode, AttemptStatus, Prisma, PrismaClient } from '@prisma/client';
+import { extractExamYearFromTitle } from '@exit-pass/content-schema';
 import { AppError } from '@exit-pass/shared';
 import { updateMasterySnapshotsForAttempt } from '../readiness/mastery-updater.ts';
 
@@ -13,6 +14,7 @@ export interface MockExamCatalogItem {
   readonly disciplineId: string;
   readonly blueprintId: string;
   readonly title: string;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionCount: number;
@@ -557,6 +559,26 @@ async function finalizeAndScoreAttempt(
  * Prisma-backed exam catalog & attempt repository enforcing server-UTC entitlement checks
  * and atomic 2-lifetime-free-mock quota increments (`BR-004`).
  */
+function isOperatorRole(user: { readonly role?: string | undefined }): boolean {
+  return user.role === 'SUPER_ADMIN' || user.role === 'OPS_ADMIN';
+}
+
+function assertLearnerDisciplineMatch(
+  user: { readonly role?: string | undefined; readonly disciplineId: string | null },
+  targetDisciplineId: string,
+): void {
+  if (isOperatorRole(user)) {
+    return;
+  }
+  if (user.disciplineId !== null && targetDisciplineId !== user.disciplineId) {
+    throw new AppError(
+      'FORBIDDEN',
+      'This exam belongs to a different department than your account.',
+      { reason: 'DISCIPLINE_MISMATCH' },
+    );
+  }
+}
+
 export function createPrismaExamRepository(
   prisma: Pick<PrismaClient, '$transaction'>,
 ): ExamRepository {
@@ -567,6 +589,7 @@ export function createPrismaExamRepository(
           where: { id: input.userId },
           select: {
             id: true,
+            role: true,
             status: true,
             disciplineId: true,
             freeMocksUsed: true,
@@ -591,9 +614,10 @@ export function createPrismaExamRepository(
         if (discipline === null || !discipline.isLaunched) {
           throw new AppError('NOT_FOUND', 'Discipline not found');
         }
+        assertLearnerDisciplineMatch(user, discipline.id);
 
         const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
-        const mocks = await tx.mockExam.findMany({
+        const rawMocks = await tx.mockExam.findMany({
           where: {
             disciplineId: discipline.id,
             reviewStatus: 'PUBLISHED',
@@ -604,11 +628,39 @@ export function createPrismaExamRepository(
             disciplineId: true,
             blueprintId: true,
             title: true,
+            examYear: true,
             isFreeEligible: true,
             durationMinutes: true,
             questionCount: true,
           },
         });
+
+        const mocks: MockExamCatalogItem[] = rawMocks
+          .map((mock) => {
+            const rawExamYear =
+              'examYear' in mock ? (mock as { examYear?: number | null }).examYear : null;
+            const resolvedYear = rawExamYear ?? extractExamYearFromTitle(mock.title);
+            return {
+              id: mock.id,
+              disciplineId: mock.disciplineId,
+              blueprintId: mock.blueprintId,
+              title: mock.title,
+              examYear: resolvedYear,
+              isFreeEligible: mock.isFreeEligible,
+              durationMinutes: mock.durationMinutes,
+              questionCount: mock.questionCount,
+            };
+          })
+          .sort((a, b) => {
+            const yearDiff = (b.examYear ?? 0) - (a.examYear ?? 0);
+            if (yearDiff !== 0) {
+              return yearDiff;
+            }
+            if (a.isFreeEligible !== b.isFreeEligible) {
+              return a.isFreeEligible ? -1 : 1;
+            }
+            return a.title.localeCompare(b.title);
+          });
 
         return {
           mocks,
@@ -624,6 +676,7 @@ export function createPrismaExamRepository(
           where: { id: input.userId },
           select: {
             id: true,
+            role: true,
             status: true,
             disciplineId: true,
             freeMocksUsed: true,
@@ -658,6 +711,7 @@ export function createPrismaExamRepository(
           ) {
             throw new AppError('NOT_FOUND', 'Mock exam not found');
           }
+          assertLearnerDisciplineMatch(user, mockExam.disciplineId);
 
           const activeAttempt = await tx.attempt.findFirst({
             where: {
@@ -762,6 +816,7 @@ export function createPrismaExamRepository(
           ) {
             throw new AppError('NOT_FOUND', 'Mock exam not found');
           }
+          assertLearnerDisciplineMatch(user, mockExam.disciplineId);
 
           const activeTutor = await tx.attempt.findFirst({
             where: {
@@ -832,6 +887,7 @@ export function createPrismaExamRepository(
             throw new AppError('NOT_FOUND', 'Topic not found');
           }
           targetDisciplineId = mod.blueprint.discipline.id;
+          assertLearnerDisciplineMatch(user, targetDisciplineId);
         } else {
           if (user.disciplineId === null) {
             throw new AppError('VALIDATION_ERROR', 'Select a discipline before starting practice');

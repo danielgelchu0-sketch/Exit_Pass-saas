@@ -5,10 +5,13 @@ import { AppError } from '@exit-pass/shared';
 export const DEFAULT_ACCESS_JWT_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
 
+export type AccessTokenScope = 'full' | 'checkout_only';
+
 export interface AccessTokenClaims {
   readonly sub: string;
   readonly role: UserRole;
   readonly deviceId: string;
+  readonly scope?: AccessTokenScope | undefined;
   readonly iat: number;
   readonly exp: number;
   readonly jti: string;
@@ -18,6 +21,7 @@ export interface SignAccessTokenInput {
   readonly userId: string;
   readonly role: UserRole;
   readonly deviceId: string;
+  readonly scope?: AccessTokenScope | undefined;
   readonly now?: Date | undefined;
 }
 
@@ -96,6 +100,7 @@ export function createTokenService(deps: TokenServiceDeps): TokenService {
         sub: input.userId,
         role: input.role,
         deviceId: input.deviceId,
+        ...(input.scope === 'checkout_only' ? { scope: 'checkout_only' } : {}),
         iat: issuedAt,
         exp: issuedAt + accessTokenTtlSec,
         jti: randomUUID(),
@@ -161,9 +166,14 @@ export function createTokenService(deps: TokenServiceDeps): TokenService {
       const sub = parsedPayload['sub'];
       const role = parsedPayload['role'];
       const deviceId = parsedPayload['deviceId'];
+      const rawScope = parsedPayload['scope'];
       const iat = parsedPayload['iat'];
       const exp = parsedPayload['exp'];
       const jti = parsedPayload['jti'];
+
+      if (rawScope !== undefined && rawScope !== 'full' && rawScope !== 'checkout_only') {
+        throw new AppError('UNAUTHORIZED', 'Invalid access token');
+      }
 
       if (
         typeof sub !== 'string' ||
@@ -189,6 +199,7 @@ export function createTokenService(deps: TokenServiceDeps): TokenService {
         sub,
         role: role as UserRole,
         deviceId,
+        ...(rawScope !== undefined ? { scope: rawScope } : {}),
         iat,
         exp,
         jti,

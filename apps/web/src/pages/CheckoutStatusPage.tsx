@@ -143,7 +143,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
             <button
               type="button"
               onClick={props.onRetryCheckout}
-              className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              className="ep-btn-primary text-[1rem]"
             >
               Get Season Pass
             </button>
@@ -151,17 +151,17 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
               href={telegramUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+              className="ep-btn-secondary text-[0.875rem]"
             >
               <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Contact Support on Telegram (@{telegramHandle})</span>
             </a>
-            <button
-              type="button"
-              onClick={props.onBackHome}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <ArrowLeft className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+              <ArrowLeft
+                className="h-5 w-5 shrink-0 text-primary"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               <span>Back to Home</span>
             </button>
           </div>

@@ -111,6 +111,23 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
     () =>
       loadApiConfig({
         DATABASE_URL: 'postgresql://localhost:5432/db',
+        SMS_PROVIDER: 'smsethiopia',
+      }),
+    /SMSETHIOPIA_API_KEY is required/,
+  );
+  const smsCfg = loadApiConfig({
+    DATABASE_URL: 'postgresql://localhost:5432/db',
+    SMS_PROVIDER: 'smsethiopia',
+    SMSETHIOPIA_API_KEY: 'sms_test_key_placeholder',
+  });
+  assert.equal(smsCfg.smsProvider, 'smsethiopia');
+  assert.equal(smsCfg.smsEthiopiaBaseUrl, 'https://smsethiopia.com');
+  assert.equal(smsCfg.smsEthiopiaApiKey, 'sms_test_key_placeholder');
+  assert.equal(smsCfg.smsTimeoutMs, 8000);
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
         OTP_TTL_SEC: '10',
       }),
     /OTP_TTL_SEC out of range/,

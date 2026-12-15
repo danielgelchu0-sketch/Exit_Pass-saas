@@ -21,6 +21,7 @@ export interface AdminMockExamRecord {
   readonly blueprintId: string;
   readonly blueprintVersion: number;
   readonly title: string;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionCount: number;
@@ -34,6 +35,7 @@ export interface CreateMockExamRepoInput {
   readonly disciplineId: string;
   readonly blueprintId: string;
   readonly title: string;
+  readonly examYear: number | null;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionIds: readonly string[];
@@ -45,6 +47,7 @@ export interface UpdateMockExamRepoInput {
   readonly mockId: string;
   readonly blueprintId?: string | undefined;
   readonly title?: string | undefined;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible?: boolean | undefined;
   readonly durationMinutes?: number | undefined;
   readonly questionIds?: readonly string[] | undefined;
@@ -98,6 +101,7 @@ function toAdminMockExamRecord(row: PrismaMockWithRelations): AdminMockExamRecor
     blueprintId: row.blueprintId,
     blueprintVersion: row.blueprint.versionNumber,
     title: row.title,
+    examYear: row.examYear,
     isFreeEligible: row.isFreeEligible,
     durationMinutes: row.durationMinutes,
     questionCount: row.questionCount,
@@ -122,6 +126,7 @@ function toMockAuditSnapshot(mock: AdminMockExamRecord): Prisma.InputJsonObject 
     disciplineId: mock.disciplineId,
     blueprintId: mock.blueprintId,
     title: mock.title,
+    examYear: mock.examYear ?? null,
     isFreeEligible: mock.isFreeEligible,
     durationMinutes: mock.durationMinutes,
     questionCount: mock.questionCount,
@@ -182,7 +187,7 @@ export function createPrismaAdminContentRepository(
     async listMocks(disciplineId?: string): Promise<readonly AdminMockExamRecord[]> {
       const rows = await prisma.mockExam.findMany({
         ...(disciplineId !== undefined ? { where: { disciplineId } } : {}),
-        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        orderBy: [{ examYear: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
         include: MOCK_FULL_INCLUDE,
       });
       return rows.map(toAdminMockExamRecord);
@@ -225,6 +230,7 @@ export function createPrismaAdminContentRepository(
             disciplineId: input.disciplineId,
             blueprintId: input.blueprintId,
             title: input.title,
+            examYear: input.examYear,
             isFreeEligible: input.isFreeEligible,
             durationMinutes: input.durationMinutes,
             questionCount: input.questionIds.length,
@@ -307,6 +313,7 @@ export function createPrismaAdminContentRepository(
           data: {
             ...(input.blueprintId !== undefined ? { blueprintId: input.blueprintId } : {}),
             ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.examYear !== undefined ? { examYear: input.examYear } : {}),
             ...(input.isFreeEligible !== undefined ? { isFreeEligible: input.isFreeEligible } : {}),
             ...(input.durationMinutes !== undefined
               ? { durationMinutes: input.durationMinutes }

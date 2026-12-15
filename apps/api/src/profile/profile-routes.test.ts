@@ -75,6 +75,48 @@ function createTestProfileSetup(maxPerMin = 30) {
       };
       return currentUser;
     },
+    async exportUserData(userId: string, now = new Date()) {
+      if (userId !== currentUser.id) {
+        throw new AppError('NOT_FOUND', 'User profile not found');
+      }
+      if (currentUser.status !== 'ACTIVE') {
+        throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+      }
+      return {
+        exportedAt: now.toISOString(),
+        profile: currentUser,
+        attempts: [],
+        orders: [],
+        entitlements: [],
+      };
+    },
+    async eraseUserAccount(userId: string, confirmationE164Phone: string, now = new Date()) {
+      if (userId !== currentUser.id) {
+        throw new AppError('NOT_FOUND', 'User profile not found');
+      }
+      if (currentUser.status === 'ERASED') {
+        throw new AppError('CONFLICT', 'Account has already been deleted');
+      }
+      if (currentUser.phone !== confirmationE164Phone) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Confirmation phone number does not match this account.',
+        );
+      }
+      currentUser = {
+        ...currentUser,
+        status: 'ERASED',
+        displayName: null,
+        disciplineId: null,
+        institutionId: null,
+        phone: '',
+      };
+      return {
+        ticketId: 'audit-erasure-1',
+        status: 'ERASED',
+        erasedAt: now.toISOString(),
+      };
+    },
   };
 
   const profileService = createProfileService({
@@ -253,6 +295,48 @@ test('PATCH /v1/me/profile enforces 30/min rate limit with 429', async () => {
     });
     assert.equal(limited.statusCode, 429);
     assert.equal(limited.json<{ error: { code: string } }>().error.code, 'RATE_LIMITED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/me/export and POST /v1/me/erasure-request export data and wipe PII on matching phone', async () => {
+  const { appPromise, tokenService } = createTestProfileSetup();
+  const app = await appPromise;
+
+  try {
+    const accessToken = tokenService.signAccessToken({
+      userId: USER_ID,
+      role: 'LEARNER',
+      deviceId: DEVICE_ID,
+    });
+
+    const exportRes = await app.inject({
+      method: 'GET',
+      url: '/v1/me/export',
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(exportRes.statusCode, 200);
+    assert.equal(exportRes.json<{ profile: { id: string } }>().profile.id, USER_ID);
+
+    const wrongPhoneRes = await app.inject({
+      method: 'POST',
+      url: '/v1/me/erasure-request',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { confirmationPhone: '0999887766' },
+    });
+    assert.equal(wrongPhoneRes.statusCode, 400);
+
+    const okEraseRes = await app.inject({
+      method: 'POST',
+      url: '/v1/me/erasure-request',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { confirmationPhone: '0911234567' },
+    });
+    assert.equal(okEraseRes.statusCode, 202);
+    const eraseBody = okEraseRes.json<{ ticketId: string; status: string }>();
+    assert.equal(eraseBody.status, 'ERASED');
+    assert.ok(eraseBody.ticketId.length > 0);
   } finally {
     await app.close();
   }

@@ -1,7 +1,8 @@
-import { formatAddisAbabaDate, formatGeezDateLabel } from '@exit-pass/shared';
+import { formatAddisAbabaDate } from '@exit-pass/shared';
 import type { OrderStatusDetail } from './api-client.ts';
 
 const CHECKOUT_ORDER_STORAGE_KEY = 'exitpass.checkout_order.v1';
+const CHECKOUT_TOKEN_SESSION_KEY = 'exitpass.checkout_token.v1';
 
 export interface StoredCheckoutOrder {
   readonly orderId: string;
@@ -18,13 +19,13 @@ export interface CheckoutStatusViewModel {
   readonly shouldPoll: boolean;
 }
 
-/** Format an ISO UTC timestamp in Africa/Addis_Ababa with compact Ge'ez date label. */
+/** Format an ISO UTC timestamp in Africa/Addis_Ababa in plain English. */
 export function formatSittingValidityLabel(isoDate: string): string {
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) {
     return isoDate;
   }
-  return `${formatAddisAbabaDate(date)} (${formatGeezDateLabel(date)})`;
+  return formatAddisAbabaDate(date);
 }
 
 /** Persist the active checkout order reference locally so redirects and refreshes stay linked. */
@@ -56,6 +57,31 @@ export function loadStoredCheckoutOrder(): StoredCheckoutOrder | null {
       txRef:
         typeof parsed.txRef === 'string' && parsed.txRef.trim().length > 0 ? parsed.txRef : null,
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Store a short-lived checkout-only JWT in sessionStorage across Chapa browser redirects. */
+export function saveTransientCheckoutToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token === null || token.trim().length === 0) {
+      window.sessionStorage.removeItem(CHECKOUT_TOKEN_SESSION_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(CHECKOUT_TOKEN_SESSION_KEY, token);
+  } catch {
+    // Ignore restricted browser storage errors.
+  }
+}
+
+/** Load the transient checkout-only JWT if present in sessionStorage. */
+export function loadTransientCheckoutToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const token = window.sessionStorage.getItem(CHECKOUT_TOKEN_SESSION_KEY);
+    return token !== null && token.trim().length > 0 ? token : null;
   } catch {
     return null;
   }
@@ -96,14 +122,10 @@ export function getCheckoutStatusViewModel(
 
   if (order.status === 'PAID') {
     if (order.entitlementStatus === 'ACTIVE') {
-      const validLabel =
-        order.entitlementValidUntil !== null
-          ? ` Valid until ${formatSittingValidityLabel(order.entitlementValidUntil)}.`
-          : '';
       return {
         phase: 'active',
         headline: 'Pass Active',
-        description: `All timed mock exams, Practice Mode, and offline study packs are now unlocked.${validLabel}`,
+        description: 'All timed exams, Practice Mode, and offline study are now unlocked.',
         shouldPoll: false,
       };
     }
@@ -112,8 +134,7 @@ export function getCheckoutStatusViewModel(
       return {
         phase: 'expired',
         headline: 'Pass Ended',
-        description:
-          'Your Season Pass for that exam sitting has ended. You can start a new Season Pass for the current sitting.',
+        description: 'Your Season Pass has ended. Unlock again whenever you are ready.',
         shouldPoll: false,
       };
     }

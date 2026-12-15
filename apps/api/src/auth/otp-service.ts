@@ -161,6 +161,7 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
             phone: e164Phone,
             provider: deps.smsGateway.providerName,
             errName: err instanceof Error ? err.name : 'UnknownError',
+            errMessage: err instanceof Error ? err.message : 'UnknownError',
           },
           'sms_otp_dispatch_failed',
         );

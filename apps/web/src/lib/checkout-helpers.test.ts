@@ -62,7 +62,7 @@ test('getCheckoutStatusViewModel maps order states to plain-English copy without
   assert.equal(active.phase, 'active');
   assert.equal(active.headline, 'Pass Active');
   assert.equal(active.shouldPoll, false);
-  assert.ok(active.description.includes('Valid until'));
+  assert.ok(active.description.includes('unlocked'));
 
   const expiredPass = getCheckoutStatusViewModel(
     buildOrder({
@@ -108,8 +108,8 @@ test('formatPaymentReference prefers txRef and falls back cleanly to orderId', (
   );
 });
 
-test('formatSittingValidityLabel formats date in Africa/Addis_Ababa with Ge-ez label', () => {
+test('formatSittingValidityLabel formats date cleanly in Africa/Addis_Ababa English', () => {
   const formatted = formatSittingValidityLabel('2026-12-10T10:00:00.000Z');
   assert.ok(formatted.includes('Dec 10, 2026'));
-  assert.ok(formatted.includes('E.C.'));
+  assert.equal(formatted.includes('E.C.'), false);
 });

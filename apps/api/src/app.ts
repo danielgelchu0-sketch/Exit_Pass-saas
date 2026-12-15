@@ -16,6 +16,9 @@ import type { AdminContentService } from './admin/admin-content-service.ts';
 import { registerAdminOrderRoutes } from './admin/admin-order-routes.ts';
 import type { AdminOrderService } from './admin/admin-order-service.ts';
 import type { QuestionService } from './content/question-service.ts';
+import { authenticateRequest } from './auth/auth-guard.ts';
+import { registerLoginRoutes } from './auth/login-routes.ts';
+import type { PasswordLoginService } from './auth/login-service.ts';
 import { registerOtpRoutes } from './auth/otp-routes.ts';
 import type { OtpChallengeService } from './auth/otp-service.ts';
 import type { OtpVerifyService } from './auth/otp-verify-service.ts';
@@ -52,6 +55,8 @@ export interface BuildAppDeps {
   readonly logger?: Logger | undefined;
   readonly otpService?: OtpChallengeService | undefined;
   readonly otpVerifyService?: OtpVerifyService | undefined;
+  readonly loginService?: PasswordLoginService | undefined;
+  readonly isDeviceActive?: ((deviceId: string, userId: string) => Promise<boolean>) | undefined;
   readonly sessionService?: AuthSessionService | undefined;
   readonly tokenService?: TokenService | undefined;
   readonly catalogService?: CatalogService | undefined;
@@ -189,8 +194,34 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
     },
   );
 
+  if (deps.isDeviceActive !== undefined && deps.tokenService !== undefined) {
+    const checkDeviceActive = deps.isDeviceActive;
+    const tokenService = deps.tokenService;
+    app.addHook('preHandler', async (request: FastifyRequest): Promise<void> => {
+      const authHeader = request.headers.authorization;
+      if (typeof authHeader !== 'string' || !/^Bearer\s+\S+$/i.test(authHeader.trim())) {
+        return;
+      }
+      const claims = authenticateRequest(request, tokenService);
+      if (claims.scope === 'checkout_only') {
+        return;
+      }
+      const active = await checkDeviceActive(claims.deviceId, claims.sub);
+      if (!active) {
+        throw new AppError(
+          'UNAUTHORIZED',
+          'This device session is no longer active. Sign in again or verify with SMS.',
+        );
+      }
+    });
+  }
+
   if (deps.otpService !== undefined) {
     registerOtpRoutes(app, deps.otpService, deps.otpVerifyService);
+  }
+
+  if (deps.loginService !== undefined) {
+    registerLoginRoutes(app, deps.loginService);
   }
 
   if (deps.sessionService !== undefined && deps.tokenService !== undefined) {

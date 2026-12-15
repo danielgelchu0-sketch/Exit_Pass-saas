@@ -412,6 +412,7 @@ export interface ValidatedCreateMockExamInput {
   readonly disciplineId: string;
   readonly blueprintId: string;
   readonly title: string;
+  readonly examYear: number | null;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionIds: readonly string[];
@@ -421,9 +422,37 @@ export interface ValidatedCreateMockExamInput {
 export interface ValidatedUpdateMockExamInput {
   readonly blueprintId?: string | undefined;
   readonly title?: string | undefined;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible?: boolean | undefined;
   readonly durationMinutes?: number | undefined;
   readonly questionIds?: readonly string[] | undefined;
+}
+
+export const MIN_EXAM_YEAR = 2020;
+export const MAX_EXAM_YEAR = 2035;
+
+/** Extract a 4-digit exam year (2020..2035) from a mock exam title when present. */
+export function extractExamYearFromTitle(title: string): number | null {
+  const match = /\b(20[23]\d)\b/.exec(title);
+  if (match?.[1] === undefined) {
+    return null;
+  }
+  const year = Number.parseInt(match[1], 10);
+  return year >= MIN_EXAM_YEAR && year <= MAX_EXAM_YEAR ? year : null;
+}
+
+function readOptionalExamYear(
+  rawValue: unknown,
+  path: string,
+  issues: ContentValidationIssue[],
+): number | null | undefined {
+  if (rawValue === undefined) {
+    return undefined;
+  }
+  if (rawValue === null) {
+    return null;
+  }
+  return readIntRange(rawValue, path, issues, MIN_EXAM_YEAR, MAX_EXAM_YEAR);
 }
 
 function readUuidArray(
@@ -666,6 +695,7 @@ export function validateCreateMockExamInput(
     pattern: UUID_PATTERN,
   });
   const title = readTrimmedString(raw['title'], `${basePath}.title`, issues, { max: 160 });
+  const parsedExamYear = readOptionalExamYear(raw['examYear'], `${basePath}.examYear`, issues);
   const isFreeEligible = readBoolean(
     raw['isFreeEligible'],
     `${basePath}.isFreeEligible`,
@@ -701,10 +731,18 @@ export function validateCreateMockExamInput(
     throw new ContentSchemaValidationError('Invalid mock exam payload', issues);
   }
 
+  const resolvedExamYear =
+    parsedExamYear !== undefined
+      ? parsedExamYear
+      : title !== null
+        ? extractExamYearFromTitle(title)
+        : null;
+
   return {
     disciplineId,
     blueprintId,
     title,
+    examYear: resolvedExamYear,
     isFreeEligible,
     durationMinutes,
     questionIds,
@@ -727,6 +765,7 @@ export function validateUpdateMockExamInput(
   const result: {
     blueprintId?: string;
     title?: string;
+    examYear?: number | null;
     isFreeEligible?: boolean;
     durationMinutes?: number;
     questionIds?: readonly string[];
@@ -743,6 +782,11 @@ export function validateUpdateMockExamInput(
   if (raw['title'] !== undefined) {
     const val = readTrimmedString(raw['title'], `${basePath}.title`, issues, { max: 160 });
     if (val !== null) result.title = val;
+  }
+
+  if (raw['examYear'] !== undefined) {
+    const val = readOptionalExamYear(raw['examYear'], `${basePath}.examYear`, issues);
+    if (val !== undefined) result.examYear = val;
   }
 
   if (raw['isFreeEligible'] !== undefined) {

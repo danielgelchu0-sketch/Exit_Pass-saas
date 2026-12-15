@@ -7,6 +7,7 @@ import {
   validateSeedCatalogBundle,
   type ValidatedSeedCatalogBundle,
 } from '@exit-pass/content-schema';
+import { normalizeEthiopianPhone } from '@exit-pass/shared';
 import { createPrismaClient } from '../db.ts';
 
 export interface SeedCatalogSummary {
@@ -15,6 +16,7 @@ export interface SeedCatalogSummary {
   readonly examSittingsUpserted: number;
   readonly blueprintsUpserted: number;
   readonly blueprintModulesUpserted: number;
+  readonly productsUpserted: number;
   readonly mockExamsCreated: number;
   readonly questionsCreated: number;
 }
@@ -26,6 +28,8 @@ export type SeedCatalogTransactionClient = Pick<
   | 'examSitting'
   | 'blueprint'
   | 'blueprintModule'
+  | 'product'
+  | 'priceVersion'
   | 'user'
   | 'question'
   | 'mockExam'
@@ -97,8 +101,9 @@ export async function seedCatalogBundle(
       });
     }
 
+    const sittingIdByCode = new Map<string, string>();
     for (const sitting of bundle.examSittings) {
-      await tx.examSitting.upsert({
+      const savedSitting = await tx.examSitting.upsert({
         where: { code: sitting.code },
         update: {
           label: sitting.label,
@@ -119,7 +124,69 @@ export async function seedCatalogBundle(
           passMarkPercent: sitting.passMarkPercent,
           isActive: sitting.isActive,
         },
+        select: { id: true, code: true },
       });
+      sittingIdByCode.set(savedSitting.code, savedSitting.id);
+    }
+
+    for (const prod of bundle.products) {
+      const examSittingId = sittingIdByCode.get(prod.sittingCode);
+      if (examSittingId === undefined) {
+        throw new Error(`Missing examSittingId for ${prod.sittingCode}`);
+      }
+      const disciplineId =
+        prod.disciplineCode !== null ? (disciplineIdByCode.get(prod.disciplineCode) ?? null) : null;
+      if (prod.disciplineCode !== null && disciplineId === null) {
+        throw new Error(`Missing disciplineId for ${prod.disciplineCode}`);
+      }
+
+      const savedProduct = await tx.product.upsert({
+        where: { code: prod.code },
+        update: {
+          name: prod.name,
+          type: prod.type,
+          disciplineId,
+          examSittingId,
+          isActive: prod.isActive,
+        },
+        create: {
+          code: prod.code,
+          name: prod.name,
+          type: prod.type,
+          disciplineId,
+          examSittingId,
+          isActive: prod.isActive,
+        },
+        select: { id: true },
+      });
+
+      const latestPrice = await tx.priceVersion.findFirst({
+        where: { productId: savedProduct.id },
+        orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+        select: {
+          id: true,
+          amountMinor: true,
+          taxMinor: true,
+          isTaxInclusive: true,
+        },
+      });
+      if (
+        latestPrice === null ||
+        latestPrice.amountMinor !== prod.amountMinor ||
+        latestPrice.taxMinor !== prod.taxMinor ||
+        latestPrice.isTaxInclusive !== prod.isTaxInclusive
+      ) {
+        await tx.priceVersion.create({
+          data: {
+            productId: savedProduct.id,
+            currency: 'ETB',
+            amountMinor: prod.amountMinor,
+            taxMinor: prod.taxMinor,
+            isTaxInclusive: prod.isTaxInclusive,
+            effectiveFrom: prod.effectiveFrom,
+          },
+        });
+      }
     }
 
     const blueprintLookup = new Map<
@@ -256,6 +323,7 @@ export async function seedCatalogBundle(
               licenceStatus: q.licenceStatus,
               reviewStatus: q.reviewStatus,
               publishedAt: q.reviewStatus === 'PUBLISHED' ? now : null,
+              createdAt: new Date(now.getTime() + createdQuestionIds.length),
               options: {
                 create: q.options.map((opt) => ({
                   optionIndex: opt.optionIndex,
@@ -287,6 +355,7 @@ export async function seedCatalogBundle(
             disciplineId,
             blueprintId: bpEntry.blueprintId,
             title: exam.title,
+            examYear: exam.examYear,
             isFreeEligible: exam.isFreeEligible,
             durationMinutes: exam.durationMinutes,
             questionCount: createdQuestionIds.length,
@@ -309,6 +378,7 @@ export async function seedCatalogBundle(
       examSittingsUpserted: bundle.examSittings.length,
       blueprintsUpserted: bundle.blueprints.length,
       blueprintModulesUpserted,
+      productsUpserted: bundle.products.length,
       mockExamsCreated,
       questionsCreated,
     };
@@ -374,7 +444,52 @@ async function runCli(): Promise<void> {
   await prisma.$connect();
   try {
     const summary = await seedCatalogBundle(prisma, parsedJson);
-    console.log(JSON.stringify({ event: 'seed_catalog_completed', filePath, ...summary }));
+    const rawAdminPhone = process.env['SEED_ADMIN_PHONE']?.trim();
+    let adminPhoneLinked = false;
+    if (rawAdminPhone !== undefined && rawAdminPhone.length > 0) {
+      const e164Phone = normalizeEthiopianPhone(rawAdminPhone);
+      if (e164Phone === null) {
+        throw new Error('SEED_ADMIN_PHONE must be a valid Ethiopian mobile number');
+      }
+      const existingIdentity = await prisma.phoneIdentity.findUnique({
+        where: { e164Phone },
+        select: { userId: true },
+      });
+      if (existingIdentity !== null) {
+        await prisma.user.update({
+          where: { id: existingIdentity.userId },
+          data: { role: 'SUPER_ADMIN', status: 'ACTIVE' },
+        });
+      } else {
+        const superAdmin = await prisma.user.findFirst({
+          where: { role: 'SUPER_ADMIN', status: 'ACTIVE', phoneIdentity: null },
+          select: { id: true },
+        });
+        const targetUserId =
+          superAdmin?.id ??
+          (
+            await prisma.user.create({
+              data: {
+                role: 'SUPER_ADMIN',
+                status: 'ACTIVE',
+                displayName: 'Exit_Pass Operator',
+              },
+              select: { id: true },
+            })
+          ).id;
+        await prisma.phoneIdentity.create({
+          data: {
+            userId: targetUserId,
+            e164Phone,
+            verifiedAt: new Date(),
+          },
+        });
+      }
+      adminPhoneLinked = true;
+    }
+    console.log(
+      JSON.stringify({ event: 'seed_catalog_completed', filePath, ...summary, adminPhoneLinked }),
+    );
   } finally {
     await prisma.$disconnect();
   }

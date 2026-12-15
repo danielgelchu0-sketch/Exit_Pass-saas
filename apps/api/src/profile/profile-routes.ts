@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiAppInstance } from '../app.ts';
 import { authenticateRequest } from '../auth/auth-guard.ts';
 import type { TokenService } from '../auth/token-service.ts';
+import type { EraseUserAccountResult, UserDataExportPayload } from './profile-repository.ts';
 import type { ProfileService, UpdateProfileResult } from './profile-service.ts';
 
 interface UpdateProfileBody {
@@ -10,6 +11,19 @@ interface UpdateProfileBody {
   readonly institutionId?: string | undefined;
   readonly dataSaverPref?: boolean | undefined;
 }
+
+interface ErasureRequestBody {
+  readonly confirmationPhone: string;
+}
+
+const ERASURE_REQUEST_BODY_SCHEMA = {
+  type: 'object',
+  required: ['confirmationPhone'],
+  additionalProperties: false,
+  properties: {
+    confirmationPhone: { type: 'string', minLength: 1, maxLength: 32 },
+  },
+} as const;
 
 const UPDATE_PROFILE_BODY_SCHEMA = {
   type: 'object',
@@ -46,6 +60,8 @@ const UPDATE_PROFILE_RESPONSE_SCHEMA = {
         status: { type: 'string' },
         displayName: { type: ['string', 'null'] },
         disciplineId: { type: ['string', 'null'] },
+        disciplineSelectedAt: { type: ['string', 'null'] },
+        disciplineSwitchesUsed: { type: 'number' },
         institutionId: { type: ['string', 'null'] },
         freeMocksUsed: { type: 'number' },
         dataSaverPref: { type: 'boolean' },
@@ -95,6 +111,45 @@ export function registerProfileRoutes(
           : {}),
       });
       void reply.code(200);
+      return result;
+    },
+  );
+
+  app.get(
+    '/v1/me/export',
+    {
+      preValidation: async (request: FastifyRequest): Promise<void> => {
+        authenticateRequest(request, tokenService);
+      },
+    },
+    async (request: FastifyRequest, reply: FastifyReply): Promise<UserDataExportPayload> => {
+      const claims = authenticateRequest(request, tokenService);
+      const payload = await profileService.exportUserData(claims.sub);
+      void reply.code(200);
+      return payload;
+    },
+  );
+
+  app.post<{ Body: ErasureRequestBody }>(
+    '/v1/me/erasure-request',
+    {
+      preValidation: async (request: FastifyRequest): Promise<void> => {
+        authenticateRequest(request, tokenService);
+      },
+      schema: {
+        body: ERASURE_REQUEST_BODY_SCHEMA,
+      },
+    },
+    async (
+      request: FastifyRequest<{ Body: ErasureRequestBody }>,
+      reply: FastifyReply,
+    ): Promise<EraseUserAccountResult> => {
+      const claims = authenticateRequest(request, tokenService);
+      const result = await profileService.requestAccountErasure({
+        userId: claims.sub,
+        confirmationPhone: request.body.confirmationPhone,
+      });
+      void reply.code(202);
       return result;
     },
   );

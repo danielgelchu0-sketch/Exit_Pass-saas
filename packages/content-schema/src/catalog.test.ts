@@ -183,12 +183,19 @@ test('validateSeedCatalogBundle validates the Wave-1 catalog JSON file and rejec
   const raw = JSON.parse(readFileSync(seedPath, 'utf8')) as Record<string, unknown>;
   const validated = validateSeedCatalogBundle(raw);
 
-  assert.equal(validated.disciplines.length, 6);
-  assert.equal(validated.institutions.length, 6);
+  assert.equal(validated.disciplines.length, 98);
+  assert.equal(validated.institutions.length, 7);
+  assert.equal(validated.institutions[0]?.name, 'Haramaya University');
   assert.equal(validated.examSittings.length, 1);
   assert.equal(validated.blueprints.length, 6);
-  assert.equal(validated.mockExams.length, 1);
-  assert.equal(validated.mockExams[0]?.questions.length, 4);
+  assert.equal(validated.products.length, 1);
+  assert.equal(validated.products[0]?.amountMinor, 9900);
+  assert.equal(validated.mockExams.length, 4);
+  assert.equal(validated.mockExams[0]?.questions.length, 18);
+  assert.equal(validated.mockExams[1]?.questions.length, 18);
+  assert.equal(validated.mockExams[2]?.questions.length, 18);
+  assert.equal(validated.mockExams[3]?.disciplineCode, 'CIVIL_ENG');
+  assert.equal(validated.mockExams[3]?.questions.length, 80);
 
   // Reject unverified provenance in seed bundle
   const tamperedMockExams = structuredClone(raw['mockExams']) as Array<Record<string, unknown>>;

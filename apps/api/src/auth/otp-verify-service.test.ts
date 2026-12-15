@@ -33,6 +33,8 @@ interface StoredUser {
   freeMocksUsed: number;
   dataSaverPref: boolean;
   e164Phone: string;
+  passwordHash: string | null;
+  lastDeviceSwitchAt: Date | null;
 }
 
 interface StoredDevice {
@@ -144,6 +146,9 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
         if (user.status !== 'ACTIVE') {
           throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
         }
+        if (input.passwordHash !== undefined) {
+          user.passwordHash = input.passwordHash;
+        }
       } else {
         user = {
           id: randomUUID(),
@@ -155,6 +160,8 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           freeMocksUsed: 0,
           dataSaverPref: false,
           e164Phone: input.e164Phone,
+          passwordHash: input.passwordHash ?? null,
+          lastDeviceSwitchAt: null,
         };
         users.push(user);
       }
@@ -172,11 +179,37 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           (d) => d.userId === user.id && d.revokedAt === null,
         ).length;
         if (activeCount >= input.maxActiveDevices) {
-          throw new AppError(
-            'FORBIDDEN',
-            `Maximum of ${input.maxActiveDevices} active devices reached for this account`,
-            { maxDevices: input.maxActiveDevices },
-          );
+          const cooldownMs = input.deviceSwitchCooldownMs ?? 30 * 24 * 60 * 60 * 1000;
+          const nextSwitchAt =
+            user.lastDeviceSwitchAt === null
+              ? null
+              : new Date(user.lastDeviceSwitchAt.getTime() + cooldownMs);
+          const transferEligible =
+            nextSwitchAt === null || input.now.getTime() >= nextSwitchAt.getTime();
+          if (input.transferDevice !== true) {
+            throw new AppError(
+              'FORBIDDEN',
+              'This account is already registered on another device.',
+              {
+                maxDevices: input.maxActiveDevices,
+                reason: 'DEVICE_LIMIT_REACHED',
+                transferEligible,
+              },
+            );
+          }
+          if (!transferEligible) {
+            throw new AppError(
+              'FORBIDDEN',
+              'You can switch to a new device only once every 30 days.',
+              { reason: 'DEVICE_SWITCH_COOLDOWN' },
+            );
+          }
+          for (const d of devices) {
+            if (d.userId === user.id && d.revokedAt === null) {
+              d.revokedAt = input.now;
+            }
+          }
+          user.lastDeviceSwitchAt = input.now;
         }
         if (existingDevice !== undefined) {
           existingDevice.revokedAt = null;
@@ -389,7 +422,97 @@ test('verifyOtp locks and invalidates challenge on 6th attempt after 5 wrong OTP
   );
 });
 
-test('verifyOtp enforces max 3 active devices and allows revoked slot reuse', async () => {
+test('verifyOtp enforces max 1 active device, allows revoked slot reuse, and enforces 30-day switch cooldown', async () => {
+  let now = new Date('2026-12-11T10:00:00.000Z');
+  const harness = createHarness(() => now);
+  const service = createOtpVerifyService({
+    otpRepository: harness.otpRepo,
+    authSessionRepository: harness.authRepo,
+    tokenService: createTokenService({ jwtSecret: TEST_JWT_SECRET }),
+    otpHashPepper: TEST_PEPPER,
+    now: () => now,
+  });
+
+  const c1 = harness.seedChallenge({ code: '123456' });
+  await service.verifyOtp({
+    challengeId: c1.id,
+    code: '123456',
+    deviceFingerprint: 'fp-1',
+    platformLabel: 'Android',
+    password: 'MyPassword123',
+    clientIp: '127.0.0.1',
+  });
+  assert.ok(harness.users[0]?.passwordHash?.startsWith('scrypt$'));
+
+  const c2 = harness.seedChallenge({ code: '123456' });
+  await assert.rejects(
+    () =>
+      service.verifyOtp({
+        challengeId: c2.id,
+        code: '123456',
+        deviceFingerprint: 'fp-2',
+        platformLabel: 'Android',
+        clientIp: '127.0.0.1',
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 403,
+  );
+
+  // Explicit transfer revokes fp-1 and activates fp-2.
+  const okTransfer = await service.verifyOtp({
+    challengeId: c2.id,
+    code: '123456',
+    deviceFingerprint: 'fp-2',
+    platformLabel: 'Android',
+    transferDevice: true,
+    clientIp: '127.0.0.1',
+  });
+  assert.equal(okTransfer.user.phone, '+251911234567');
+  assert.ok(harness.devices.find((d) => d.deviceFingerprint === 'fp-1')?.revokedAt !== null);
+
+  // Switching again inside 30 days is blocked with 403.
+  const c3 = harness.seedChallenge({ code: '123456' });
+  await assert.rejects(
+    () =>
+      service.verifyOtp({
+        challengeId: c3.id,
+        code: '123456',
+        deviceFingerprint: 'fp-3',
+        platformLabel: 'Android',
+        transferDevice: true,
+        clientIp: '127.0.0.1',
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 403,
+  );
+
+  // After 31 days, device switch is allowed again with a fresh challenge.
+  now = new Date('2027-01-12T10:00:00.000Z');
+  const c3Fresh = harness.seedChallenge({ code: '123456' });
+  const afterCooldown = await service.verifyOtp({
+    challengeId: c3Fresh.id,
+    code: '123456',
+    deviceFingerprint: 'fp-3',
+    platformLabel: 'Android',
+    transferDevice: true,
+    clientIp: '127.0.0.1',
+  });
+  assert.equal(afterCooldown.user.phone, '+251911234567');
+
+  // Revoking active device directly also frees the single slot without cooldown.
+  const c4 = harness.seedChallenge({ code: '123456' });
+  const fp3 = harness.devices.find((d) => d.deviceFingerprint === 'fp-3');
+  assert.ok(fp3 !== undefined);
+  fp3.revokedAt = now;
+  const reused = await service.verifyOtp({
+    challengeId: c4.id,
+    code: '123456',
+    deviceFingerprint: 'fp-4',
+    platformLabel: 'Android',
+    clientIp: '127.0.0.1',
+  });
+  assert.equal(reused.user.phone, '+251911234567');
+});
+
+test('verifyOtp rejects weak passwords before consuming challenge', async () => {
   const now = new Date('2026-12-11T10:00:00.000Z');
   const harness = createHarness(() => now);
   const service = createOtpVerifyService({
@@ -400,43 +523,20 @@ test('verifyOtp enforces max 3 active devices and allows revoked slot reuse', as
     now: () => now,
   });
 
-  for (const fp of ['fp-1', 'fp-2', 'fp-3']) {
-    const c = harness.seedChallenge({ code: '123456' });
-    await service.verifyOtp({
-      challengeId: c.id,
-      code: '123456',
-      deviceFingerprint: fp,
-      platformLabel: 'Android',
-      clientIp: '127.0.0.1',
-    });
-  }
-
-  const c4 = harness.seedChallenge({ code: '123456' });
+  const c1 = harness.seedChallenge({ code: '123456' });
   await assert.rejects(
     () =>
       service.verifyOtp({
-        challengeId: c4.id,
+        challengeId: c1.id,
         code: '123456',
-        deviceFingerprint: 'fp-4',
+        deviceFingerprint: 'fp-1',
         platformLabel: 'Android',
+        password: 'short',
         clientIp: '127.0.0.1',
       }),
-    (err: unknown) => err instanceof AppError && err.statusCode === 403,
+    (err: unknown) => err instanceof AppError && err.code === 'VALIDATION_ERROR',
   );
-
-  // Revoking one device frees a slot for fp-4.
-  const firstDevice = harness.devices[0];
-  assert.ok(firstDevice !== undefined);
-  firstDevice.revokedAt = now;
-
-  const okRes = await service.verifyOtp({
-    challengeId: c4.id,
-    code: '123456',
-    deviceFingerprint: 'fp-4',
-    platformLabel: 'Android',
-    clientIp: '127.0.0.1',
-  });
-  assert.equal(okRes.user.phone, '+251911234567');
+  assert.equal(harness.challenges[0]?.consumedAt, null);
 });
 
 test('verifyOtp enforces IP and phone rate throttling with 429', async () => {
@@ -561,6 +661,8 @@ test('verifyOtp rejects expired challenges, suspended accounts, and malformed in
     freeMocksUsed: 0,
     dataSaverPref: false,
     e164Phone: '+251911999999',
+    passwordHash: null,
+    lastDeviceSwitchAt: null,
   });
   const suspendedChallenge = harness.seedChallenge({
     code: '654321',

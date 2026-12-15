@@ -8,6 +8,24 @@
 @tailwind components;
 @tailwind utilities;
 
+@layer components {
+  .ep-btn-primary {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-primary px-5 text-[0.9375rem] font-semibold text-on-primary shadow-sm transition-all hover:bg-primary-hover active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+
+  .ep-btn-secondary {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border-2 border-primary bg-[var(--ep-color-success-bg)] px-4 text-[0.9375rem] font-semibold text-primary shadow-sm transition-all hover:bg-surface-alt active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+
+  .ep-btn-nav {
+    @apply inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-alt px-3.5 text-[0.875rem] font-semibold text-text shadow-sm transition-all hover:border-primary hover:bg-surface active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+
+  .ep-btn-chip {
+    @apply inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-primary bg-[var(--ep-color-success-bg)] px-3 text-[0.8125rem] font-semibold text-primary shadow-sm transition-all hover:bg-surface-alt active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+}
+
 html {
   font-family: var(--ep-font-sans);
   font-size: var(--ep-text-base);

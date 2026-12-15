@@ -206,6 +206,7 @@ const CREATE_MOCK_BODY_SCHEMA = {
     disciplineId: UUID_PARAM_SCHEMA,
     blueprintId: UUID_PARAM_SCHEMA,
     title: { type: 'string', minLength: 1, maxLength: 160 },
+    examYear: { type: ['integer', 'null'], minimum: 2020, maximum: 2035 },
     isFreeEligible: { type: 'boolean' },
     durationMinutes: { type: 'integer', minimum: 5, maximum: 480 },
     questionIds: {
@@ -225,6 +226,7 @@ const UPDATE_MOCK_BODY_SCHEMA = {
   properties: {
     blueprintId: UUID_PARAM_SCHEMA,
     title: { type: 'string', minLength: 1, maxLength: 160 },
+    examYear: { type: ['integer', 'null'], minimum: 2020, maximum: 2035 },
     isFreeEligible: { type: 'boolean' },
     durationMinutes: { type: 'integer', minimum: 5, maximum: 480 },
     questionIds: {

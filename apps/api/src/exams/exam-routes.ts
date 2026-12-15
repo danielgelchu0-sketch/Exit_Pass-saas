@@ -72,6 +72,7 @@ const MOCKS_RESPONSE_SCHEMA = {
           disciplineId: { type: 'string' },
           blueprintId: { type: 'string' },
           title: { type: 'string' },
+          examYear: { type: ['number', 'null'] },
           isFreeEligible: { type: 'boolean' },
           durationMinutes: { type: 'number' },
           questionCount: { type: 'number' },

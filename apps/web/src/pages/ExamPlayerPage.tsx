@@ -136,15 +136,6 @@ function TutorFeedbackCard(props: {
               fallbackText={explanation.rationaleMarkdown}
             />
           </div>
-          {explanation.amharicConceptNotes !== null &&
-            explanation.amharicConceptNotes.trim().length > 0 && (
-              <div
-                lang="am"
-                className="mt-3 rounded-md border border-border bg-surface p-3 text-[1rem] leading-[1.75] text-text"
-              >
-                {explanation.amharicConceptNotes}
-              </div>
-            )}
         </div>
       )}
     </section>

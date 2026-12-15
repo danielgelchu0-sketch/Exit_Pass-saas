@@ -120,7 +120,14 @@ export function createPrismaCatalogRepository(
           isActive: true,
         },
       });
-      return rows;
+      return [...rows].sort((a, b) => {
+        const aIsHaramaya = a.shortCode === 'HRU' || a.name === 'Haramaya University';
+        const bIsHaramaya = b.shortCode === 'HRU' || b.name === 'Haramaya University';
+        if (aIsHaramaya !== bIsHaramaya) {
+          return aIsHaramaya ? -1 : 1;
+        }
+        return 0;
+      });
     },
 
     async listProducts(filter: ListProductsFilter): Promise<ListProductsRepoResult> {

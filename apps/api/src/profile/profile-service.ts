@@ -1,11 +1,19 @@
 import type { Logger } from 'pino';
-import { AppError } from '@exit-pass/shared';
+import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
 import type { AuthenticatedUserView } from '../auth/auth-repository.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
-import type { ProfileRepository, UpdateLearnerProfileData } from './profile-repository.ts';
+import type {
+  EraseUserAccountResult,
+  ProfileRepository,
+  UpdateLearnerProfileData,
+  UserDataExportPayload,
+} from './profile-repository.ts';
 
 export const DEFAULT_PROFILE_RATE_LIMIT_PER_MIN = 30;
 export const DEFAULT_PROFILE_RATE_WINDOW_SEC = 60;
+export const DEFAULT_EXPORT_RATE_LIMIT_PER_DAY = 2;
+export const DEFAULT_ERASURE_RATE_LIMIT_PER_DAY = 3;
+export const DAY_WINDOW_SEC = 86_400;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,11 +31,18 @@ export interface UpdateProfileResult {
 
 export interface ProfileService {
   updateProfile(input: UpdateProfileInput): Promise<UpdateProfileResult>;
+  exportUserData(userId: string): Promise<UserDataExportPayload>;
+  requestAccountErasure(input: {
+    readonly userId: string;
+    readonly confirmationPhone: string;
+  }): Promise<EraseUserAccountResult>;
 }
 
 export interface ProfileServiceDeps {
   readonly repository: ProfileRepository;
   readonly userRateLimiter?: VerifyRateLimiter | undefined;
+  readonly exportRateLimiter?: VerifyRateLimiter | undefined;
+  readonly erasureRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
 }
@@ -39,6 +54,18 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
     createSlidingWindowRateLimiter({
       maxRequests: DEFAULT_PROFILE_RATE_LIMIT_PER_MIN,
       windowSec: DEFAULT_PROFILE_RATE_WINDOW_SEC,
+    });
+  const exportRateLimiter =
+    deps.exportRateLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: DEFAULT_EXPORT_RATE_LIMIT_PER_DAY,
+      windowSec: DAY_WINDOW_SEC,
+    });
+  const erasureRateLimiter =
+    deps.erasureRateLimiter ??
+    createSlidingWindowRateLimiter({
+      maxRequests: DEFAULT_ERASURE_RATE_LIMIT_PER_DAY,
+      windowSec: DAY_WINDOW_SEC,
     });
 
   return {
@@ -52,7 +79,8 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
         throw new AppError('VALIDATION_ERROR', 'At least one profile field must be provided');
       }
 
-      const rateCheck = userRateLimiter.consume(input.userId, nowFn());
+      const now = nowFn();
+      const rateCheck = userRateLimiter.consume(input.userId, now);
       if (!rateCheck.allowed) {
         throw new AppError('RATE_LIMITED', 'Too many profile updates; please wait and try again', {
           retryAfterSec: rateCheck.retryAfterSec,
@@ -113,7 +141,7 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
         ...(input.dataSaverPref !== undefined ? { dataSaverPref: input.dataSaverPref } : {}),
       };
 
-      const user = await deps.repository.updateLearnerProfile(input.userId, updateData);
+      const user = await deps.repository.updateLearnerProfile(input.userId, updateData, now);
 
       deps.logger?.info(
         {
@@ -127,6 +155,49 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
       );
 
       return { user };
+    },
+
+    async exportUserData(userId: string): Promise<UserDataExportPayload> {
+      const now = nowFn();
+      const rateCheck = exportRateLimiter.consume(userId, now);
+      if (!rateCheck.allowed) {
+        throw new AppError('RATE_LIMITED', 'Daily data export limit reached; try again tomorrow', {
+          retryAfterSec: rateCheck.retryAfterSec,
+        });
+      }
+      return deps.repository.exportUserData(userId, now);
+    },
+
+    async requestAccountErasure(input: {
+      readonly userId: string;
+      readonly confirmationPhone: string;
+    }): Promise<EraseUserAccountResult> {
+      const now = nowFn();
+      const rateCheck = erasureRateLimiter.consume(input.userId, now);
+      if (!rateCheck.allowed) {
+        throw new AppError('RATE_LIMITED', 'Too many account deletion requests', {
+          retryAfterSec: rateCheck.retryAfterSec,
+        });
+      }
+
+      const normalizedPhone = normalizeEthiopianPhone(input.confirmationPhone);
+      if (normalizedPhone === null) {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Enter your valid Ethiopian mobile number to confirm account deletion.',
+        );
+      }
+
+      const result = await deps.repository.eraseUserAccount(input.userId, normalizedPhone, now);
+      deps.logger?.info(
+        {
+          event: 'user_account_erased',
+          userId: input.userId,
+          ticketId: result.ticketId,
+        },
+        'user_account_erased',
+      );
+      return result;
     },
   };
 }

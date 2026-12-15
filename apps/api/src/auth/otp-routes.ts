@@ -13,6 +13,8 @@ interface OtpVerifyBody {
   readonly code: string;
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
+  readonly password?: string;
+  readonly transferDevice?: boolean;
 }
 
 const OTP_REQUEST_BODY_SCHEMA = {
@@ -44,6 +46,8 @@ const OTP_VERIFY_BODY_SCHEMA = {
     code: { type: 'string', minLength: 1, maxLength: 16 },
     deviceFingerprint: { type: 'string', minLength: 1, maxLength: 128 },
     platformLabel: { type: 'string', minLength: 1, maxLength: 80 },
+    password: { type: 'string', minLength: 1, maxLength: 128 },
+    transferDevice: { type: 'boolean' },
   },
 } as const;
 
@@ -72,6 +76,8 @@ const OTP_VERIFY_RESPONSE_SCHEMA = {
         status: { type: 'string' },
         displayName: { type: ['string', 'null'] },
         disciplineId: { type: ['string', 'null'] },
+        disciplineSelectedAt: { type: ['string', 'null'] },
+        disciplineSwitchesUsed: { type: 'number' },
         institutionId: { type: ['string', 'null'] },
         freeMocksUsed: { type: 'number' },
         dataSaverPref: { type: 'boolean' },
@@ -131,6 +137,10 @@ export function registerOtpRoutes(
           deviceFingerprint: request.body.deviceFingerprint,
           platformLabel: request.body.platformLabel,
           clientIp: request.ip,
+          ...(request.body.password !== undefined ? { password: request.body.password } : {}),
+          ...(request.body.transferDevice !== undefined
+            ? { transferDevice: request.body.transferDevice }
+            : {}),
         });
         void reply.code(200);
         return result;

@@ -91,9 +91,13 @@ function extractWebhookFields(parsedBody: unknown): {
   const rawTxRef =
     typeof parsedBody['tx_ref'] === 'string'
       ? parsedBody['tx_ref']
-      : typeof nestedData?.['tx_ref'] === 'string'
-        ? nestedData['tx_ref']
-        : undefined;
+      : typeof parsedBody['merchant_reference'] === 'string'
+        ? parsedBody['merchant_reference']
+        : typeof nestedData?.['tx_ref'] === 'string'
+          ? nestedData['tx_ref']
+          : typeof nestedData?.['merchant_reference'] === 'string'
+            ? nestedData['merchant_reference']
+            : undefined;
   const txRef = rawTxRef !== undefined && rawTxRef.trim().length > 0 ? rawTxRef.trim() : undefined;
 
   const rawEvent =

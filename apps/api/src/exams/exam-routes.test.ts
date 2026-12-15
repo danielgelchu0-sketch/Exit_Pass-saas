@@ -966,6 +966,8 @@ function createExamTestSetup(options?: {
   return {
     accessToken,
     otherUserAccessToken,
+    disciplines,
+    mockExams,
     entitlements,
     examSittings,
     attempts,
@@ -2096,6 +2098,79 @@ test('EC-03: pass expiry during an active TIMED attempt allows completion & scor
       newPaidAttempt.json<{ error: { code: string } }>().error.code,
       'ENTITLEMENT_REQUIRED',
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test('exam repository isolates learners to their own department and sorts exams newest year first', async () => {
+  const now = new Date('2026-12-11T10:00:00Z');
+  const setup = createExamTestSetup({ now: () => now });
+  const OTHER_DISCIPLINE_ID = '88888888-8888-4888-8888-888888888888';
+  const OTHER_MOCK_ID = '99999999-9999-4999-8999-999999999999';
+  setup.disciplines.set(OTHER_DISCIPLINE_ID, { id: OTHER_DISCIPLINE_ID, isLaunched: true });
+  setup.mockExams.push(
+    {
+      id: 'aaaa1111-1111-4111-8111-111111111111',
+      disciplineId: DISCIPLINE_ID,
+      blueprintId: BLUEPRINT_ID,
+      title: '2024 Mock Exam',
+      isFreeEligible: false,
+      durationMinutes: 120,
+      questionCount: 1,
+      reviewStatus: 'PUBLISHED',
+      createdAt: now,
+    },
+    {
+      id: 'bbbb2222-2222-4222-8222-222222222222',
+      disciplineId: DISCIPLINE_ID,
+      blueprintId: BLUEPRINT_ID,
+      title: '2025 Mock Exam',
+      isFreeEligible: false,
+      durationMinutes: 120,
+      questionCount: 1,
+      reviewStatus: 'PUBLISHED',
+      createdAt: now,
+    },
+    {
+      id: OTHER_MOCK_ID,
+      disciplineId: OTHER_DISCIPLINE_ID,
+      blueprintId: BLUEPRINT_ID,
+      title: '2025 Other Dept Mock Exam',
+      isFreeEligible: true,
+      durationMinutes: 120,
+      questionCount: 1,
+      reviewStatus: 'PUBLISHED',
+      createdAt: now,
+    },
+  );
+
+  const app = await setup.appPromise;
+  try {
+    const mocksRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/mocks?disciplineId=${DISCIPLINE_ID}`,
+      headers: { authorization: `Bearer ${setup.accessToken}` },
+    });
+    assert.equal(mocksRes.statusCode, 200);
+    const listBody = mocksRes.json<{ mocks: Array<{ title: string; examYear: number | null }> }>();
+    assert.equal(listBody.mocks[0]?.examYear, 2025);
+    assert.equal(listBody.mocks[1]?.examYear, 2024);
+
+    const otherListRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/mocks?disciplineId=${OTHER_DISCIPLINE_ID}`,
+      headers: { authorization: `Bearer ${setup.accessToken}` },
+    });
+    assert.equal(otherListRes.statusCode, 403);
+
+    const crossAttemptRes = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${setup.accessToken}` },
+      payload: { mode: 'TIMED', mockExamId: OTHER_MOCK_ID },
+    });
+    assert.equal(crossAttemptRes.statusCode, 403);
   } finally {
     await app.close();
   }

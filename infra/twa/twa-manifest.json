@@ -1,0 +1,39 @@
+{
+  "packageId": "et.exitpass.app",
+  "host": "exitpass.et",
+  "name": "Exit_Pass",
+  "launcherName": "Exit_Pass",
+  "display": "standalone",
+  "themeColor": "#0F5C4D",
+  "themeColorDark": "#0B463B",
+  "navigationColor": "#0F5C4D",
+  "navigationColorDark": "#0B463B",
+  "navigationDividerColor": "#E2E8F0",
+  "navigationDividerColorDark": "#1E293B",
+  "backgroundColor": "#F8F9FA",
+  "enableNotifications": false,
+  "startUrl": "/?source=twa",
+  "iconUrl": "https://exitpass.et/icon.svg",
+  "maskableIconUrl": "https://exitpass.et/icon.svg",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "exitpass-upload"
+  },
+  "appVersionCode": 1,
+  "appVersionName": "1.0.0",
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://exitpass.et/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://exitpass.et/",
+  "minSdkVersion": 23,
+  "orientation": "portrait"
+}

@@ -1,21 +1,28 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BookOpen,
+  Download,
   HelpCircle,
+  Home,
   LogOut,
-  MessageCircle,
-  Settings,
+  Menu,
+  Moon,
   ShieldCheck,
+  Sun,
   TrendingUp,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+import type { ThemeMode } from '../lib/theme.ts';
+import { INDEPENDENT_EXAM_PREP_NOTICE } from '../lib/twa.ts';
 
 export type AppRoute =
   | 'home'
   | 'login'
   | 'onboarding'
   | 'help'
+  | 'delete-account'
   | 'readiness'
   | 'exam'
   | 'review'
@@ -31,6 +38,10 @@ export interface AppShellProps {
   readonly isOffline?: boolean | undefined;
   readonly dataSaverActive?: boolean | undefined;
   readonly hideChrome?: boolean | undefined;
+  readonly canInstallApp?: boolean | undefined;
+  readonly onInstallApp?: (() => void) | undefined;
+  readonly theme?: ThemeMode | undefined;
+  readonly onToggleTheme?: (() => void) | undefined;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onSignOut?: (() => void) | undefined;
   readonly children: ReactNode;
@@ -45,6 +56,44 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
   const hideChrome = props.hideChrome === true;
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [props.route, props.isAuthenticated, timedExamActive]);
+
+  useEffect(() => {
+    if (!menuOpen || typeof document === 'undefined') return undefined;
+
+    const handlePointerDown = (event: MouseEvent): void => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        menuContainerRef.current !== null &&
+        !menuContainerRef.current.contains(target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const handleMenuNavigate = (route: AppRoute): void => {
+    setMenuOpen(false);
+    props.onNavigate(route);
+  };
 
   if (hideChrome) {
     return (
@@ -64,7 +113,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
       data-exam-mode={timedExamActive ? 'timed' : undefined}
       data-data-saver={props.dataSaverActive === true ? 'true' : undefined}
     >
-      <header className="sticky top-0 z-20 border-b border-border bg-surface">
+      <header className="border-b border-border bg-surface">
         <div className="mx-auto flex min-h-[56px] w-full max-w-3xl flex-wrap items-center justify-between gap-2 px-4 py-1.5">
           <div className="flex items-center gap-2">
             <button
@@ -91,98 +140,169 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
           </div>
 
           {!timedExamActive && (
-            <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                onClick={() => props.onNavigate('help')}
-                aria-current={props.route === 'help' ? 'page' : undefined}
-                className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                  props.route === 'help'
-                    ? 'bg-surface-alt text-primary'
-                    : 'text-text hover:bg-surface-alt'
-                }`}
-              >
-                <HelpCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>How to Use</span>
-              </button>
+            <div ref={menuContainerRef} className="relative flex items-center gap-2">
+              {props.canInstallApp === true && props.onInstallApp !== undefined && (
+                <button
+                  type="button"
+                  onClick={props.onInstallApp}
+                  className="ep-btn-secondary px-3 text-[0.875rem]"
+                >
+                  <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Install App</span>
+                </button>
+              )}
 
-              <a
-                href={telegramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>Help</span>
-              </a>
+              {props.onToggleTheme !== undefined && (
+                <button
+                  type="button"
+                  onClick={props.onToggleTheme}
+                  aria-label={
+                    props.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+                  }
+                  className="ep-btn-nav"
+                >
+                  {props.theme === 'dark' ? (
+                    <>
+                      <Sun
+                        className="h-4 w-4 shrink-0 text-accent"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Light</span>
+                    </>
+                  ) : (
+                    <>
+                      <Moon
+                        className="h-4 w-4 shrink-0 text-primary"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <span>Dark</span>
+                    </>
+                  )}
+                </button>
+              )}
 
               {props.isAuthenticated && (
                 <>
                   <button
                     type="button"
-                    onClick={() => props.onNavigate('readiness')}
-                    aria-current={props.route === 'readiness' ? 'page' : undefined}
-                    className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                      props.route === 'readiness'
-                        ? 'bg-surface-alt text-primary'
-                        : 'text-text hover:bg-surface-alt'
-                    }`}
+                    aria-expanded={menuOpen}
+                    aria-haspopup="menu"
+                    aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+                    onClick={() => setMenuOpen((prev) => !prev)}
+                    className={menuOpen ? 'ep-btn-primary px-3.5' : 'ep-btn-nav px-3.5'}
                   >
-                    <TrendingUp
-                      className="h-5 w-5 shrink-0"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <span>Readiness</span>
+                    {menuOpen ? (
+                      <X className="h-5 w-5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                    ) : (
+                      <Menu className="h-5 w-5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                    )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => props.onNavigate('onboarding')}
-                    aria-current={props.route === 'onboarding' ? 'page' : undefined}
-                    className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                      props.route === 'onboarding'
-                        ? 'bg-surface-alt text-primary'
-                        : 'text-text hover:bg-surface-alt'
-                    }`}
-                  >
-                    <Settings className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span>Profile</span>
-                  </button>
-
-                  {props.isAdmin === true && (
-                    <button
-                      type="button"
-                      onClick={() => props.onNavigate('admin')}
-                      aria-current={props.route === 'admin' ? 'page' : undefined}
-                      className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                        props.route === 'admin'
-                          ? 'bg-surface-alt text-primary'
-                          : 'text-text hover:bg-surface-alt'
-                      }`}
+                  {menuOpen && (
+                    <nav
+                      role="menu"
+                      aria-label="Main navigation"
+                      className="absolute right-0 top-full z-30 mt-2 w-56 space-y-1.5 rounded-xl border border-border bg-surface p-2 shadow-lg"
                     >
-                      <ShieldCheck
-                        className="h-5 w-5 shrink-0"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      <span>Admin</span>
-                    </button>
-                  )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleMenuNavigate('home')}
+                        aria-current={props.route === 'home' ? 'page' : undefined}
+                        className={
+                          props.route === 'home'
+                            ? 'ep-btn-primary w-full justify-start px-3.5 text-[0.875rem]'
+                            : 'ep-btn-nav w-full justify-start'
+                        }
+                      >
+                        <Home className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                        <span>Home</span>
+                      </button>
 
-                  {props.onSignOut !== undefined && (
-                    <button
-                      type="button"
-                      onClick={props.onSignOut}
-                      className="inline-flex min-h-[48px] items-center gap-1.5 rounded-md px-3 text-[0.875rem] font-medium text-muted hover:bg-surface-alt hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <LogOut className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                      <span>Sign Out</span>
-                    </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleMenuNavigate('readiness')}
+                        aria-current={props.route === 'readiness' ? 'page' : undefined}
+                        className={
+                          props.route === 'readiness'
+                            ? 'ep-btn-primary w-full justify-start px-3.5 text-[0.875rem]'
+                            : 'ep-btn-nav w-full justify-start'
+                        }
+                      >
+                        <TrendingUp
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>Pass Readiness</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => handleMenuNavigate('help')}
+                        aria-current={props.route === 'help' ? 'page' : undefined}
+                        className={
+                          props.route === 'help'
+                            ? 'ep-btn-primary w-full justify-start px-3.5 text-[0.875rem]'
+                            : 'ep-btn-nav w-full justify-start'
+                        }
+                      >
+                        <HelpCircle
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span>How to Use &amp; FAQ</span>
+                      </button>
+
+                      {props.isAdmin === true && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => handleMenuNavigate('admin')}
+                          aria-current={props.route === 'admin' ? 'page' : undefined}
+                          className={
+                            props.route === 'admin'
+                              ? 'ep-btn-primary w-full justify-start px-3.5 text-[0.875rem]'
+                              : 'ep-btn-nav w-full justify-start'
+                          }
+                        >
+                          <ShieldCheck
+                            className="h-4 w-4 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>Admin</span>
+                        </button>
+                      )}
+
+                      {props.onSignOut !== undefined && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            props.onSignOut?.();
+                          }}
+                          className="ep-btn-nav w-full justify-start text-danger hover:border-danger"
+                        >
+                          <LogOut
+                            className="h-4 w-4 shrink-0"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          <span>Sign Out</span>
+                        </button>
+                      )}
+                    </nav>
                   )}
                 </>
               )}
-            </nav>
+            </div>
           )}
         </div>
       </header>
@@ -191,25 +311,32 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
 
       {!timedExamActive && (
         <footer className="border-t border-border bg-surface">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-4 text-[0.875rem] text-muted sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => props.onNavigate('help')}
-                className="inline-flex min-h-[48px] items-center font-medium text-text underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                How to Use &amp; FAQ
-              </button>
-              <a
-                href={telegramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[48px] items-center font-medium text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                Telegram Support (@{telegramHandle})
-              </a>
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 text-[0.875rem] text-muted">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => props.onNavigate('help')}
+                  className="ep-btn-nav"
+                >
+                  How to Use &amp; FAQ
+                </button>
+                <a
+                  href={telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ep-btn-secondary text-[0.875rem]"
+                >
+                  Telegram Support (@{telegramHandle})
+                </a>
+              </div>
+              <p className="text-[0.875rem] text-muted">
+                Exit_Pass — National Exit Exam Preparation
+              </p>
             </div>
-            <p className="text-[0.875rem] text-muted">Exit_Pass — National Exit Exam Preparation</p>
+            <p className="text-[0.75rem] leading-[1.45] text-muted">
+              {INDEPENDENT_EXAM_PREP_NOTICE}
+            </p>
           </div>
         </footer>
       )}

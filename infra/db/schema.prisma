@@ -199,14 +199,18 @@ model User {
   id              String     @id @default(uuid()) @db.Uuid
   role            UserRole   @default(LEARNER)
   status          UserStatus @default(ACTIVE)
-  displayName     String?    @map("display_name") @db.VarChar(120)
-  disciplineId    String?    @map("discipline_id") @db.Uuid
-  institutionId   String?    @map("institution_id") @db.Uuid
+  displayName            String?    @map("display_name") @db.VarChar(120)
+  disciplineId           String?    @map("discipline_id") @db.Uuid
+  disciplineSelectedAt   DateTime?  @map("discipline_selected_at") @db.Timestamptz(3)
+  disciplineSwitchesUsed Int        @default(0) @map("discipline_switches_used")
+  lastDisciplineSwitchAt DateTime?  @map("last_discipline_switch_at") @db.Timestamptz(3)
+  institutionId          String?    @map("institution_id") @db.Uuid
   freeMocksUsed   Int        @default(0) @map("free_mocks_used")
   freeTutorUsed   Int        @default(0) @map("free_tutor_used")
-  dataSaverPref   Boolean    @default(false) @map("data_saver_pref")
-  consentAt       DateTime?  @map("consent_at") @db.Timestamptz(3)
-  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  dataSaverPref      Boolean    @default(false) @map("data_saver_pref")
+  consentAt          DateTime?  @map("consent_at") @db.Timestamptz(3)
+  lastDeviceSwitchAt DateTime?  @map("last_device_switch_at") @db.Timestamptz(3)
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   discipline         Discipline?        @relation(fields: [disciplineId], references: [id])
@@ -237,10 +241,11 @@ model User {
 }
 
 model PhoneIdentity {
-  id          String    @id @default(uuid()) @db.Uuid
-  userId      String    @unique @map("user_id") @db.Uuid
-  e164Phone   String    @unique @map("e164_phone") @db.VarChar(20)
-  verifiedAt  DateTime? @map("verified_at") @db.Timestamptz(3)
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @unique @map("user_id") @db.Uuid
+  e164Phone    String    @unique @map("e164_phone") @db.VarChar(20)
+  passwordHash String?   @map("password_hash") @db.VarChar(255)
+  verifiedAt   DateTime? @map("verified_at") @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -498,6 +503,7 @@ model MockExam {
   disciplineId    String       @map("discipline_id") @db.Uuid
   blueprintId     String       @map("blueprint_id") @db.Uuid
   title           String       @db.VarChar(160)
+  examYear        Int?         @map("exam_year")
   isFreeEligible  Boolean      @default(false) @map("is_free_eligible")
   durationMinutes Int          @map("duration_minutes")
   questionCount   Int          @map("question_count")

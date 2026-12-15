@@ -758,3 +758,134 @@ test('createApiClient calls admin orders list, detail, and reverify endpoints', 
   assert.equal(reverify.paymentStatus, 'VERIFIED_PAID');
   assert.equal(reverify.outcome, 'activated');
 });
+
+test('createApiClient supports password login and OTP password/transfer flags with clear device errors', async () => {
+  const seen: Array<{ url: string; body: Record<string, unknown> }> = [];
+  let mode: 'ok-login' | 'device-limit' | 'device-not-bound' = 'ok-login';
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+    seen.push({ url, body: JSON.parse(rawBody) as Record<string, unknown> });
+
+    if (mode === 'device-limit') {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Registered elsewhere',
+            details: { reason: 'DEVICE_LIMIT_REACHED' },
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (mode === 'device-not-bound') {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Not bound',
+            details: { reason: 'DEVICE_NOT_BOUND' },
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(
+      JSON.stringify({
+        accessToken: 'jwt-123',
+        refreshToken: 'ref-123',
+        user: {
+          id: 'usr-1',
+          role: 'LEARNER',
+          status: 'ACTIVE',
+          displayName: null,
+          disciplineId: null,
+          institutionId: null,
+          freeMocksUsed: 0,
+          dataSaverPref: false,
+          phone: '+251911223344',
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
+  const loginRes = await client.loginWithPassword({
+    phone: '0911223344',
+    password: 'MyPassword123',
+    deviceFingerprint: 'fp-1',
+    platformLabel: 'Android',
+  });
+  assert.equal(loginRes.user.id, 'usr-1');
+  assert.equal(seen[0]?.url, 'https://api.example.test/v1/auth/login');
+  assert.equal(seen[0]?.body['password'], 'MyPassword123');
+
+  const otpRes = await client.verifyOtp({
+    challengeId: 'ch-1',
+    code: '123456',
+    deviceFingerprint: 'fp-1',
+    platformLabel: 'Android',
+    password: 'MyPassword123',
+    transferDevice: true,
+  });
+  assert.equal(otpRes.accessToken, 'jwt-123');
+  assert.equal(seen[1]?.body['transferDevice'], true);
+
+  mode = 'device-limit';
+  await assert.rejects(
+    () =>
+      client.verifyOtp({
+        challengeId: 'ch-1',
+        code: '123456',
+        deviceFingerprint: 'fp-2',
+        platformLabel: 'Android',
+      }),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.reason === 'DEVICE_LIMIT_REACHED' &&
+      err.userMessage.includes('1 phone is allowed'),
+  );
+
+  mode = 'device-not-bound';
+  await assert.rejects(
+    () =>
+      client.loginWithPassword({
+        phone: '0911223344',
+        password: 'MyPassword123',
+        deviceFingerprint: 'fp-2',
+        platformLabel: 'Android',
+      }),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.reason === 'DEVICE_NOT_BOUND' &&
+      err.userMessage.includes('another phone'),
+  );
+});
+
+test('createApiClient maps DISCIPLINE_LOCKED profile error clearly', async () => {
+  const mockFetch: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'Locked',
+          details: { reason: 'DISCIPLINE_LOCKED' },
+        },
+      }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } },
+    );
+
+  const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
+  await assert.rejects(
+    () => client.updateProfile('jwt-1', { disciplineId: 'disc-2' }),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.reason === 'DISCIPLINE_LOCKED' &&
+      err.userMessage.includes('@Exit_pass'),
+  );
+});

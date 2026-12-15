@@ -2,12 +2,12 @@
 
 :root {
   /* Colors — Light */
-  --ep-color-bg: #f8f9fa;
-  --ep-color-surface: #ffffff;
-  --ep-color-surface-alt: #f1f3f5;
+  --ep-color-bg: #e8eff5;
+  --ep-color-surface: #f8fafc;
+  --ep-color-surface-alt: #edf3f8;
   --ep-color-text: #111827;
   --ep-color-text-muted: #4b5563;
-  --ep-color-border: #d1d5db;
+  --ep-color-border: #cbd5e1;
   --ep-color-primary: #0f5c4d;
   --ep-color-primary-hover: #0a4237;
   --ep-color-on-primary: #ffffff;

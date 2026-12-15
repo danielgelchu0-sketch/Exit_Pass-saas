@@ -532,11 +532,8 @@ test('POST /v1/payments/chapa/initialize persists unique tx_ref and reuses activ
 
     assert.equal(first.statusCode, 200);
     const body1 = first.json<{ txRef: string; checkoutUrl: string; paymentStatus: string }>();
-    assert.equal(body1.txRef, 'EXITPASS-444444444444-1');
-    assert.equal(
-      body1.checkoutUrl,
-      'https://checkout.chapa.co/checkout/payment/EXITPASS-444444444444-1',
-    );
+    assert.equal(body1.txRef, 'EP-444444444444-1');
+    assert.equal(body1.checkoutUrl, 'https://checkout.chapa.co/checkout/payment/EP-444444444444-1');
     assert.equal(body1.paymentStatus, 'INITIATED');
     assert.equal(setup.gatewayCalls.length, 1);
     assert.equal(setup.gatewayCalls[0]?.amountMinor, 29900);
@@ -606,7 +603,7 @@ test('POST /v1/payments/chapa/initialize retires failed tx_ref on timeout and ge
     });
     assert.equal(first.statusCode, 504);
     assert.equal(setup.payments[0]?.status, 'FAILED');
-    assert.equal(setup.payments[0]?.txRef, 'EXITPASS-444444444444-1');
+    assert.equal(setup.payments[0]?.txRef, 'EP-444444444444-1');
 
     const retry = await app.inject({
       method: 'POST',
@@ -619,7 +616,7 @@ test('POST /v1/payments/chapa/initialize retires failed tx_ref on timeout and ge
     });
     assert.equal(retry.statusCode, 200);
     const retryBody = retry.json<{ txRef: string; checkoutUrl: string; paymentStatus: string }>();
-    assert.equal(retryBody.txRef, 'EXITPASS-444444444444-2');
+    assert.equal(retryBody.txRef, 'EP-444444444444-2');
     assert.equal(retryBody.paymentStatus, 'INITIATED');
     assert.equal(setup.payments.length, 2);
   } finally {
@@ -1167,6 +1164,63 @@ test('Client redirect parameters never grant access or entitlements without serv
     assert.equal(setup.payments[0]?.status, 'INITIATED');
     assert.equal(setup.entitlements.length, 0);
     assert.equal(setup.verifyCalls.length, 0);
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /v1/payments/chapa/webhook accepts Chapa v2 merchant_reference payload and buildTxRef fits <= 20 chars', async () => {
+  const txRef = 'EP-444444444441-1';
+  assert.ok(txRef.length <= 20);
+  const setup = createPaymentTestSetup({
+    initialPayments: [makeInitiatedPayment(txRef)],
+    chapaGateway: {
+      providerName: 'chapa',
+      async initializeCheckout(input) {
+        return { checkoutUrl: `https://checkout.chapa.global/test/payment/hosted/${input.txRef}` };
+      },
+      async verifyTransaction(ref) {
+        return {
+          status: 'success',
+          txRef: ref,
+          amountMinor: 29900,
+          currency: 'ETB',
+          providerRef: 'CH-V2-999',
+          paymentChannel: 'telebirr',
+        };
+      },
+    },
+  });
+  const app = await buildApp({
+    config: setup.config,
+    checkDbHealth: async () => true,
+    tokenService: setup.tokenService,
+    paymentService: setup.paymentService,
+  });
+
+  try {
+    const rawPayload = JSON.stringify({
+      webhook_type: 'payment',
+      event: 'payment.success',
+      status: 'success',
+      currency: 'ETB',
+      amount: '29900',
+      merchant_reference: txRef,
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/payments/chapa/webhook',
+      headers: {
+        'content-type': 'application/json',
+        'x-chapa-signature': signWebhookPayload(rawPayload),
+      },
+      payload: rawPayload,
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json(), { received: true });
+    assert.equal(setup.orders.get(ORDER_ID)?.status, 'PAID');
+    assert.equal(setup.entitlements.length, 1);
   } finally {
     await app.close();
   }

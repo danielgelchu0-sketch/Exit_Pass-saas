@@ -2,7 +2,30 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const apiProxyTarget = process.env['VITE_API_PROXY_TARGET'] ?? 'http://127.0.0.1:3000';
+
+const sharedProxyConfig = {
+  '/v1': {
+    target: apiProxyTarget,
+    changeOrigin: true,
+  },
+  '/health': {
+    target: apiProxyTarget,
+    changeOrigin: true,
+  },
+};
+
 export default defineConfig({
+  server: {
+    host: true,
+    allowedHosts: ['.trycloudflare.com', 'localhost', '127.0.0.1'],
+    proxy: sharedProxyConfig,
+  },
+  preview: {
+    host: true,
+    allowedHosts: ['.trycloudflare.com', 'localhost', '127.0.0.1'],
+    proxy: sharedProxyConfig,
+  },
   plugins: [
     react(),
     VitePWA({
@@ -31,7 +54,7 @@ export default defineConfig({
         skipWaiting: false,
         clientsClaim: false,
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/v1\//, /^\/health$/],
+        navigateFallbackDenylist: [/^\/v1\//, /^\/health$/, /^\/\.well-known\//],
         runtimeCaching: [],
       },
     }),

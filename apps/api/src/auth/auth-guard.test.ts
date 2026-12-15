@@ -116,3 +116,38 @@ test('authenticateAdminRequest allows SUPER_ADMIN and OPS_ADMIN and rejects non-
       err instanceof AppError && err.statusCode === 401 && err.code === 'UNAUTHORIZED',
   );
 });
+
+test('authenticateRequest restricts checkout_only tokens to checkout/order/entitlement routes', () => {
+  const tokenService = createTokenService({ jwtSecret: TEST_JWT_SECRET, accessTokenTtlSec: 900 });
+  const issuedAt = new Date('2026-04-01T10:00:00.000Z');
+  const checkNow = new Date('2026-04-01T10:05:00.000Z');
+
+  const jwt = tokenService.signAccessToken({
+    userId: 'user-1',
+    role: 'LEARNER',
+    deviceId: 'checkout-only',
+    scope: 'checkout_only',
+    now: issuedAt,
+  });
+
+  const allowed = authenticateRequest(
+    { headers: { authorization: `Bearer ${jwt}` }, method: 'POST', url: '/v1/orders' },
+    tokenService,
+    checkNow,
+  );
+  assert.equal(allowed.scope, 'checkout_only');
+
+  assert.throws(
+    () =>
+      authenticateRequest(
+        {
+          headers: { authorization: `Bearer ${jwt}` },
+          method: 'POST',
+          url: '/v1/exams/attempts',
+        },
+        tokenService,
+        checkNow,
+      ),
+    (err: unknown) => err instanceof AppError && err.statusCode === 403 && err.code === 'FORBIDDEN',
+  );
+});

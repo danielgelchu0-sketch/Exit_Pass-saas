@@ -131,10 +131,14 @@ const PUBLISHED_VERIFIED_QUESTION_FILTER = {
 async function requireActiveUser(
   tx: OfflinePackTx,
   userId: string,
-): Promise<{ readonly id: string; readonly disciplineId: string | null }> {
+): Promise<{
+  readonly id: string;
+  readonly role?: string | undefined;
+  readonly disciplineId: string | null;
+}> {
   const user = await tx.user.findUnique({
     where: { id: userId },
-    select: { id: true, status: true, disciplineId: true },
+    select: { id: true, role: true, status: true, disciplineId: true },
   });
   if (user === null) {
     throw new AppError('NOT_FOUND', 'User not found');
@@ -142,7 +146,27 @@ async function requireActiveUser(
   if (user.status !== 'ACTIVE') {
     throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
   }
-  return { id: user.id, disciplineId: user.disciplineId };
+  return {
+    id: user.id,
+    role: 'role' in user && typeof user.role === 'string' ? user.role : undefined,
+    disciplineId: user.disciplineId,
+  };
+}
+
+function assertPackDisciplineAccess(
+  user: { readonly role?: string | undefined; readonly disciplineId: string | null },
+  packDisciplineId: string,
+): void {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'OPS_ADMIN') {
+    return;
+  }
+  if (user.disciplineId !== null && packDisciplineId !== user.disciplineId) {
+    throw new AppError(
+      'FORBIDDEN',
+      'This study pack belongs to a different department than your account.',
+      { reason: 'DISCIPLINE_MISMATCH' },
+    );
+  }
 }
 
 async function requireActiveEntitlement(
@@ -212,6 +236,7 @@ export function createPrismaOfflinePackRepository(
         if (discipline === null || !discipline.isLaunched) {
           throw new AppError('NOT_FOUND', 'Discipline not found');
         }
+        assertPackDisciplineAccess(user, discipline.id);
 
         const packs = await tx.offlinePack.findMany({
           where: {
@@ -263,6 +288,7 @@ export function createPrismaOfflinePackRepository(
         if (pack === null || pack.status !== 'READY') {
           throw new AppError('NOT_FOUND', 'Offline pack not found');
         }
+        assertPackDisciplineAccess(user, pack.disciplineId);
 
         const device = await tx.device.findUnique({
           where: { id: input.deviceId },
@@ -368,6 +394,7 @@ export function createPrismaOfflinePackRepository(
           where: { id: input.packId },
           select: {
             id: true,
+            disciplineId: true,
             objectKey: true,
             sha256Checksum: true,
             sizeBytes: true,
@@ -377,6 +404,7 @@ export function createPrismaOfflinePackRepository(
         if (pack === null || pack.status !== 'READY') {
           throw new AppError('NOT_FOUND', 'Offline pack not found');
         }
+        assertPackDisciplineAccess(user, pack.disciplineId);
 
         return {
           packId: pack.id,

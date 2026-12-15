@@ -25,6 +25,8 @@ export interface LearnerUser {
   readonly status: string;
   readonly displayName: string | null;
   readonly disciplineId: string | null;
+  readonly disciplineSelectedAt?: string | null | undefined;
+  readonly disciplineSwitchesUsed?: number | undefined;
   readonly institutionId: string | null;
   readonly freeMocksUsed: number;
   readonly dataSaverPref: boolean;
@@ -58,6 +60,7 @@ export interface MockExamItem {
   readonly disciplineId: string;
   readonly blueprintId: string;
   readonly title: string;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionCount: number;
@@ -582,6 +585,7 @@ export interface AdminMockExamItem {
   readonly blueprintId: string;
   readonly blueprintVersion: number;
   readonly title: string;
+  readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
   readonly durationMinutes: number;
   readonly questionCount: number;
@@ -712,6 +716,7 @@ export interface AdminOrderReverifyResponse {
 export type ErrorContext =
   | 'otp-request'
   | 'otp-verify'
+  | 'password-login'
   | 'profile'
   | 'catalog'
   | 'exam'
@@ -723,6 +728,8 @@ export type ErrorContext =
 export class ClientRequestError extends Error {
   public readonly status: number | undefined;
   public readonly code: string | undefined;
+  public readonly reason: string | undefined;
+  public readonly nextSwitchAt: string | undefined;
   public readonly userMessage: string;
   public readonly requiresReauth: boolean;
 
@@ -731,6 +738,8 @@ export class ClientRequestError extends Error {
     options?: {
       status?: number | undefined;
       code?: string | undefined;
+      reason?: string | undefined;
+      nextSwitchAt?: string | undefined;
       requiresReauth?: boolean | undefined;
     },
   ) {
@@ -738,6 +747,8 @@ export class ClientRequestError extends Error {
     this.name = 'ClientRequestError';
     this.status = options?.status;
     this.code = options?.code;
+    this.reason = options?.reason;
+    this.nextSwitchAt = options?.nextSwitchAt;
     this.userMessage = userMessage;
     this.requiresReauth = options?.requiresReauth ?? false;
   }
@@ -768,6 +779,9 @@ export function toPlainEnglishErrorMessage(
     return 'Too many wrong tries. Please request a new verification code.';
   }
   if (code === 'UNAUTHORIZED' || status === 401) {
+    if (context === 'password-login') {
+      return 'Wrong phone number or password.';
+    }
     if (context === 'otp-verify') {
       return 'That code did not match or has expired. Check the 6 digits or request a new code.';
     }
@@ -775,7 +789,10 @@ export function toPlainEnglishErrorMessage(
   }
   if (code === 'FORBIDDEN' || status === 403) {
     if (context === 'otp-verify') {
-      return 'This account already has 3 active devices or is currently unavailable. Message @Exit_pass on Telegram for help.';
+      return 'This account is already registered on another phone. Only 1 device is allowed per account. Message @Exit_pass on Telegram if you need help.';
+    }
+    if (context === 'password-login') {
+      return 'This account is registered to another phone. Only 1 device is allowed per account.';
     }
     return 'You do not have access to this action right now.';
   }
@@ -790,7 +807,10 @@ export function toPlainEnglishErrorMessage(
       return 'Enter a valid Ethiopian mobile number (like 0911234567) and accept the terms to continue.';
     }
     if (context === 'otp-verify') {
-      return 'Enter the 6-digit code sent to your phone.';
+      return 'Enter the 6-digit SMS code and a password with at least 8 characters.';
+    }
+    if (context === 'password-login') {
+      return 'Enter your Ethiopian mobile number and password.';
     }
     if (context === 'profile') {
       return 'Please check your name, department, and university selections and try again.';
@@ -804,7 +824,13 @@ export function toPlainEnglishErrorMessage(
     return 'This action could not be completed right now. Please refresh and try again.';
   }
   if (code === 'SERVICE_UNAVAILABLE' || status === 503) {
-    return 'Payment service is temporarily busy. Please try again in a moment.';
+    if (context === 'otp-request' || context === 'otp-verify') {
+      return 'Unable to send your SMS verification code right now. Please try again in a moment.';
+    }
+    if (context === 'checkout') {
+      return 'Payment service is temporarily busy. Please try again in a moment.';
+    }
+    return 'Service is temporarily busy. Please try again in a moment.';
   }
   if (code === 'GATEWAY_TIMEOUT' || status === 504 || status === undefined) {
     return 'Connection is slow. Please try again.';
@@ -827,6 +853,15 @@ export interface ExitPassApiClient {
     readonly code: string;
     readonly deviceFingerprint: string;
     readonly platformLabel: string;
+    readonly password?: string | undefined;
+    readonly transferDevice?: boolean | undefined;
+  }): Promise<AuthSession>;
+  loginWithPassword(input: {
+    readonly phone: string;
+    readonly password: string;
+    readonly deviceFingerprint: string;
+    readonly platformLabel: string;
+    readonly checkoutOnly?: boolean | undefined;
   }): Promise<AuthSession>;
   refreshTokens(input: {
     readonly refreshToken: string;
@@ -836,6 +871,11 @@ export interface ExitPassApiClient {
   listDisciplines(launchedOnly?: boolean): Promise<readonly DisciplineItem[]>;
   listInstitutions(type?: InstitutionType): Promise<readonly InstitutionItem[]>;
   updateProfile(accessToken: string, payload: UpdateProfilePayload): Promise<LearnerUser>;
+  exportMyData(accessToken: string): Promise<Record<string, unknown>>;
+  requestAccountErasure(
+    accessToken: string,
+    confirmationPhone: string,
+  ): Promise<{ readonly ticketId: string; readonly status: string; readonly erasedAt: string }>;
   listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse>;
   startAttempt(accessToken: string, payload: StartAttemptPayload): Promise<StartAttemptResponse>;
   getAttemptItems(
@@ -1044,6 +1084,7 @@ export interface ExitPassApiClient {
       readonly disciplineId: string;
       readonly blueprintId: string;
       readonly title: string;
+      readonly examYear?: number | null | undefined;
       readonly isFreeEligible?: boolean | undefined;
       readonly durationMinutes: number;
       readonly questionIds: readonly string[];
@@ -1056,6 +1097,7 @@ export interface ExitPassApiClient {
     payload: {
       readonly blueprintId?: string | undefined;
       readonly title?: string | undefined;
+      readonly examYear?: number | null | undefined;
       readonly isFreeEligible?: boolean | undefined;
       readonly durationMinutes?: number | undefined;
       readonly questionIds?: readonly string[] | undefined;
@@ -1096,7 +1138,33 @@ interface RawErrorEnvelope {
   readonly error?: {
     readonly code?: string | undefined;
     readonly message?: string | undefined;
+    readonly details?: {
+      readonly reason?: string | undefined;
+      readonly nextSwitchAt?: string | undefined;
+    };
   };
+}
+
+function mapDetailedAuthReasonMessage(reason: string | undefined): string | null {
+  if (reason === 'DEVICE_LIMIT_REACHED') {
+    return 'This account is already registered on another phone. Only 1 phone is allowed per account. Tick "Switch my account to this phone" below if you changed phones (allowed once every 30 days).';
+  }
+  if (reason === 'DEVICE_SWITCH_COOLDOWN') {
+    return 'You already switched phones recently. For security, an account can only move to a new phone once every 30 days.';
+  }
+  if (reason === 'DEVICE_NOT_BOUND') {
+    return 'This account is registered to another phone. Only 1 phone can stay signed in. Open "Forgot password or switch phone" to verify by SMS.';
+  }
+  if (reason === 'PASSWORD_NOT_SET') {
+    return 'No password is set on this account yet. Open "Forgot password or switch phone" to set one with an SMS code.';
+  }
+  if (reason === 'DISCIPLINE_LOCKED') {
+    return 'You have already used your department change. Message @Exit_pass on Telegram if you transferred departments.';
+  }
+  if (reason === 'DISCIPLINE_MISMATCH') {
+    return 'This exam belongs to a different department than your account.';
+  }
+  return null;
 }
 
 export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
@@ -1118,26 +1186,38 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
     if (!response.ok) {
       let errorCode: string | undefined;
       let serverMessage: string | undefined;
+      let reason: string | undefined;
+      let nextSwitchAt: string | undefined;
       try {
         const body = (await response.json()) as RawErrorEnvelope;
         errorCode = body.error?.code;
         serverMessage = body.error?.message;
+        reason = body.error?.details?.reason;
+        nextSwitchAt = body.error?.details?.nextSwitchAt;
       } catch {
         errorCode = undefined;
         serverMessage = undefined;
+        reason = undefined;
+        nextSwitchAt = undefined;
       }
 
+      const reasonMessage = mapDetailedAuthReasonMessage(reason);
       const message =
-        context === 'admin' &&
-        (response.status === 400 || response.status === 404 || response.status === 409) &&
-        typeof serverMessage === 'string' &&
-        serverMessage.trim().length > 0
-          ? serverMessage
-          : toPlainEnglishErrorMessage(response.status, errorCode, context);
+        reasonMessage !== null
+          ? reasonMessage
+          : context === 'admin' &&
+              (response.status === 400 || response.status === 404 || response.status === 409) &&
+              typeof serverMessage === 'string' &&
+              serverMessage.trim().length > 0
+            ? serverMessage
+            : toPlainEnglishErrorMessage(response.status, errorCode, context);
       throw new ClientRequestError(message, {
         status: response.status,
         code: errorCode,
-        requiresReauth: response.status === 401 && context !== 'otp-verify',
+        reason,
+        nextSwitchAt,
+        requiresReauth:
+          response.status === 401 && context !== 'otp-verify' && context !== 'password-login',
       });
     }
 
@@ -1191,6 +1271,18 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
           body: JSON.stringify(input),
         },
         'otp-verify',
+      );
+    },
+
+    async loginWithPassword(input): Promise<AuthSession> {
+      return requestJson<AuthSession>(
+        '/v1/auth/login',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+        'password-login',
       );
     },
 
@@ -1255,6 +1347,41 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         'profile',
       );
       return data.user;
+    },
+
+    async exportMyData(accessToken: string): Promise<Record<string, unknown>> {
+      return requestJson<Record<string, unknown>>(
+        '/v1/me/export',
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'profile',
+      );
+    },
+
+    async requestAccountErasure(
+      accessToken: string,
+      confirmationPhone: string,
+    ): Promise<{ readonly ticketId: string; readonly status: string; readonly erasedAt: string }> {
+      return requestJson<{
+        readonly ticketId: string;
+        readonly status: string;
+        readonly erasedAt: string;
+      }>(
+        '/v1/me/erasure-request',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ confirmationPhone }),
+        },
+        'profile',
+      );
     },
 
     async listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse> {
@@ -1967,6 +2094,64 @@ export function getOrCreateDeviceFingerprint(): string {
     return generated;
   } catch {
     return 'web-browser-fallback';
+  }
+}
+
+/**
+ * Mirrors the device fingerprint into IndexedDB (and restores it into localStorage if cleared
+ * separately) so returning password login stays reliable across partial storage sweeps.
+ */
+export async function syncDeviceFingerprintBackup(): Promise<string> {
+  const current = getOrCreateDeviceFingerprint();
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+    return current;
+  }
+
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      void navigator.storage.persist().catch(() => false);
+    }
+
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('exitpass_device_meta_v1', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('kv')) {
+          req.result.createObjectStore('kv');
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+
+    const backedUp = await new Promise<string | undefined>((resolve) => {
+      const tx = db.transaction('kv', 'readonly');
+      const getReq = tx.objectStore('kv').get('device_fp');
+      getReq.onsuccess = () => {
+        resolve(
+          typeof getReq.result === 'string' && getReq.result.length > 0 ? getReq.result : undefined,
+        );
+      };
+      getReq.onerror = () => resolve(undefined);
+    });
+
+    if (backedUp !== undefined && window.localStorage.getItem(DEVICE_FP_STORAGE_KEY) !== backedUp) {
+      window.localStorage.setItem(DEVICE_FP_STORAGE_KEY, backedUp);
+      db.close();
+      return backedUp;
+    }
+
+    if (backedUp === undefined && current !== 'web-browser-fallback') {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.objectStore('kv').put(current, 'device_fp');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+    db.close();
+    return backedUp ?? current;
+  } catch {
+    return current;
   }
 }
 

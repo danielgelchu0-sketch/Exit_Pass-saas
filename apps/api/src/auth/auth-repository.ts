@@ -1,12 +1,16 @@
 import type { PrismaClient, UserRole, UserStatus } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
 
+export const DEFAULT_DEVICE_SWITCH_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
 export interface AuthenticatedUserView {
   readonly id: string;
   readonly role: UserRole;
   readonly status: UserStatus;
   readonly displayName: string | null;
   readonly disciplineId: string | null;
+  readonly disciplineSelectedAt?: string | null | undefined;
+  readonly disciplineSwitchesUsed?: number | undefined;
   readonly institutionId: string | null;
   readonly freeMocksUsed: number;
   readonly dataSaverPref: boolean;
@@ -24,6 +28,29 @@ export interface CompleteOtpVerificationInput {
   readonly refreshExpiresAt: Date;
   readonly now: Date;
   readonly maxActiveDevices: number;
+  readonly passwordHash?: string | undefined;
+  readonly transferDevice?: boolean | undefined;
+  readonly deviceSwitchCooldownMs?: number | undefined;
+}
+
+export interface PasswordLoginIdentity {
+  readonly user: AuthenticatedUserView;
+  readonly passwordHash: string | null;
+  readonly activeDevices: ReadonlyArray<{
+    readonly id: string;
+    readonly deviceFingerprint: string;
+  }>;
+}
+
+export interface CreateBoundDeviceSessionInput {
+  readonly userId: string;
+  readonly e164Phone: string;
+  readonly deviceFingerprint: string;
+  readonly platformLabel: string;
+  readonly tokenFamilyId: string;
+  readonly refreshTokenHash: string;
+  readonly refreshExpiresAt: Date;
+  readonly now: Date;
 }
 
 export interface CompleteOtpVerificationResult {
@@ -107,15 +134,29 @@ export interface AuthSessionRepository {
   ): Promise<CompleteOtpVerificationResult>;
 }
 
+export interface PasswordLoginRepository {
+  findPasswordLoginIdentity(e164Phone: string): Promise<PasswordLoginIdentity | null>;
+  createSessionForBoundDevice(
+    input: CreateBoundDeviceSessionInput,
+  ): Promise<CompleteOtpVerificationResult>;
+}
+
+export interface DeviceStatusRepository {
+  isDeviceActive(deviceId: string, userId: string): Promise<boolean>;
+}
+
 export interface RefreshSessionRepository {
   rotateRefreshSession(input: RotateRefreshSessionInput): Promise<RotateRefreshSessionResult>;
   revokeSessionFamily(input: RevokeSessionFamilyInput): Promise<RevokeSessionFamilyResult>;
 }
 
-/** Prisma-backed transactional repository for OTP verification, device binding, and refresh session lifecycle. */
+/** Prisma-backed transactional repository for OTP verification, password login, device binding, and refresh session lifecycle. */
 export function createPrismaAuthSessionRepository(
-  prisma: Pick<PrismaClient, '$transaction'>,
-): AuthSessionRepository & RefreshSessionRepository {
+  prisma: Pick<PrismaClient, '$transaction' | 'phoneIdentity' | 'device'>,
+): AuthSessionRepository &
+  RefreshSessionRepository &
+  PasswordLoginRepository &
+  DeviceStatusRepository {
   return {
     async completeOtpVerification(
       input: CompleteOtpVerificationInput,
@@ -151,6 +192,9 @@ export function createPrismaAuthSessionRepository(
           institutionId: string | null;
           freeMocksUsed: number;
           dataSaverPref: boolean;
+          disciplineSelectedAt: Date | null;
+          disciplineSwitchesUsed: number;
+          lastDeviceSwitchAt: Date | null;
         };
 
         if (existingIdentity !== null) {
@@ -158,10 +202,13 @@ export function createPrismaAuthSessionRepository(
             throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
           }
 
-          if (existingIdentity.verifiedAt === null) {
+          if (existingIdentity.verifiedAt === null || input.passwordHash !== undefined) {
             await tx.phoneIdentity.update({
               where: { id: existingIdentity.id },
-              data: { verifiedAt: input.now },
+              data: {
+                ...(existingIdentity.verifiedAt === null ? { verifiedAt: input.now } : {}),
+                ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
+              },
             });
           }
 
@@ -182,6 +229,7 @@ export function createPrismaAuthSessionRepository(
               phoneIdentity: {
                 create: {
                   e164Phone: input.e164Phone,
+                  passwordHash: input.passwordHash ?? null,
                   verifiedAt: input.now,
                 },
               },
@@ -217,11 +265,67 @@ export function createPrismaAuthSessionRepository(
           });
 
           if (activeDeviceCount >= input.maxActiveDevices) {
-            throw new AppError(
-              'FORBIDDEN',
-              `Maximum of ${input.maxActiveDevices} active devices reached for this account`,
-              { maxDevices: input.maxActiveDevices },
-            );
+            const cooldownMs = input.deviceSwitchCooldownMs ?? DEFAULT_DEVICE_SWITCH_COOLDOWN_MS;
+            const nextSwitchAt =
+              userRecord.lastDeviceSwitchAt === null
+                ? null
+                : new Date(userRecord.lastDeviceSwitchAt.getTime() + cooldownMs);
+            const transferEligible =
+              nextSwitchAt === null || input.now.getTime() >= nextSwitchAt.getTime();
+
+            if (input.transferDevice !== true) {
+              throw new AppError(
+                'FORBIDDEN',
+                input.maxActiveDevices === 1
+                  ? 'This account is already registered on another device.'
+                  : `Maximum of ${input.maxActiveDevices} active devices reached for this account`,
+                {
+                  reason: 'DEVICE_LIMIT_REACHED',
+                  maxDevices: input.maxActiveDevices,
+                  transferEligible,
+                  ...(nextSwitchAt !== null ? { nextSwitchAt: nextSwitchAt.toISOString() } : {}),
+                },
+              );
+            }
+
+            if (!transferEligible && nextSwitchAt !== null) {
+              throw new AppError(
+                'FORBIDDEN',
+                'You can switch to a new device only once every 30 days.',
+                {
+                  reason: 'DEVICE_SWITCH_COOLDOWN',
+                  maxDevices: input.maxActiveDevices,
+                  nextSwitchAt: nextSwitchAt.toISOString(),
+                },
+              );
+            }
+
+            // Revoke all previously active devices, their refresh sessions, and offline pack leases atomically.
+            await tx.device.updateMany({
+              where: {
+                userId: userRecord.id,
+                revokedAt: null,
+              },
+              data: { revokedAt: input.now },
+            });
+            await tx.session.updateMany({
+              where: {
+                userId: userRecord.id,
+                revokedAt: null,
+              },
+              data: { revokedAt: input.now },
+            });
+            await tx.offlinePackLease.updateMany({
+              where: {
+                userId: userRecord.id,
+                revokedAt: null,
+              },
+              data: { revokedAt: input.now },
+            });
+            await tx.user.update({
+              where: { id: userRecord.id },
+              data: { lastDeviceSwitchAt: input.now },
+            });
           }
 
           if (existingDevice !== null) {
@@ -264,6 +368,8 @@ export function createPrismaAuthSessionRepository(
             status: userRecord.status,
             displayName: userRecord.displayName,
             disciplineId: userRecord.disciplineId,
+            disciplineSelectedAt: userRecord.disciplineSelectedAt?.toISOString() ?? null,
+            disciplineSwitchesUsed: userRecord.disciplineSwitchesUsed,
             institutionId: userRecord.institutionId,
             freeMocksUsed: userRecord.freeMocksUsed,
             dataSaverPref: userRecord.dataSaverPref,
@@ -423,6 +529,126 @@ export function createPrismaAuthSessionRepository(
           alreadyRevoked: updated.count === 0 && session.revokedAt !== null,
         };
       });
+    },
+
+    async findPasswordLoginIdentity(e164Phone: string): Promise<PasswordLoginIdentity | null> {
+      const identity = await prisma.phoneIdentity.findUnique({
+        where: { e164Phone },
+        include: {
+          user: {
+            include: {
+              devices: {
+                where: { revokedAt: null },
+                select: {
+                  id: true,
+                  deviceFingerprint: true,
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (identity === null) {
+        return null;
+      }
+
+      return {
+        user: {
+          id: identity.user.id,
+          role: identity.user.role,
+          status: identity.user.status,
+          displayName: identity.user.displayName,
+          disciplineId: identity.user.disciplineId,
+          disciplineSelectedAt: identity.user.disciplineSelectedAt?.toISOString() ?? null,
+          disciplineSwitchesUsed: identity.user.disciplineSwitchesUsed,
+          institutionId: identity.user.institutionId,
+          freeMocksUsed: identity.user.freeMocksUsed,
+          dataSaverPref: identity.user.dataSaverPref,
+          phone: identity.e164Phone,
+        },
+        passwordHash: identity.passwordHash,
+        activeDevices: identity.user.devices,
+      };
+    },
+
+    async createSessionForBoundDevice(
+      input: CreateBoundDeviceSessionInput,
+    ): Promise<CompleteOtpVerificationResult> {
+      return prisma.$transaction(async (tx) => {
+        const user = await tx.user.findUnique({
+          where: { id: input.userId },
+        });
+        if (user === null || user.status !== 'ACTIVE') {
+          throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+        }
+
+        const boundDevice = await tx.device.findUnique({
+          where: {
+            userId_deviceFingerprint: {
+              userId: input.userId,
+              deviceFingerprint: input.deviceFingerprint,
+            },
+          },
+        });
+
+        if (boundDevice === null || boundDevice.revokedAt !== null) {
+          throw new AppError(
+            'FORBIDDEN',
+            'This account is registered to another phone. Use Reset Password / Switch Device with an SMS code to move your account here.',
+            { reason: 'DEVICE_NOT_BOUND' },
+          );
+        }
+
+        await tx.device.update({
+          where: { id: boundDevice.id },
+          data: {
+            lastSeenAt: input.now,
+            platformLabel: input.platformLabel,
+          },
+        });
+
+        const session = await tx.session.create({
+          data: {
+            userId: user.id,
+            deviceId: boundDevice.id,
+            tokenFamilyId: input.tokenFamilyId,
+            refreshTokenHash: input.refreshTokenHash,
+            expiresAt: input.refreshExpiresAt,
+          },
+        });
+
+        return {
+          user: {
+            id: user.id,
+            role: user.role,
+            status: user.status,
+            displayName: user.displayName,
+            disciplineId: user.disciplineId,
+            disciplineSelectedAt: user.disciplineSelectedAt?.toISOString() ?? null,
+            disciplineSwitchesUsed: user.disciplineSwitchesUsed,
+            institutionId: user.institutionId,
+            freeMocksUsed: user.freeMocksUsed,
+            dataSaverPref: user.dataSaverPref,
+            phone: input.e164Phone,
+          },
+          deviceId: boundDevice.id,
+          sessionId: session.id,
+        };
+      });
+    },
+
+    async isDeviceActive(deviceId: string, userId: string): Promise<boolean> {
+      const device = await prisma.device.findFirst({
+        where: {
+          id: deviceId,
+          userId,
+          revokedAt: null,
+          user: { status: 'ACTIVE' },
+        },
+        select: { id: true },
+      });
+      return device !== null;
     },
   };
 }

@@ -147,7 +147,7 @@ async function transitionInitiatedPaymentAndPendingOrderInTx(
 
 export function buildTxRef(orderId: string, attemptSeq: number): string {
   const shortId = orderId.replace(/-/g, '').slice(0, 12).toUpperCase();
-  return `EXITPASS-${shortId}-${attemptSeq}`;
+  return `EP-${shortId}-${attemptSeq}`;
 }
 
 function parseAttemptSequence(txRef: string): number {

@@ -1,4 +1,4 @@
-import { CheckCircle2, Lock, MessageCircle } from 'lucide-react';
+import { CheckCircle2, Lock, MessageCircle, RefreshCw } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 
 export type UpgradePromptReason = 'free_limit' | 'practice_mode' | 'pass_ended';
@@ -6,7 +6,10 @@ export type UpgradePromptReason = 'free_limit' | 'practice_mode' | 'pass_ended';
 export interface SeasonPassUpgradeCardProps {
   readonly reason: UpgradePromptReason;
   readonly customMessage?: string | undefined;
+  readonly isCompanionMode?: boolean | undefined;
+  readonly refreshingStatus?: boolean | undefined;
   readonly onStartCheckout: () => void;
+  readonly onRefreshStatus?: (() => void) | undefined;
   readonly onDismiss?: (() => void) | undefined;
 }
 
@@ -19,13 +22,21 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
 
+  const companionMode = props.isCompanionMode === true;
+
   const description =
     props.customMessage ??
-    (props.reason === 'practice_mode'
-      ? 'Practice Mode is included with a Season Pass. Unlock untimed topic practice, instant explanations, and offline study.'
-      : props.reason === 'pass_ended'
-        ? 'Your previous Season Pass has ended. Renew your Season Pass to unlock all timed exams, practice mode, and offline study.'
-        : 'Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study.');
+    (companionMode
+      ? props.reason === 'practice_mode'
+        ? 'This account does not have an active Season Pass yet. If you activated a pass on your Exit_Pass account, tap Refresh Pass Status.'
+        : props.reason === 'pass_ended'
+          ? 'Your Season Pass has ended. If you renewed your pass on your Exit_Pass account, tap Refresh Pass Status.'
+          : 'Your 2 free exams are used. If you already have an active Season Pass on your account, tap Refresh Pass Status.'
+      : props.reason === 'practice_mode'
+        ? 'Unlock untimed Practice Mode, instant answers, and offline study.'
+        : props.reason === 'pass_ended'
+          ? 'Your Pass has ended. Unlock again for all exams, Practice Mode, and offline study.'
+          : 'Your 2 free exams are used. Get a Season Pass to unlock everything.');
 
   return (
     <section
@@ -43,7 +54,7 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             id="season-pass-upgrade-heading"
             className="text-[1.25rem] font-semibold leading-[1.35] text-text"
           >
-            Unlock All Exams &amp; Practice Mode
+            {companionMode ? 'Season Pass Required' : 'Unlock All Exams & Practice'}
           </h2>
           <p className="mt-1.5 text-[1rem] leading-[1.5] text-text">{description}</p>
         </div>
@@ -56,7 +67,7 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             strokeWidth={1.75}
             aria-hidden="true"
           />
-          <span>Full timed mock exams for your department (50% pass mark review)</span>
+          <span>All timed exams for your department</span>
         </li>
         <li className="flex items-start gap-2">
           <CheckCircle2
@@ -64,7 +75,7 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             strokeWidth={1.75}
             aria-hidden="true"
           />
-          <span>Untimed Practice Mode with instant Correct / Wrong explanations</span>
+          <span>Practice Mode with instant answers</span>
         </li>
         <li className="flex items-start gap-2">
           <CheckCircle2
@@ -72,35 +83,49 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             strokeWidth={1.75}
             aria-hidden="true"
           />
-          <span>Download study packs on Wi-Fi to study offline anywhere</span>
+          <span>Study offline without mobile data</span>
         </li>
       </ul>
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-        <button
-          type="button"
-          onClick={props.onStartCheckout}
-          className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          Get Season Pass
-        </button>
+        {!companionMode ? (
+          <button
+            type="button"
+            onClick={props.onStartCheckout}
+            className="ep-btn-primary text-[1rem]"
+          >
+            Get Season Pass
+          </button>
+        ) : (
+          props.onRefreshStatus !== undefined && (
+            <button
+              type="button"
+              disabled={props.refreshingStatus === true}
+              onClick={props.onRefreshStatus}
+              className="ep-btn-primary text-[1rem]"
+            >
+              <RefreshCw
+                className={`h-5 w-5 shrink-0 ${props.refreshingStatus === true ? 'animate-spin' : ''}`}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              <span>{props.refreshingStatus === true ? 'Checking...' : 'Refresh Pass Status'}</span>
+            </button>
+          )
+        )}
 
         <a
           href={telegramUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-primary hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+          className="ep-btn-secondary text-[0.875rem]"
         >
           <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           <span>Ask on Telegram (@{telegramHandle})</span>
         </a>
 
         {props.onDismiss !== undefined && (
-          <button
-            type="button"
-            onClick={props.onDismiss}
-            className="inline-flex min-h-[48px] items-center justify-center rounded-md px-4 text-[0.875rem] font-medium text-muted hover:bg-surface hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-          >
+          <button type="button" onClick={props.onDismiss} className="ep-btn-nav">
             Close
           </button>
         )}

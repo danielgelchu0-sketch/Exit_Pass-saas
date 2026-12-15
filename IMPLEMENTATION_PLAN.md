@@ -1,7 +1,7 @@
 # Exit_Pass — MVP Implementation Plan (v1.0)
 
 **Status:** APPROVED (v1.0 Lean Offline-Capable MVP Scope)  
-**Execution Rule:** Build **ONLY Phases `P0`–`P8`** below. Everything under **Version 2 (v2.0) Backlog** is explicitly **out of MVP scope**—do not implement v2 routes, UI, or jobs even if unused tables exist in `infra/db/schema.prisma`.  
+**Execution Rule:** Build **Phases `P0`–`P9`** below (`P9` authorized on 2026-12-15 to unlock Google Play Store TWA Companion Mode and `/delete-account`). Everything remaining under **Version 2 (v2.0) Backlog** is explicitly **out of MVP scope**—do not implement remaining v2 routes, UI, or jobs even if unused tables exist in `infra/db/schema.prisma`.  
 **Single-Operator Rule:** The founder operates the entire platform (`SUPER_ADMIN` / `OPS_ADMIN`). Do not build multi-role content peer-review gates (`CONTENT_AUTHOR`/`CONTENT_REVIEWER` separation) or `GROUP_ADMIN` dashboards in MVP.
 
 ---
@@ -175,13 +175,41 @@
 
 ---
 
+## Phase P9: Google Play Store TWA Companion Mode & Data Deletion (Prerequisites: P1, P4, P8)
+
+- [x] **P9-01 TWA Detection, Digital Asset Links & Workbox Safe Routing**
+  - **Goal:** Add `apps/web/src/lib/twa.ts` (`?source=twa` session persistence, `android-app://` referrer, `VITE_PLAY_TWA_MODE`), serve `apps/web/public/.well-known/assetlinks.json` (configurable for `et.exitpass.app` + Play App Signing SHA-256), and exclude `/^\/\.well-known\//` from Workbox `navigateFallbackDenylist` in `apps/web/vite.config.ts`.
+  - **Satisfies:** `FR-029`, `OQ-15`
+  - **Acceptance Criteria:** TWA mode detects reliably across SPA navigation; `/.well-known/assetlinks.json` is never intercepted by Workbox.
+- [x] **P9-02 Play-Compliant Companion UI, Auto-Refresh & Web Install Prompt**
+  - **Goal:** When `isPlayTwa === true`, suppress all Chapa checkout CTAs, ETB prices, and external purchase links across `SeasonPassUpgradeCard`, `/checkout`, `/checkout/status`, and `App.tsx`, replacing them with Companion Mode status + `"Refresh Pass Status"` + `visibilitychange`/`focus` entitlement auto-refresh. Display explicit non-EAES/non-MoE disclaimer, and add 1-tap `beforeinstallprompt` `"Install App"` prompt for regular mobile web (`!isPlayTwa`).
+  - **Satisfies:** `FR-029`, `OQ-15`
+  - **Acceptance Criteria:** Zero checkout/external payment links appear in TWA DOM; returning from browser payment auto-refreshes pass status; regular web shows install CTA when installable.
+- [x] **P9-03 Payment-Only Web Checkout Scope (`checkoutOnly`) & Cross-Browser `/checkout` Auth**
+  - **Goal:** Support optional `checkoutOnly: true` on `POST /v1/auth/login` (without replacing the learner's bound TWA `Device`) issuing a `checkout_only` scoped JWT restricted strictly to `GET /v1/entitlements/me`, `POST /v1/orders`, `GET /v1/orders*`, and `POST /v1/payments/chapa/initialize` (returning `403` on exam/offline/profile endpoints), plus phone+password checkout login on `/checkout` when `!isPlayTwa`.
+  - **Satisfies:** `FR-008`, `FR-009`, `FR-029`
+  - **Acceptance Criteria:** A student bound to a Play TWA device can authenticate and pay via Chapa on any separate web browser without hitting `DEVICE_LIMIT_REACHED` or revoking their phone device; `checkout_only` tokens cannot access exams or offline packs.
+- [x] **P9-04 Data Subject Export & Account Erasure API**
+  - **Goal:** Implement `GET /v1/me/export` (profile, attempts, orders, entitlements JSON) and `POST /v1/me/erasure-request` (transactional PII erasure: `User.status = 'ERASED'`, clear `displayName`, delete `PhoneIdentity`, revoke `Device`s/`Session`s/`OfflinePackLease`s, write `AuditLog`, retain anonymized financial/order records).
+  - **Satisfies:** `FR-028`, `OQ-13`
+  - **Acceptance Criteria:** Erased accounts cannot log in or refresh sessions; phone number is wiped from `phone_identities`; financial order rows remain intact without PII.
+- [x] **P9-05 Standalone `/delete-account` Web Page & In-App Deletion Entry**
+  - **Goal:** Build public `/delete-account` page in `apps/web` supporting both signed-in users and uninstalled-app users (verify phone via OTP/password → confirm phone → execute erasure) and link it from `/help` and account UI.
+  - **Satisfies:** `FR-028`, `FR-029`
+  - **Acceptance Criteria:** `/delete-account` works end-to-end without requiring the Android app installed and uses plain-English confirmation & completion states.
+- [x] **P9-06 Bubblewrap TWA Scaffold, Play Store Runbook & Full Verification Gate**
+  - **Goal:** Add `infra/twa/twa-manifest.json` (`et.exitpass.app`, `https://exitpass.et`, `startUrl: "/?source=twa"`) and `infra/twa/README.md` (`.aab` build, Play App Signing SHA-256 setup, Data Safety mapping, 14-day closed test steps), and pass full CI + bundle budget (`<= 250 KB`).
+  - **Satisfies:** `FR-028`, `FR-029`, `NFR-002`
+  - **Acceptance Criteria:** `npm run lint && npm run format && npm run typecheck && npm test --workspaces --if-present && npm run build && npm run budget` all pass green.
+
+---
+
 ## Version 2 (v2.0) Backlog — DO NOT IMPLEMENT IN MVP
 
 > Explicitly excluded from v1.0 to fit the 1-month Claude Code Pro token budget. Unused schema tables in `infra/db/schema.prisma` remain untouched for clean v2 activation.
 
 - **[v2.0] AI Tutor & Amharic LLM Gateway** (former `P7`: `LlmGateway`, SSE streaming, `TutorSession`, `TutorUsageLedger`, 50-item Amharic bake-off `OQ-06`).
 - **[v2.0] Group Purchases & Seat Codes** (former `P8`: `GroupPurchase`, `SeatCode`, `SeatRedemption`, `SELECT ... FOR UPDATE` redemption, seat revocation).
-- **[v2.0] Google Play Store TWA Wrapper & Companion Mode** (former `P5-07` & `P1-05`: Bubblewrap `.aab`, `assetlinks.json`, TWA purchase suppression `OQ-15`, standalone `/delete-account` & DSR export `FR-028`, `FR-029`).
 - **[v2.0] Multi-Role Content Authoring & Peer-Review Workflow** (former `P2-03` `SELF_REVIEW_FORBIDDEN`, separate `CONTENT_AUTHOR` / `CONTENT_REVIEWER` dashboards).
 - **[v2.0] In-App Support Ticketing & Programmatic Chapa Refund UI** (former `P9-03`, `P9-04`: `SupportTicket` portal and `POST /v1/admin/refunds` — handle via direct support link + Chapa dashboard in v1).
 - **[v2.0] Enterprise Scale & Compliance Automation** (former `P10`: k6 load testing, external pen-test, Playwright throttled 3G CI matrix, full Prometheus/OTel dashboards, formal Proclamation No. 1321/2024 ECA filing package).

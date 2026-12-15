@@ -133,7 +133,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
   const [prodDisciplineId, setProdDisciplineId] = useState<string>('');
   const [prodSittingId, setProdSittingId] = useState<string>('');
   const [priceProductId, setPriceProductId] = useState<string>('');
-  const [priceAmountEtb, setPriceAmountEtb] = useState<string>('299.00');
+  const [priceAmountEtb, setPriceAmountEtb] = useState<string>('99.00');
   const [priceTaxEtb, setPriceTaxEtb] = useState<string>('');
   const [priceTaxInclusive, setPriceTaxInclusive] = useState<boolean>(true);
   const [priceEffectiveLocal, setPriceEffectiveLocal] = useState<string>(() =>
@@ -166,6 +166,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
   const [mockDisciplineId, setMockDisciplineId] = useState<string>('');
   const [mockBlueprintId, setMockBlueprintId] = useState<string>('');
   const [mockTitle, setMockTitle] = useState<string>('');
+  const [mockExamYear, setMockExamYear] = useState<string>('');
   const [mockDurationMinutes, setMockDurationMinutes] = useState<string>('120');
   const [mockFreeEligible, setMockFreeEligible] = useState<boolean>(false);
   const [mockPublishNow, setMockPublishNow] = useState<boolean>(false);
@@ -682,6 +683,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
   function resetMockForm(): void {
     setEditingMockId(null);
     setMockTitle('');
+    setMockExamYear('');
     setMockDurationMinutes('120');
     setMockFreeEligible(false);
     setMockPublishNow(false);
@@ -693,6 +695,9 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
     setMockDisciplineId(mock.disciplineId);
     setMockBlueprintId(mock.blueprintId);
     setMockTitle(mock.title);
+    setMockExamYear(
+      mock.examYear !== null && mock.examYear !== undefined ? String(mock.examYear) : '',
+    );
     setMockDurationMinutes(String(mock.durationMinutes));
     setMockFreeEligible(mock.isFreeEligible);
     setMockPublishNow(mock.reviewStatus === 'PUBLISHED');
@@ -736,6 +741,15 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
       setError('Duration must be a whole number between 5 and 480 minutes.');
       return;
     }
+    const trimmedYear = mockExamYear.trim();
+    const parsedYear = trimmedYear.length > 0 ? Number(trimmedYear) : null;
+    if (
+      parsedYear !== null &&
+      (!Number.isInteger(parsedYear) || parsedYear < 2020 || parsedYear > 2035)
+    ) {
+      setError('Exam Year must be a valid year between 2020 and 2035 (or leave blank).');
+      return;
+    }
     if (mockSelectedQuestionIds.length === 0) {
       setError('Select at least 1 question for this mock exam.');
       return;
@@ -748,6 +762,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
           props.apiClient.adminUpdateMock(token, targetId, {
             blueprintId: mockBlueprintId,
             title: mockTitle.trim(),
+            examYear: parsedYear,
             isFreeEligible: mockFreeEligible,
             durationMinutes: duration,
             questionIds: mockSelectedQuestionIds,
@@ -765,6 +780,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
             disciplineId: mockDisciplineId,
             blueprintId: mockBlueprintId,
             title: mockTitle.trim(),
+            examYear: parsedYear,
             isFreeEligible: mockFreeEligible,
             durationMinutes: duration,
             questionIds: mockSelectedQuestionIds,
@@ -1489,7 +1505,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   lang="am"
                   value={qAmharicNotes}
                   onChange={(e) => setQAmharicNotes(e.target.value)}
-                  placeholder="አጭር የአማርኛ ማብራሪያ (አማራጭ)"
+                  placeholder="Optional note"
                   className="w-full rounded-md border border-border bg-bg p-3 text-[1rem] text-text"
                 />
               </label>
@@ -1823,7 +1839,20 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   required
                   value={mockTitle}
                   onChange={(e) => setMockTitle(e.target.value)}
-                  placeholder="National Exit Mock #1"
+                  placeholder="2025 Economics Exit Exam"
+                  className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
+                />
+              </label>
+
+              <label className="block space-y-1 text-[0.875rem]">
+                <span className="font-medium text-text">Exam Year (Optional)</span>
+                <input
+                  type="number"
+                  min={2020}
+                  max={2035}
+                  value={mockExamYear}
+                  onChange={(e) => setMockExamYear(e.target.value)}
+                  placeholder="2025"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
                 />
               </label>
@@ -2003,8 +2032,12 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                         {m.title} ({m.disciplineCode})
                       </p>
                       <p className="text-[0.875rem] text-muted">
-                        Status: {m.reviewStatus} · {m.questionCount} questions · {m.durationMinutes}{' '}
-                        min · Blueprint v{m.blueprintVersion} ·{' '}
+                        Status: {m.reviewStatus}
+                        {m.examYear !== null && m.examYear !== undefined
+                          ? ` · ${m.examYear}`
+                          : ''}{' '}
+                        · {m.questionCount} questions · {m.durationMinutes} min · Blueprint v
+                        {m.blueprintVersion} ·{' '}
                         {m.isFreeEligible ? 'Free-tier eligible' : 'Paid Season Pass'}
                       </p>
                     </div>
@@ -2067,7 +2100,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   disabled={editingSittingId !== null}
                   value={sittingCode}
                   onChange={(e) => setSittingCode(e.target.value)}
-                  placeholder="EAES_2027_JUNE"
+                  placeholder="EAES_JUNE"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text disabled:opacity-60"
                 />
               </label>
@@ -2079,7 +2112,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   required
                   value={sittingLabel}
                   onChange={(e) => setSittingLabel(e.target.value)}
-                  placeholder="2027 June National Exit Exam"
+                  placeholder="National Exit Exam"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
                 />
               </label>
@@ -2215,7 +2248,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   required
                   value={prodCode}
                   onChange={(e) => setProdCode(e.target.value)}
-                  placeholder="SEASON_PASS_2027"
+                  placeholder="SEASON_PASS_GLOBAL"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
                 />
               </label>
@@ -2227,7 +2260,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   required
                   value={prodName}
                   onChange={(e) => setProdName(e.target.value)}
-                  placeholder="2027 Season Pass"
+                  placeholder="National Exit Exam Season Pass"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
                 />
               </label>
@@ -2317,13 +2350,13 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
               </label>
 
               <label className="block space-y-1 text-[0.875rem]">
-                <span className="font-medium text-text">Price (ETB, e.g. 299.00)</span>
+                <span className="font-medium text-text">Price (ETB, e.g. 99.00)</span>
                 <input
                   type="text"
                   required
                   value={priceAmountEtb}
                   onChange={(e) => setPriceAmountEtb(e.target.value)}
-                  placeholder="299.00"
+                  placeholder="99.00"
                   className="min-h-[48px] w-full rounded-md border border-border bg-bg px-3 text-[1rem] text-text"
                 />
               </label>

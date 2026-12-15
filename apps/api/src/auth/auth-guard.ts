@@ -30,14 +30,42 @@ export function extractBearerToken(authorizationHeader: string | undefined): str
   return token;
 }
 
+/** Return true when a `checkout_only` token may access the requested route. */
+export function isCheckoutOnlyRouteAllowed(method: string, url: string): boolean {
+  const path = url.split('?')[0] ?? url;
+  const upperMethod = method.toUpperCase();
+  if (upperMethod === 'GET') {
+    return (
+      path === '/health' ||
+      path === '/v1/entitlements/me' ||
+      path === '/v1/orders/me' ||
+      path.startsWith('/v1/orders/') ||
+      path.startsWith('/v1/catalog/')
+    );
+  }
+  if (upperMethod === 'POST') {
+    return path === '/v1/orders' || path === '/v1/payments/chapa/initialize';
+  }
+  return false;
+}
+
 /** Authenticate a Fastify request using its Bearer access JWT. */
 export function authenticateRequest(
-  request: Pick<FastifyRequest, 'headers'>,
+  request: Pick<FastifyRequest, 'headers'> & { readonly method?: string; readonly url?: string },
   tokenService: TokenService,
   now?: Date,
 ): AccessTokenClaims {
   const token = extractBearerToken(request.headers.authorization);
-  return tokenService.verifyAccessToken(token, now);
+  const claims = tokenService.verifyAccessToken(token, now);
+  if (
+    claims.scope === 'checkout_only' &&
+    request.method !== undefined &&
+    request.url !== undefined &&
+    !isCheckoutOnlyRouteAllowed(request.method, request.url)
+  ) {
+    throw new AppError('FORBIDDEN', 'Full device sign-in required for study and account actions.');
+  }
+  return claims;
 }
 
 /** Authenticate a Fastify request and enforce `SUPER_ADMIN` or `OPS_ADMIN` role (`403 FORBIDDEN`). */
@@ -47,6 +75,9 @@ export function authenticateAdminRequest(
   now?: Date,
 ): AccessTokenClaims {
   const claims = authenticateRequest(request, tokenService, now);
+  if (claims.scope === 'checkout_only') {
+    throw new AppError('FORBIDDEN', 'Full device sign-in required');
+  }
   assertSingleOperatorAdmin(claims.role);
   return claims;
 }
