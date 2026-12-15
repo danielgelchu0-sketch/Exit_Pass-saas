@@ -512,7 +512,7 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
             {props.attempt.isOffline === true && (
               <span
                 role="status"
-                className="inline-flex items-center gap-1 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2 py-1 text-[0.75rem] font-semibold text-text"
+                className="inline-flex items-center gap-1 rounded-sm border border-border bg-[var(--ep-color-info-bg)] px-2 py-1 text-[0.75rem] font-semibold text-text whitespace-nowrap"
               >
                 <WifiOff
                   className="h-3.5 w-3.5 shrink-0 text-primary"
@@ -527,7 +527,7 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
               <div
                 aria-live="off"
                 aria-label={`Time remaining ${formatCountdown(remainingSeconds)}`}
-                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-md border px-2.5 text-[0.875rem] font-bold tabular-nums ${
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-md border px-2.5 text-[0.875rem] font-bold tabular-nums whitespace-nowrap ${
                   timerDanger
                     ? 'border-danger bg-[var(--ep-color-danger-bg)] text-danger'
                     : 'border-border bg-surface-alt text-text'
@@ -537,8 +537,9 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
                 <span>{formatCountdown(remainingSeconds)}</span>
               </div>
             ) : (
-              <span className="rounded-md border border-border bg-surface-alt px-2.5 py-1.5 text-[0.875rem] font-medium text-muted">
-                Practice Mode
+              <span className="rounded-md border border-border bg-surface-alt px-2 py-1 text-[0.8125rem] font-medium text-muted whitespace-nowrap sm:px-2.5 sm:py-1.5 sm:text-[0.875rem]">
+                <span className="hidden sm:inline">Practice Mode</span>
+                <span className="sm:hidden">Practice</span>
               </span>
             )}
 

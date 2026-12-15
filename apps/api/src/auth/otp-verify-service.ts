@@ -192,6 +192,16 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         now.getTime() + deps.tokenService.refreshTokenTtlSec * 1000,
       );
 
+      const signupEmail =
+        challenge.targetEmail !== undefined &&
+        challenge.targetEmail !== null &&
+        (challenge.purpose === undefined ||
+          challenge.purpose === 'signup' ||
+          challenge.channel === 'EMAIL')
+          ? challenge.targetEmail
+          : undefined;
+      const emailVerifiedAt = challenge.channel === 'EMAIL' ? now : undefined;
+
       const sessionResult = await deps.authSessionRepository.completeOtpVerification({
         challengeId: challenge.id,
         e164Phone: challenge.e164Phone,
@@ -203,6 +213,8 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         refreshExpiresAt,
         now,
         maxActiveDevices,
+        ...(signupEmail !== undefined ? { signupEmail } : {}),
+        ...(emailVerifiedAt !== undefined ? { emailVerifiedAt } : {}),
         ...(passwordHash !== undefined ? { passwordHash } : {}),
         ...(input.transferDevice !== undefined ? { transferDevice: input.transferDevice } : {}),
         ...(deps.deviceSwitchCooldownMs !== undefined

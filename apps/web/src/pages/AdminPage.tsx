@@ -864,7 +864,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
         <div
           role="tablist"
           aria-label="Admin sections"
-          className="mt-4 flex flex-wrap gap-2 border-b border-border pb-3"
+          className="mt-4 flex flex-wrap border-b border-border"
         >
           {(
             [
@@ -887,11 +887,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                 setError(null);
                 setNotice(null);
               }}
-              className={`inline-flex min-h-[48px] items-center gap-2 rounded-md border px-4 text-[0.875rem] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                tab === id
-                  ? 'border-primary bg-primary text-on-primary'
-                  : 'border-border bg-surface-alt text-text hover:bg-surface'
-              }`}
+              className={`ep-tab gap-2 ${tab === id ? 'ep-tab-active' : ''}`}
             >
               <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>{label}</span>
@@ -1673,7 +1669,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                 value={bulkJsonText}
                 onChange={(e) => setBulkJsonText(e.target.value)}
                 placeholder='{ "questions": [ ... ] }'
-                className="w-full rounded-md border border-border bg-bg p-3 font-mono text-[0.875rem] text-text"
+                className="ep-input w-full bg-bg p-3 text-[1rem] text-text"
               />
             </label>
 

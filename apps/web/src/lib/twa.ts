@@ -1,7 +1,7 @@
 export const PLAY_TWA_SESSION_KEY = 'ep_play_twa_v1';
 export const DEFAULT_TWA_PACKAGE_NAME = 'et.exitpass.app';
 export const INDEPENDENT_EXAM_PREP_NOTICE =
-  'Exit_Pass is an independent exam preparation tool and is not affiliated with or endorsed by EAES or the Ethiopian Ministry of Education.';
+  'Exit_Pass is an independent study app. It is not part of or approved by EAES or the Ministry of Education.';
 
 export interface TwaStorageLike {
   getItem(key: string): string | null;

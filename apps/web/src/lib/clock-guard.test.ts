@@ -124,5 +124,5 @@ test('evaluateOfflineAccess locks after 7-day lease window or entitlementValidUn
   });
   assert.equal(pastEntitlement.allowed, false);
   assert.equal(pastEntitlement.lockReason, 'entitlement_expired');
-  assert.ok(pastEntitlement.userMessage?.includes('Season Pass has ended'));
+  assert.ok(pastEntitlement.userMessage?.includes('Full Access has ended'));
 });

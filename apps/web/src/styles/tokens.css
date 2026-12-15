@@ -11,7 +11,9 @@
   --ep-color-primary: #0f5c4d;
   --ep-color-primary-hover: #0a4237;
   --ep-color-on-primary: #ffffff;
-  --ep-color-accent: #b45309;
+  --ep-color-brand: #0f5c4d;
+  --ep-color-on-brand: #ffffff;
+  --ep-color-accent: #9a3412;
   --ep-color-success: #166534;
   --ep-color-success-bg: #ecfdf5;
   --ep-color-warning: #92400e;
@@ -67,11 +69,13 @@
   --ep-color-surface: #131a22;
   --ep-color-surface-alt: #1b2430;
   --ep-color-text: #f3f4f6;
-  --ep-color-text-muted: #9ca3af;
-  --ep-color-border: #2d3748;
+  --ep-color-text-muted: #b0b8c4;
+  --ep-color-border: #334155;
   --ep-color-primary: #34d399;
   --ep-color-primary-hover: #10b981;
   --ep-color-on-primary: #052e16;
+  --ep-color-brand: #0f5c4d;
+  --ep-color-on-brand: #ffffff;
   --ep-color-accent: #fbbf24;
   --ep-color-success: #4ade80;
   --ep-color-success-bg: #052e16;

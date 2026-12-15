@@ -1,7 +1,7 @@
 # Exit_Pass — MVP Implementation Plan (v1.0)
 
 **Status:** APPROVED (v1.0 Lean Offline-Capable MVP Scope)  
-**Execution Rule:** Build **Phases `P0`–`P9`** below (`P9` authorized on 2026-12-15 to unlock Google Play Store TWA Companion Mode and `/delete-account`). Everything remaining under **Version 2 (v2.0) Backlog** is explicitly **out of MVP scope**—do not implement remaining v2 routes, UI, or jobs even if unused tables exist in `infra/db/schema.prisma`.  
+**Execution Rule:** Build **Phases `P0`–`P10`** below (`P9` authorized for Play Store TWA Companion Mode & `/delete-account`; `P10` authorized for Hybrid Email/SMS Verification & Super Admin multi-device exemption). Everything remaining under **Version 2 (v2.0) Backlog** is explicitly **out of MVP scope**—do not implement remaining v2 routes, UI, or jobs even if unused tables exist in `infra/db/schema.prisma`.  
 **Single-Operator Rule:** The founder operates the entire platform (`SUPER_ADMIN` / `OPS_ADMIN`). Do not build multi-role content peer-review gates (`CONTENT_AUTHOR`/`CONTENT_REVIEWER` separation) or `GROUP_ADMIN` dashboards in MVP.
 
 ---
@@ -201,6 +201,34 @@
   - **Goal:** Add `infra/twa/twa-manifest.json` (`et.exitpass.app`, `https://exitpass.et`, `startUrl: "/?source=twa"`) and `infra/twa/README.md` (`.aab` build, Play App Signing SHA-256 setup, Data Safety mapping, 14-day closed test steps), and pass full CI + bundle budget (`<= 250 KB`).
   - **Satisfies:** `FR-028`, `FR-029`, `NFR-002`
   - **Acceptance Criteria:** `npm run lint && npm run format && npm run typecheck && npm test --workspaces --if-present && npm run build && npm run budget` all pass green.
+
+---
+
+## Phase P10: Configurable Hybrid Email/SMS Verification & Admin Multi-Device Exemption (Prerequisites: P1, P9)
+
+- [x] **P10-01 Schema, Specs & Prisma Migration (`email`, `emailVerifiedAt`, `OtpChallenge.channel`)**
+  - **Goal:** Update `infra/db/schema.prisma`, `docs/04_DATABASE_SCHEMA.prisma`, and `docs/05_API_AND_PAYMENT_SPEC.md` to add optional `email` + `emailVerifiedAt` on `User` (erased on `FR-028` deletion) and `OtpChannel` (`SMS` | `EMAIL`) + `targetEmail` on `OtpChallenge`, then generate and apply the Prisma migration cleanly.
+  - **Satisfies:** `FR-001`, `FR-002`, `FR-028`
+  - **Acceptance Criteria:** Migration applies cleanly to PostgreSQL 16; existing phone identities and sessions remain intact; account erasure wipes `User.email` and `User.emailVerifiedAt`.
+- [x] **P10-02 `SUPER_ADMIN` & `OPS_ADMIN` Multi-Device Exemption**
+  - **Goal:** Exempt `SUPER_ADMIN` and `OPS_ADMIN` roles from `maxActiveDevices = 1` and the 30-day `DEVICE_SWITCH_COOLDOWN` across `auth-repository.ts` and `login-service.ts`, while keeping strict 1-device + 30-day cooldown enforcement for `LEARNER` accounts.
+  - **Satisfies:** `FR-002`, `NFR-007`
+  - **Acceptance Criteria:** Admin operators can sign in across test URLs/devices without `DEVICE_LIMIT_REACHED` or 30-day blocks; learners remain strictly bound to 1 active device.
+- [x] **P10-03 Standard SMTP & Mock `EmailGateway` + Config Flags**
+  - **Goal:** Implement `apps/api/src/auth/email-gateway.ts` supporting `EMAIL_PROVIDER=mock|smtp` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE`) and `AUTH_SIGNUP_OTP_CHANNEL=email|sms` + `AUTH_RECOVERY_OTP_CHANNEL=email|sms|auto` in `apps/api/src/config.ts` and `.env.example`, never logging raw OTP codes or SMTP credentials.
+  - **Satisfies:** `FR-001`, `NFR-008`
+  - **Acceptance Criteria:** Unit tests verify `mock` and `smtp` gateway dispatch, config validation, and zero OTP/credential leakage in Pino logs.
+- [x] **P10-04 Hybrid Signup + Email-Only-to-Registered-Email Recovery Flow**
+  - **Goal:** Update `otp-service.ts`, `otp-verify-service.ts`, `otp-routes.ts`, and `login-routes.ts` to support:
+    1. **Sign Up (`purpose: 'signup'`):** Require Ethiopian phone + email + consent; send OTP via configured `AUTH_SIGNUP_OTP_CHANNEL` (`email` or `sms`), binding `email` + `emailVerifiedAt` on verification.
+    2. **Forgot Password / Switch Phone (`purpose: 'recover'`):** Look up the user by phone and send the OTP **strictly to the registered `User.email` already on file** (never an attacker-supplied email; SMS fallback only if no email is saved and SMS is enabled).
+    3. **Profile Email Support:** Include `email` and `emailVerified` in `AuthenticatedUserView` and allow adding/updating recovery email cleanly.
+  - **Satisfies:** `FR-001`, `FR-002`, `NFR-007`
+  - **Acceptance Criteria:** Recovery OTPs never dispatch to unverified/arbitrary input emails; changing `AUTH_SIGNUP_OTP_CHANNEL` switches signup between Email (0 ETB) and SMS without code changes.
+- [x] **P10-05 Plain-English Auth UI & Full Verification Gate**
+  - **Goal:** Update `LoginPage.tsx`, `api-client.ts`, and `DeleteAccountPage.tsx` with clear Ethiopian-friendly English (*"Email Address"*, *"Check your Gmail app (and Spam folder)"*, *"We sent a 6-digit code to your registered email"*), and pass full `lint`, `format`, `typecheck`, `test`, `build`, and `budget`.
+  - **Satisfies:** `FR-001`, `FR-002`, `NFR-002`
+  - **Acceptance Criteria:** All workspace tests, TypeScript checks, formatting, and `<= 250 KB` bundle budget pass green.
 
 ---
 

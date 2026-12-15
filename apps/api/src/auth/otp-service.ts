@@ -1,8 +1,19 @@
 import { createHmac, randomInt, randomUUID } from 'node:crypto';
+import type { OtpChannel } from '@prisma/client';
 import type { Logger } from 'pino';
 import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
-import type { OtpChallengeRepository } from './otp-repository.ts';
+import type { RecoveryOtpChannel, SignupOtpChannel } from '../config.ts';
+import { maskEmail, type EmailGateway } from './email-gateway.ts';
+import type {
+  OtpAccountLookupRepository,
+  OtpAccountSummary,
+  OtpChallengeRepository,
+  OtpPurpose,
+} from './otp-repository.ts';
 import type { SmsGateway } from './sms-gateway.ts';
+
+const EMAIL_PATTERN = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+const MAX_EMAIL_LENGTH = 254;
 
 export const DEFAULT_OTP_TTL_SEC = 300;
 export const DEFAULT_OTP_RESEND_COOLDOWN_SEC = 60;
@@ -15,12 +26,16 @@ export interface RequestOtpInput {
   readonly phone: string;
   readonly consentAccepted: boolean;
   readonly clientIp: string;
+  readonly email?: string | undefined;
+  readonly purpose?: OtpPurpose | undefined;
 }
 
 export interface RequestOtpResult {
   readonly challengeId: string;
   readonly expiresAt: string;
   readonly resendAfterSec: number;
+  readonly channel: OtpChannel;
+  readonly destinationHint: string;
 }
 
 export interface OtpChallengeService {
@@ -37,6 +52,10 @@ export interface HashOtpCodeInput {
 export interface OtpServiceDeps {
   readonly repository: OtpChallengeRepository;
   readonly smsGateway: SmsGateway;
+  readonly emailGateway?: EmailGateway | undefined;
+  readonly accountLookup?: OtpAccountLookupRepository | undefined;
+  readonly authSignupOtpChannel?: SignupOtpChannel | undefined;
+  readonly authRecoveryOtpChannel?: RecoveryOtpChannel | undefined;
   readonly otpHashPepper: string;
   readonly otpTtlSec?: number | undefined;
   readonly resendCooldownSec?: number | undefined;
@@ -47,6 +66,41 @@ export interface OtpServiceDeps {
   readonly now?: (() => Date) | undefined;
   readonly generateCode?: (() => string) | undefined;
   readonly logger?: Logger | undefined;
+}
+
+/** Normalize and validate an email address, returning lowercase trimmed string or null. */
+export function normalizeEmailAddress(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.length === 0 || trimmed.length > MAX_EMAIL_LENGTH) {
+    return null;
+  }
+  if (/[\r\n\s]/.test(trimmed) || !EMAIL_PATTERN.test(trimmed)) {
+    return null;
+  }
+  const parts = trimmed.split('@');
+  if (parts.length !== 2) {
+    return null;
+  }
+  const local = parts[0] ?? '';
+  const domain = parts[1] ?? '';
+  if (
+    local.length === 0 ||
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    local.includes('..') ||
+    domain.length === 0 ||
+    domain.startsWith('.') ||
+    domain.endsWith('.') ||
+    domain.includes('..')
+  ) {
+    return null;
+  }
+  const domainLabels = domain.split('.');
+  const tld = domainLabels[domainLabels.length - 1] ?? '';
+  if (domainLabels.length < 2 || !/^[a-z]{2,}$/.test(tld)) {
+    return null;
+  }
+  return trimmed;
 }
 
 /** Generate a cryptographically random 6-digit numeric OTP (`000000`–`999999`). */
@@ -76,6 +130,10 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
   const maxPerIpWindow = deps.maxPerIpWindow ?? DEFAULT_OTP_MAX_PER_IP_WINDOW;
   const nowFn = deps.now ?? ((): Date => new Date());
   const generateCode = deps.generateCode ?? generateOtpCode;
+  const signupChannel: SignupOtpChannel =
+    deps.authSignupOtpChannel ?? (deps.emailGateway !== undefined ? 'email' : 'sms');
+  const recoveryChannel: RecoveryOtpChannel =
+    deps.authRecoveryOtpChannel ?? (deps.emailGateway !== undefined ? 'email' : 'sms');
 
   if (deps.otpHashPepper.trim().length === 0) {
     throw new Error('otpHashPepper must not be empty');
@@ -87,12 +145,114 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
         throw new AppError('VALIDATION_ERROR', 'Consent must be accepted to request an OTP');
       }
 
+      const purpose: OtpPurpose = input.purpose ?? 'signup';
+      if (purpose !== 'signup' && purpose !== 'recover' && purpose !== 'delete') {
+        throw new AppError('VALIDATION_ERROR', 'Invalid verification purpose');
+      }
+
       const e164Phone = normalizeEthiopianPhone(input.phone);
       if (e164Phone === null) {
         throw new AppError(
           'VALIDATION_ERROR',
           'Enter a valid Ethiopian mobile number (+2519... or +2517...)',
         );
+      }
+
+      let normalizedInputEmail: string | undefined;
+      if (input.email !== undefined && input.email.trim().length > 0) {
+        const normalized = normalizeEmailAddress(input.email);
+        if (normalized === null) {
+          throw new AppError('VALIDATION_ERROR', 'Enter a valid email address.');
+        }
+        normalizedInputEmail = normalized;
+      }
+
+      const existingAccount: OtpAccountSummary | null =
+        deps.accountLookup !== undefined ? await deps.accountLookup.findByPhone(e164Phone) : null;
+
+      if (existingAccount !== null && existingAccount.status !== 'ACTIVE') {
+        throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
+      }
+
+      let selectedChannel: OtpChannel;
+      let targetEmail: string | null = null;
+
+      if (purpose === 'signup') {
+        if (existingAccount !== null) {
+          throw new AppError(
+            'CONFLICT',
+            'An account already exists for this phone number. Sign in with your password, or tap Forgot Password / Switch Phone.',
+            { reason: 'ACCOUNT_ALREADY_EXISTS' },
+          );
+        }
+
+        if (normalizedInputEmail === undefined) {
+          throw new AppError(
+            'VALIDATION_ERROR',
+            'Enter a valid email address to create your account.',
+          );
+        }
+
+        if (signupChannel === 'email') {
+          selectedChannel = 'EMAIL';
+          targetEmail = normalizedInputEmail;
+        } else {
+          selectedChannel = 'SMS';
+          targetEmail = normalizedInputEmail;
+        }
+
+        if (targetEmail !== null && deps.accountLookup !== undefined) {
+          const emailInUse = await deps.accountLookup.isEmailRegisteredToOtherPhone(
+            targetEmail,
+            e164Phone,
+          );
+          if (emailInUse) {
+            throw new AppError(
+              'CONFLICT',
+              'This email address is already linked to another Exit_Pass account.',
+              { reason: 'EMAIL_ALREADY_REGISTERED' },
+            );
+          }
+        }
+      } else {
+        // Security invariant (Option C): recovery/deletion codes NEVER dispatch to user-supplied email.
+        if (deps.accountLookup !== undefined) {
+          if (existingAccount === null) {
+            throw new AppError(
+              'NOT_FOUND',
+              'No account found for this phone number. Tap Create Account to sign up.',
+              { reason: 'ACCOUNT_NOT_FOUND' },
+            );
+          }
+          const savedEmail = existingAccount.email;
+
+          if (recoveryChannel === 'sms') {
+            selectedChannel = 'SMS';
+          } else if (recoveryChannel === 'auto') {
+            if (savedEmail !== null && deps.emailGateway !== undefined) {
+              selectedChannel = 'EMAIL';
+              targetEmail = savedEmail;
+            } else {
+              selectedChannel = 'SMS';
+            }
+          } else {
+            if (savedEmail === null) {
+              throw new AppError(
+                'FORBIDDEN',
+                'No recovery email is saved on this account yet. Sign in on your original phone to add an email in Profile, or contact support.',
+                { reason: 'RECOVERY_EMAIL_MISSING' },
+              );
+            }
+            selectedChannel = 'EMAIL';
+            targetEmail = savedEmail;
+          }
+        } else {
+          selectedChannel = 'SMS';
+        }
+      }
+
+      if (selectedChannel === 'EMAIL' && deps.emailGateway === undefined) {
+        throw new AppError('SERVICE_UNAVAILABLE', 'Email verification is not available right now.');
       }
 
       const now = nowFn();
@@ -141,31 +301,63 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
       await deps.repository.create({
         id: challengeId,
         e164Phone,
+        channel: selectedChannel,
+        targetEmail,
+        purpose,
         codeHash,
         maxAttempts,
         requestIpHash,
         expiresAt,
       });
 
-      try {
-        await deps.smsGateway.sendOtp({
-          toE164: e164Phone,
-          code,
-          expiresInMinutes: Math.max(1, Math.ceil(otpTtlSec / 60)),
-        });
-      } catch (err: unknown) {
-        deps.logger?.error(
-          {
-            event: 'sms_otp_dispatch_failed',
-            challengeId,
-            phone: e164Phone,
-            provider: deps.smsGateway.providerName,
-            errName: err instanceof Error ? err.name : 'UnknownError',
-            errMessage: err instanceof Error ? err.message : 'UnknownError',
-          },
-          'sms_otp_dispatch_failed',
-        );
-        throw new AppError('SERVICE_UNAVAILABLE', 'Unable to send verification code right now');
+      const expiresInMinutes = Math.max(1, Math.ceil(otpTtlSec / 60));
+      if (selectedChannel === 'EMAIL') {
+        const gateway = deps.emailGateway;
+        if (gateway === undefined || targetEmail === null) {
+          throw new AppError('SERVICE_UNAVAILABLE', 'Unable to send verification email right now');
+        }
+        try {
+          await gateway.sendOtp({
+            toEmail: targetEmail,
+            code,
+            expiresInMinutes,
+            purpose,
+          });
+        } catch (err: unknown) {
+          deps.logger?.error(
+            {
+              event: 'email_otp_dispatch_failed',
+              challengeId,
+              phone: e164Phone,
+              provider: gateway.providerName,
+              errName: err instanceof Error ? err.name : 'UnknownError',
+              errMessage: err instanceof Error ? err.message.slice(0, 200) : 'UnknownError',
+            },
+            'email_otp_dispatch_failed',
+          );
+          throw new AppError('SERVICE_UNAVAILABLE', 'Unable to send verification code right now');
+        }
+      } else {
+        try {
+          await deps.smsGateway.sendOtp({
+            toE164: e164Phone,
+            code,
+            expiresInMinutes,
+          });
+        } catch (err: unknown) {
+          deps.logger?.error(
+            {
+              event: 'sms_otp_dispatch_failed',
+              challengeId,
+              phone: e164Phone,
+              provider: deps.smsGateway.providerName,
+              errName: err instanceof Error ? err.name : 'UnknownError',
+              errMessage: err instanceof Error ? err.message : 'UnknownError',
+            },
+            'sms_otp_dispatch_failed',
+          );
+          throw new AppError('SERVICE_UNAVAILABLE', 'Unable to send verification code right now');
+        }
       }
 
       deps.logger?.info(
@@ -173,6 +365,8 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
           event: 'otp_challenge_created',
           challengeId,
           phone: e164Phone,
+          channel: selectedChannel,
+          purpose,
           expiresAt: expiresAt.toISOString(),
         },
         'otp_challenge_created',
@@ -182,6 +376,9 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
         challengeId,
         expiresAt: expiresAt.toISOString(),
         resendAfterSec: resendCooldownSec,
+        channel: selectedChannel,
+        destinationHint:
+          selectedChannel === 'EMAIL' && targetEmail !== null ? maskEmail(targetEmail) : e164Phone,
       };
     },
   };

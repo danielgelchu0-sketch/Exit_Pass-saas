@@ -1,6 +1,9 @@
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
 export type SmsProvider = 'mock' | 'smsethiopia';
+export type EmailProvider = 'mock' | 'smtp';
+export type SignupOtpChannel = 'email' | 'sms';
+export type RecoveryOtpChannel = 'email' | 'sms' | 'auto';
 export type OfflinePackStorageMode = 'local' | 's3';
 
 const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
@@ -12,6 +15,7 @@ export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
 export const DEFAULT_SMSETHIOPIA_BASE_URL = 'https://smsethiopia.com';
 export const DEFAULT_SMS_TIMEOUT_MS = 8000;
+export const DEFAULT_SMTP_PORT = 587;
 export const DEFAULT_CHAPA_BASE_URL = 'https://api.chapa.co/v1';
 export const DEFAULT_CHAPA_TIMEOUT_MS = 8000;
 
@@ -30,6 +34,15 @@ export interface ApiConfig {
   readonly smsEthiopiaBaseUrl: string;
   readonly smsEthiopiaApiKey: string | undefined;
   readonly smsTimeoutMs: number;
+  readonly emailProvider: EmailProvider;
+  readonly smtpHost: string | undefined;
+  readonly smtpPort: number;
+  readonly smtpUser: string | undefined;
+  readonly smtpPass: string | undefined;
+  readonly smtpFrom: string | undefined;
+  readonly smtpSecure: boolean;
+  readonly authSignupOtpChannel: SignupOtpChannel;
+  readonly authRecoveryOtpChannel: RecoveryOtpChannel;
   readonly jwtSecret: string;
   readonly accessTokenTtlSec: number;
   readonly refreshTokenTtlSec: number;
@@ -171,6 +184,54 @@ function parseSmsProvider(raw: string | undefined): SmsProvider {
   return value;
 }
 
+function parseEmailProvider(raw: string | undefined): EmailProvider {
+  const value = raw?.trim().toLowerCase() || 'mock';
+  if (value !== 'mock' && value !== 'smtp') {
+    throw new Error(
+      `Unsupported EMAIL_PROVIDER "${raw}": supported providers are "mock" and "smtp"`,
+    );
+  }
+  return value;
+}
+
+function parseSignupOtpChannel(raw: string | undefined): SignupOtpChannel {
+  const value = raw?.trim().toLowerCase() || 'email';
+  if (value !== 'email' && value !== 'sms') {
+    throw new Error(
+      `Unsupported AUTH_SIGNUP_OTP_CHANNEL "${raw}": supported channels are "email" and "sms"`,
+    );
+  }
+  return value;
+}
+
+function parseRecoveryOtpChannel(raw: string | undefined): RecoveryOtpChannel {
+  const value = raw?.trim().toLowerCase() || 'email';
+  if (value !== 'email' && value !== 'sms' && value !== 'auto') {
+    throw new Error(
+      `Unsupported AUTH_RECOVERY_OTP_CHANNEL "${raw}": supported channels are "email", "sms", and "auto"`,
+    );
+  }
+  return value;
+}
+
+function parseOptionalBoolean(
+  raw: string | undefined,
+  defaultValue: boolean,
+  varName: string,
+): boolean {
+  const trimmed = raw?.trim().toLowerCase();
+  if (trimmed === undefined || trimmed.length === 0) {
+    return defaultValue;
+  }
+  if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') {
+    return true;
+  }
+  if (trimmed === 'false' || trimmed === '0' || trimmed === 'no') {
+    return false;
+  }
+  throw new Error(`Invalid boolean for ${varName}: "${raw}"`);
+}
+
 function parseSmsEthiopiaBaseUrl(raw: string | undefined): string {
   return parseOptionalHttpUrl(raw, 'SMSETHIOPIA_BASE_URL') ?? DEFAULT_SMSETHIOPIA_BASE_URL;
 }
@@ -254,6 +315,28 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     throw new Error('SMSETHIOPIA_API_KEY is required when SMS_PROVIDER=smsethiopia');
   }
 
+  const emailProvider = parseEmailProvider(env['EMAIL_PROVIDER']);
+  const smtpHost = parseOptionalSecret(env['SMTP_HOST']);
+  const smtpPort = parsePositiveInt(env['SMTP_PORT'], DEFAULT_SMTP_PORT, 'SMTP_PORT', 1, 65535);
+  const smtpUser = parseOptionalSecret(env['SMTP_USER']);
+  const smtpPass = parseOptionalSecret(env['SMTP_PASS']);
+  const smtpFrom = parseOptionalSecret(env['SMTP_FROM']);
+  const smtpSecure = parseOptionalBoolean(env['SMTP_SECURE'], smtpPort === 465, 'SMTP_SECURE');
+  if (
+    emailProvider === 'smtp' &&
+    (smtpHost === undefined ||
+      smtpUser === undefined ||
+      smtpPass === undefined ||
+      smtpFrom === undefined)
+  ) {
+    throw new Error(
+      'SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM are required when EMAIL_PROVIDER=smtp',
+    );
+  }
+
+  const authSignupOtpChannel = parseSignupOtpChannel(env['AUTH_SIGNUP_OTP_CHANNEL']);
+  const authRecoveryOtpChannel = parseRecoveryOtpChannel(env['AUTH_RECOVERY_OTP_CHANNEL']);
+
   return {
     databaseUrl: parseDatabaseUrl(env['DATABASE_URL']),
     port: parsePort(env['API_PORT']),
@@ -275,6 +358,15 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       1000,
       30_000,
     ),
+    emailProvider,
+    smtpHost,
+    smtpPort,
+    smtpUser,
+    smtpPass,
+    smtpFrom,
+    smtpSecure,
+    authSignupOtpChannel,
+    authRecoveryOtpChannel,
     jwtSecret: parseJwtSecret(env['JWT_SECRET'], nodeEnv),
     accessTokenTtlSec: parsePositiveInt(
       env['ACCESS_TOKEN_TTL_SEC'],

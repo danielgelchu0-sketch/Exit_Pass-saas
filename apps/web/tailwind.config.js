@@ -13,6 +13,8 @@ export default {
         primary: 'var(--ep-color-primary)',
         'primary-hover': 'var(--ep-color-primary-hover)',
         'on-primary': 'var(--ep-color-on-primary)',
+        brand: 'var(--ep-color-brand)',
+        'on-brand': 'var(--ep-color-on-brand)',
         accent: 'var(--ep-color-accent)',
         success: 'var(--ep-color-success)',
         warning: 'var(--ep-color-warning)',

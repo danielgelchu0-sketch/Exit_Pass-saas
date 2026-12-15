@@ -7,7 +7,7 @@ import {
   MessageCircle,
   RefreshCw,
 } from 'lucide-react';
-import { formatEtb } from '@exit-pass/shared';
+import { formatEtb, normalizeEthiopianPhone } from '@exit-pass/shared';
 import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
@@ -43,6 +43,8 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [authPhone, setAuthPhone] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
+  const [authPhoneError, setAuthPhoneError] = useState<string | null>(null);
+  const [authPasswordError, setAuthPasswordError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -157,14 +159,39 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
     }
   };
 
+  const validateCheckoutPhone = (raw: string): string | null => {
+    if (raw.trim().length === 0) return 'Enter your Ethiopian mobile number.';
+    if (normalizeEthiopianPhone(raw) === null) {
+      return 'Enter a valid Ethiopian mobile number (09... or 07...).';
+    }
+    return null;
+  };
+
+  const validateCheckoutPassword = (raw: string): string | null => {
+    if (raw.length === 0) return 'Enter your password.';
+    return null;
+  };
+
   const handleCheckoutLogin = async (event: React.FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (authSubmitting) return;
+
+    const pErr = validateCheckoutPhone(authPhone);
+    const pwErr = validateCheckoutPassword(authPassword);
+    if (pErr !== null || pwErr !== null) {
+      setAuthPhoneError(pErr);
+      setAuthPasswordError(pwErr);
+      return;
+    }
+
+    const canonicalPhone = normalizeEthiopianPhone(authPhone);
+    if (canonicalPhone === null) return;
+
     setAuthSubmitting(true);
     setAuthError(null);
     try {
       const result = await props.apiClient.loginWithPassword({
-        phone: authPhone,
+        phone: canonicalPhone,
         password: authPassword,
         deviceFingerprint: getOrCreateDeviceFingerprint(),
         platformLabel: getPlatformLabel(),
@@ -172,7 +199,9 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
       });
       props.onCheckoutAuthenticated?.(result.accessToken, result.user.disciplineId);
     } catch (err: unknown) {
-      if (err instanceof ClientRequestError) {
+      if (err instanceof ClientRequestError && (err.status === 401 || err.status === 403)) {
+        setAuthError('Phone number or password is incorrect.');
+      } else if (err instanceof ClientRequestError && err.status === 429) {
         setAuthError(err.userMessage);
       } else {
         setAuthError('Connection is slow. Please try again.');
@@ -183,16 +212,19 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   };
 
   if (!props.isAuthenticated) {
+    const canSubmitCheckoutAuth =
+      validateCheckoutPhone(authPhone) === null && validateCheckoutPassword(authPassword) === null;
+
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="mx-auto w-full max-w-[480px] space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Get Season Pass</h1>
+            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Unlock Full Access</h1>
             <p className="mt-1 text-[1rem] text-muted">
-              Sign in with your Exit_Pass phone number and password to pay for your pass.
+              Sign in with your Exit_Pass phone number and password to pay and unlock.
             </p>
           </div>
-          <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+          <button type="button" onClick={props.onBackHome} className="ep-btn-secondary">
             <ArrowLeft
               className="h-5 w-5 shrink-0 text-primary"
               strokeWidth={1.75}
@@ -202,16 +234,17 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
           </button>
         </div>
 
-        <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
-          <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4">
+        <section className="ep-card">
+          <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4" noValidate>
             <p className="text-[0.875rem] text-muted">
-              Paying here unlocks the Season Pass on your phone without signing out your app device.
+              Paying here unlocks Full Access on your phone without signing out your app. Fields
+              marked <span className="font-semibold text-danger">*</span> are required.
             </p>
 
             {authError !== null && (
               <div
                 role="alert"
-                className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+                className="rounded-lg border border-danger bg-[var(--ep-color-danger-bg)] p-4 text-[0.9375rem] text-danger"
               >
                 {authError}
               </div>
@@ -220,45 +253,94 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             <div>
               <label
                 htmlFor="checkout-phone"
-                className="block text-[0.875rem] font-medium text-text"
+                className="block text-[0.9375rem] font-semibold text-text"
               >
-                Phone Number
+                Ethiopian Mobile Number <span className="text-danger">*</span>
               </label>
               <input
                 id="checkout-phone"
                 type="tel"
+                inputMode="tel"
+                autoComplete="tel"
                 required
+                aria-invalid={authPhoneError !== null}
+                aria-describedby={authPhoneError !== null ? 'checkout-phone-error' : undefined}
                 value={authPhone}
-                onChange={(e) => setAuthPhone(e.target.value)}
-                placeholder="0911234567"
-                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                onChange={(e) => {
+                  setAuthPhone(e.target.value);
+                  if (authPhoneError !== null) {
+                    setAuthPhoneError(validateCheckoutPhone(e.target.value));
+                  }
+                }}
+                onBlur={() => setAuthPhoneError(validateCheckoutPhone(authPhone))}
+                placeholder="0911234567 or 0711234567"
+                disabled={authSubmitting}
+                className={`ep-input mt-2 ${authPhoneError !== null ? 'ep-input-error' : ''}`}
               />
+              {authPhoneError !== null && (
+                <p
+                  id="checkout-phone-error"
+                  className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                >
+                  {authPhoneError}
+                </p>
+              )}
             </div>
 
             <div>
               <label
                 htmlFor="checkout-password"
-                className="block text-[0.875rem] font-medium text-text"
+                className="block text-[0.9375rem] font-semibold text-text"
               >
-                Password
+                Password <span className="text-danger">*</span>
               </label>
               <input
                 id="checkout-password"
                 type="password"
+                autoComplete="current-password"
                 required
+                aria-invalid={authPasswordError !== null}
+                aria-describedby={
+                  authPasswordError !== null ? 'checkout-password-error' : undefined
+                }
                 value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                onChange={(e) => {
+                  setAuthPassword(e.target.value);
+                  if (authPasswordError !== null) {
+                    setAuthPasswordError(validateCheckoutPassword(e.target.value));
+                  }
+                }}
+                onBlur={() => setAuthPasswordError(validateCheckoutPassword(authPassword))}
+                disabled={authSubmitting}
+                className={`ep-input mt-2 ${authPasswordError !== null ? 'ep-input-error' : ''}`}
               />
+              {authPasswordError !== null && (
+                <p
+                  id="checkout-password-error"
+                  className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                >
+                  {authPasswordError}
+                </p>
+              )}
             </div>
 
-            <button
-              type="submit"
-              disabled={authSubmitting}
-              className="ep-btn-primary w-full text-[1rem]"
-            >
-              {authSubmitting ? 'Signing in...' : 'Continue to Payment'}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="submit"
+                disabled={authSubmitting || !canSubmitCheckoutAuth}
+                className="ep-btn-primary w-full"
+              >
+                {authSubmitting && (
+                  <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} aria-hidden="true" />
+                )}
+                <span>{authSubmitting ? 'Signing in...' : 'Continue to Payment'}</span>
+              </button>
+              {!authSubmitting && !canSubmitCheckoutAuth && (
+                <p className="text-[0.875rem] text-muted">
+                  Enter your mobile number and password to continue.
+                </p>
+              )}
+            </div>
           </form>
         </section>
       </div>
@@ -269,7 +351,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Get Season Pass</h1>
+          <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Unlock Full Access</h1>
           <p className="mt-1 text-[1rem] text-muted">
             Unlock all exams, Practice Mode, and offline study.
           </p>
@@ -290,7 +372,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
           role="status"
           className="rounded-lg border border-success bg-[var(--ep-color-success-bg)] p-4 text-[0.875rem] text-text"
         >
-          <p className="font-semibold text-success">Your Season Pass is already active.</p>
+          <p className="font-semibold text-success">Your Full Access is already active.</p>
           <p className="mt-1 text-muted">
             All exams and Practice Mode are unlocked on your account.
           </p>
@@ -304,7 +386,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
         >
           <div>
             <h2 className="text-[1rem] font-semibold text-text">
-              You have a payment waiting for confirmation
+              Your payment is waiting to finish
             </h2>
             <p className="mt-0.5 text-[0.875rem] text-muted">
               {pendingOrder.productName} — {formatEtb(pendingOrder.totalAmountMinor)}
@@ -353,8 +435,8 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
 
       {!loading && loadError === null && selectedProduct === null && (
         <div className="rounded-lg border border-border bg-surface p-5 text-[1rem] text-muted">
-          No Season Pass is available for checkout right now. Please message @{telegramHandle} on
-          Telegram for help.
+          Full Access payment is not ready right now. Please message @{telegramHandle} on Telegram
+          for help.
         </div>
       )}
 
@@ -366,119 +448,6 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               <div className="grid gap-2 sm:grid-cols-2">
                 {products.map((product) => {
                   const isSelected = product.id === selectedProduct.id;
-                  const handleCheckoutLogin = async (
-                    event: React.FormEvent<HTMLFormElement>,
-                  ): Promise<void> => {
-                    event.preventDefault();
-                    if (authSubmitting) return;
-                    setAuthSubmitting(true);
-                    setAuthError(null);
-                    try {
-                      const result = await props.apiClient.loginWithPassword({
-                        phone: authPhone,
-                        password: authPassword,
-                        deviceFingerprint: getOrCreateDeviceFingerprint(),
-                        platformLabel: getPlatformLabel(),
-                        checkoutOnly: true,
-                      });
-                      props.onCheckoutAuthenticated?.(result.accessToken, result.user.disciplineId);
-                    } catch (err: unknown) {
-                      if (err instanceof ClientRequestError) {
-                        setAuthError(err.userMessage);
-                      } else {
-                        setAuthError('Connection is slow. Please try again.');
-                      }
-                    } finally {
-                      setAuthSubmitting(false);
-                    }
-                  };
-
-                  if (!props.isAuthenticated) {
-                    return (
-                      <div className="space-y-6">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
-                              Get Season Pass
-                            </h1>
-                            <p className="mt-1 text-[1rem] text-muted">
-                              Sign in with your Exit_Pass phone number and password to pay for your
-                              pass.
-                            </p>
-                          </div>
-                          <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
-                            <ArrowLeft
-                              className="h-5 w-5 shrink-0 text-primary"
-                              strokeWidth={1.75}
-                              aria-hidden="true"
-                            />
-                            <span>Back</span>
-                          </button>
-                        </div>
-
-                        <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
-                          <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4">
-                            <p className="text-[0.875rem] text-muted">
-                              Paying here unlocks the Season Pass on your phone without signing out
-                              your app device.
-                            </p>
-
-                            {authError !== null && (
-                              <div
-                                role="alert"
-                                className="rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
-                              >
-                                {authError}
-                              </div>
-                            )}
-
-                            <div>
-                              <label
-                                htmlFor="checkout-phone"
-                                className="block text-[0.875rem] font-medium text-text"
-                              >
-                                Phone Number
-                              </label>
-                              <input
-                                id="checkout-phone"
-                                type="tel"
-                                required
-                                value={authPhone}
-                                onChange={(e) => setAuthPhone(e.target.value)}
-                                placeholder="0911234567"
-                                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
-                              />
-                            </div>
-
-                            <div>
-                              <label
-                                htmlFor="checkout-password"
-                                className="block text-[0.875rem] font-medium text-text"
-                              >
-                                Password
-                              </label>
-                              <input
-                                id="checkout-password"
-                                type="password"
-                                required
-                                value={authPassword}
-                                onChange={(e) => setAuthPassword(e.target.value)}
-                                className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
-                              />
-                            </div>
-
-                            <button
-                              type="submit"
-                              disabled={authSubmitting}
-                              className="ep-btn-primary w-full text-[1rem]"
-                            >
-                              {authSubmitting ? 'Signing in...' : 'Continue to Payment'}
-                            </button>
-                          </form>
-                        </section>
-                      </div>
-                    );
-                  }
 
                   return (
                     <button
@@ -545,9 +514,14 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             </li>
           </ul>
 
-          <p className="mt-4 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem] text-muted">
-            Pay safely with Telebirr, CBE Birr, or bank card via Chapa.
-          </p>
+          <div className="mt-4 rounded-md border border-border bg-surface-alt p-3.5 text-[0.875rem] text-text">
+            <p className="font-semibold">How to pay in 3 easy steps:</p>
+            <ol className="mt-1.5 space-y-1 text-muted">
+              <li>1. Tap Pay below to open Chapa payment.</li>
+              <li>2. Choose Telebirr, CBE Birr, or bank card and pay.</li>
+              <li>3. Come back automatically — Full Access opens right away.</li>
+            </ol>
+          </div>
 
           {submitError !== null && (
             <div

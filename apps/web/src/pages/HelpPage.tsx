@@ -1,5 +1,6 @@
 import { ArrowLeft, CheckCircle2, MessageCircle } from 'lucide-react';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+import { useIsDesktopLayout } from '../lib/viewport.ts';
 
 export interface HelpPageProps {
   readonly isAuthenticated: boolean;
@@ -41,7 +42,7 @@ const FAQ_ITEMS = [
   {
     question: 'How does offline study work?',
     answer:
-      'With an active Season Pass, save your department pack on Wi-Fi to take exams and practice offline. Completed work syncs once you reconnect.',
+      'With Full Access, save your department exams on Wi-Fi to study without internet. Your results save and upload when you connect again.',
   },
   {
     question: 'What if my payment takes longer than 1–2 minutes?',
@@ -54,16 +55,19 @@ const FAQ_ITEMS = [
 export function HelpPage(props: HelpPageProps): React.JSX.Element {
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const isDesktop = useIsDesktopLayout();
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      className={`mx-auto w-full space-y-6 ${isDesktop ? 'max-w-3xl' : 'max-w-full sm:max-w-[480px]'}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">How to Use &amp; FAQ</h1>
           <p className="mt-1 text-[1rem] text-muted">Quick answers for using Exit_Pass.</p>
         </div>
 
-        <button type="button" onClick={props.onBack} className="ep-btn-nav">
+        <button type="button" onClick={props.onBack} className="ep-btn-secondary">
           <ArrowLeft
             className="h-5 w-5 shrink-0 text-primary"
             strokeWidth={1.75}
@@ -73,10 +77,7 @@ export function HelpPage(props: HelpPageProps): React.JSX.Element {
         </button>
       </div>
 
-      <section
-        aria-labelledby="quick-guide-heading"
-        className="rounded-lg border border-border bg-surface p-4 sm:p-6"
-      >
+      <section aria-labelledby="quick-guide-heading" className="ep-card">
         <h2 id="quick-guide-heading" className="text-[1.25rem] font-semibold leading-[1.35]">
           4 Steps to Get Started
         </h2>
@@ -143,9 +144,9 @@ export function HelpPage(props: HelpPageProps): React.JSX.Element {
             <button
               type="button"
               onClick={props.onOpenDeleteAccount}
-              className="ep-btn-nav text-danger"
+              className="ep-btn-secondary text-danger"
             >
-              Delete Account &amp; Data Rights
+              Delete Account &amp; My Data
             </button>
           )}
         </div>

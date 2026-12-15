@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
+import { isSingleOperatorAdminRole } from './auth-guard.ts';
 import type { PasswordLoginRepository } from './auth-repository.ts';
 import { hashRequestIp } from './otp-service.ts';
 import type { VerifyOtpResult } from './otp-verify-service.ts';
@@ -169,10 +170,11 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
         };
       }
 
+      const isAdminOperator = isSingleOperatorAdminRole(identity.user.role);
       const isBoundToThisDevice = identity.activeDevices.some(
         (device) => device.deviceFingerprint === deviceFingerprint,
       );
-      if (!isBoundToThisDevice) {
+      if (!isAdminOperator && !isBoundToThisDevice) {
         deps.logger?.warn(
           {
             event: 'password_login_unregistered_device',
@@ -183,7 +185,7 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
         );
         throw new AppError(
           'FORBIDDEN',
-          'This account is registered to another phone. Only 1 device is allowed per account. Use Forgot Password / Switch Device with an SMS code to move your account here.',
+          'This account is registered to another phone. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
           { reason: 'DEVICE_NOT_BOUND' },
         );
       }

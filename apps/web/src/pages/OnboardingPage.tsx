@@ -8,6 +8,7 @@ import {
   type LearnerUser,
 } from '../lib/api-client.ts';
 import { searchAndRankDisciplines } from '../lib/discipline-search.ts';
+import { useIsDesktopLayout } from '../lib/viewport.ts';
 
 export interface OnboardingPageProps {
   readonly apiClient: ExitPassApiClient;
@@ -59,6 +60,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
   );
 
   const selectedDiscipline = disciplines.find((d) => d.id === disciplineId);
+  const isDesktop = useIsDesktopLayout();
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -84,8 +86,28 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
   }
 
   return (
-    <div className="mx-auto max-w-xl space-y-6">
-      <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
+    <div
+      className={`mx-auto w-full space-y-6 ${isDesktop ? 'max-w-2xl' : 'max-w-full sm:max-w-[480px]'}`}
+    >
+      {!props.isFirstSetup && (
+        <section aria-labelledby="profile-summary-heading" className="ep-card space-y-3">
+          <h2 id="profile-summary-heading" className="text-[1.125rem] font-semibold text-text">
+            Your Account
+          </h2>
+          <dl className="grid gap-3 sm:grid-cols-2 text-[0.9375rem]">
+            <div>
+              <dt className="text-[0.875rem] text-muted">Mobile Number</dt>
+              <dd className="font-semibold text-text">{props.user.phone}</dd>
+            </div>
+            <div>
+              <dt className="text-[0.875rem] text-muted">Recovery Email</dt>
+              <dd className="font-semibold text-text">{props.user.email ?? 'Not linked yet'}</dd>
+            </div>
+          </dl>
+        </section>
+      )}
+
+      <section className="ep-card">
         <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
           {props.isFirstSetup ? 'Choose your department' : 'Change department'}
         </h1>
@@ -108,7 +130,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
                 ? 'Admin account: you can preview any department anytime.'
                 : isSwitchLocked
                   ? 'Your department is locked because you already used your 1 department change. Message @Exit_pass on Telegram if you transferred departments.'
-                  : 'For fairness, you can fix typos free within 24 hours before taking an exam, plus 1 department change later.'}
+                  : 'You can fix a wrong department choice for free in the first 24 hours before you start an exam. After that, you can change once.'}
             </span>
           </div>
         )}
@@ -170,14 +192,14 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   disabled={saving}
                   placeholder="Type department name (e.g. Accounting, Law, Nursing, Civil)"
-                  className="min-h-[48px] w-full rounded-md border border-border bg-surface pl-10 pr-11 text-[1rem] text-text placeholder:text-muted focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
+                  className="ep-input pl-10 pr-12"
                 />
                 {searchQuery.trim().length > 0 && (
                   <button
                     type="button"
                     aria-label="Clear search"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-md text-muted hover:text-text"
+                    className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     <X className="h-5 w-5" aria-hidden="true" />
                   </button>
@@ -266,7 +288,7 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
                   type="button"
                   disabled={saving}
                   onClick={props.onCancel}
-                  className="ep-btn-nav px-5 text-[1rem]"
+                  className="ep-btn-secondary px-5 text-[1rem]"
                 >
                   Cancel
                 </button>

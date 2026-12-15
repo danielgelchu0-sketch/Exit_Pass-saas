@@ -60,7 +60,7 @@ test('getCheckoutStatusViewModel maps order states to plain-English copy without
     }),
   );
   assert.equal(active.phase, 'active');
-  assert.equal(active.headline, 'Pass Active');
+  assert.equal(active.headline, 'Full Access Active');
   assert.equal(active.shouldPoll, false);
   assert.ok(active.description.includes('unlocked'));
 
@@ -73,14 +73,14 @@ test('getCheckoutStatusViewModel maps order states to plain-English copy without
     }),
   );
   assert.equal(expiredPass.phase, 'expired');
-  assert.equal(expiredPass.headline, 'Pass Ended');
+  assert.equal(expiredPass.headline, 'Full Access Ended');
   assert.equal(expiredPass.shouldPoll, false);
 
   const failed = getCheckoutStatusViewModel(
     buildOrder({ status: 'FAILED', paymentStatus: 'FAILED' }),
   );
   assert.equal(failed.phase, 'failed');
-  assert.equal(failed.headline, 'Payment Not Completed');
+  assert.equal(failed.headline, 'Payment Not Finished');
   assert.equal(failed.shouldPoll, false);
 
   const disputed = getCheckoutStatusViewModel(

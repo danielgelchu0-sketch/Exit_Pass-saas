@@ -158,7 +158,7 @@ export function evaluateOfflineAccess(input: EvaluateOfflineAccessInput): Offlin
     return {
       allowed: false,
       lockReason: 'entitlement_expired',
-      userMessage: 'Your Season Pass has ended. Connect to the internet to renew your pass.',
+      userMessage: 'Your Full Access has ended. Connect to the internet to renew it.',
       effectiveNowMs,
       nextClockState,
     };

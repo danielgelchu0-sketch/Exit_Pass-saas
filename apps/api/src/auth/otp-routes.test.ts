@@ -11,9 +11,11 @@ import type {
 } from './auth-repository.ts';
 import type {
   CreateOtpChallengeInput,
+  OtpAccountLookupRepository,
   OtpChallengeRecord,
   OtpChallengeRepository,
 } from './otp-repository.ts';
+import { createMockEmailGateway, type SendOtpEmailInput } from './email-gateway.ts';
 import { createOtpChallengeService } from './otp-service.ts';
 import { createOtpVerifyService } from './otp-verify-service.ts';
 import { createMockSmsGateway } from './sms-gateway.ts';
@@ -170,6 +172,7 @@ test('POST /v1/auth/otp/request returns 202 and enforces 60s cooldown with Retry
       url: '/v1/auth/otp/request',
       payload: {
         phone: '0911234567',
+        email: 'student1@gmail.com',
         consentAccepted: true,
       },
     });
@@ -185,6 +188,7 @@ test('POST /v1/auth/otp/request returns 202 and enforces 60s cooldown with Retry
       url: '/v1/auth/otp/request',
       payload: {
         phone: '+251911234567',
+        email: 'student1@gmail.com',
         consentAccepted: true,
       },
     });
@@ -233,7 +237,7 @@ test('POST /v1/auth/otp/verify issues 15m access JWT + refresh token and enforce
     const reqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234567', consentAccepted: true },
+      payload: { phone: '0911234567', email: 'student1@gmail.com', consentAccepted: true },
     });
     assert.equal(reqRes.statusCode, 202);
     const { challengeId } = reqRes.json<{ challengeId: string }>();
@@ -299,7 +303,7 @@ test('POST /v1/auth/otp/verify returns 423 on 6th attempt and rejects malformed 
     const reqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234568', consentAccepted: true },
+      payload: { phone: '0911234568', email: 'student2@gmail.com', consentAccepted: true },
     });
     const { challengeId } = reqRes.json<{ challengeId: string }>();
 
@@ -342,6 +346,116 @@ test('POST /v1/auth/otp/verify returns 423 on 6th attempt and rejects malformed 
       },
     });
     assert.equal(postLockRes.statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /v1/auth/otp/request & verify route hybrid email signup and registered-email-only recovery', async () => {
+  const { otpRepo, authRepo } = createTestRepos();
+  const emailsSent: SendOtpEmailInput[] = [];
+  const config = loadApiConfig({
+    DATABASE_URL: 'postgresql://exitpass:dev@localhost:5432/exitpass',
+    NODE_ENV: 'test',
+  });
+  const tokenService = createTokenService({ jwtSecret: config.jwtSecret });
+  const now = new Date('2026-12-15T10:00:00.000Z');
+
+  const registeredByPhone = new Map<string, { userId: string; email: string | null }>([
+    ['+251911001122', { userId: 'u-existing', email: 'registered@gmail.com' }],
+  ]);
+
+  const accountLookup: OtpAccountLookupRepository = {
+    async findByPhone(e164Phone: string) {
+      const hit = registeredByPhone.get(e164Phone);
+      if (hit === undefined) return null;
+      return {
+        userId: hit.userId,
+        status: 'ACTIVE',
+        email: hit.email,
+        emailVerifiedAt: now,
+      };
+    },
+    async isEmailRegisteredToOtherPhone(email: string, e164Phone: string) {
+      for (const [phone, hit] of registeredByPhone.entries()) {
+        if (phone !== e164Phone && hit.email === email) return true;
+      }
+      return false;
+    },
+  };
+
+  const otpService = createOtpChallengeService({
+    repository: otpRepo,
+    smsGateway: createMockSmsGateway(),
+    emailGateway: createMockEmailGateway({ onSend: (msg) => emailsSent.push(msg) }),
+    accountLookup,
+    authSignupOtpChannel: 'email',
+    authRecoveryOtpChannel: 'email',
+    otpHashPepper: config.otpHashPepper,
+    generateCode: () => '123456',
+  });
+  const otpVerifyService = createOtpVerifyService({
+    otpRepository: otpRepo,
+    authSessionRepository: authRepo,
+    tokenService,
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    otpService,
+    otpVerifyService,
+  });
+
+  try {
+    const signupReq = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: {
+        phone: '0922334455',
+        email: 'newlearner@gmail.com',
+        purpose: 'signup',
+        consentAccepted: true,
+      },
+    });
+    assert.equal(signupReq.statusCode, 202);
+    const reqJson = signupReq.json<{
+      challengeId: string;
+      channel: string;
+      destinationHint: string;
+    }>();
+    assert.equal(reqJson.channel, 'EMAIL');
+    assert.equal(reqJson.destinationHint, 'ne***@gmail.com');
+    assert.equal(emailsSent[0]?.toEmail, 'newlearner@gmail.com');
+
+    const verifyRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        challengeId: reqJson.challengeId,
+        code: '123456',
+        deviceFingerprint: 'dev-email-1',
+        platformLabel: 'Android Chrome',
+      },
+    });
+    assert.equal(verifyRes.statusCode, 200);
+
+    const recoverReq = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: {
+        phone: '0911001122',
+        email: 'attacker@evil.example',
+        purpose: 'recover',
+        consentAccepted: true,
+      },
+    });
+    assert.equal(recoverReq.statusCode, 202);
+    const recoverJson = recoverReq.json<{ channel: string; destinationHint: string }>();
+    assert.equal(recoverJson.channel, 'EMAIL');
+    assert.equal(recoverJson.destinationHint, 're***@gmail.com');
+    assert.equal(emailsSent[1]?.toEmail, 'registered@gmail.com');
   } finally {
     await app.close();
   }

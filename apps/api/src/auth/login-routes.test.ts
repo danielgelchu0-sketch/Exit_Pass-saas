@@ -123,3 +123,107 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
     await app.close();
   }
 });
+
+test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device lock', async () => {
+  const config = loadApiConfig({
+    DATABASE_URL: 'postgresql://exitpass:dev@localhost:5432/exitpass',
+    NODE_ENV: 'test',
+  });
+  const storedHash = await hashPassword('Admin@2026!!');
+  const tokenService = createTokenService({ jwtSecret: config.jwtSecret });
+
+  const loginService = createPasswordLoginService({
+    repository: {
+      async findPasswordLoginIdentity(phone: string) {
+        if (phone === '+251911000001') {
+          return {
+            user: {
+              id: 'admin-1',
+              role: 'SUPER_ADMIN',
+              status: 'ACTIVE',
+              displayName: 'Founder',
+              disciplineId: null,
+              institutionId: null,
+              freeMocksUsed: 0,
+              dataSaverPref: false,
+              phone: '+251911000001',
+            },
+            passwordHash: storedHash,
+            activeDevices: [{ id: 'dev-admin-1', deviceFingerprint: 'admin-fp-1' }],
+          };
+        }
+        if (phone === '+251911000002') {
+          return {
+            user: {
+              id: 'ops-1',
+              role: 'OPS_ADMIN',
+              status: 'ACTIVE',
+              displayName: 'Ops',
+              disciplineId: null,
+              institutionId: null,
+              freeMocksUsed: 0,
+              dataSaverPref: false,
+              phone: '+251911000002',
+            },
+            passwordHash: storedHash,
+            activeDevices: [{ id: 'dev-ops-1', deviceFingerprint: 'ops-fp-1' }],
+          };
+        }
+        return null;
+      },
+      async createSessionForBoundDevice(input) {
+        return {
+          user: {
+            id: input.userId,
+            role: input.userId === 'admin-1' ? 'SUPER_ADMIN' : 'OPS_ADMIN',
+            status: 'ACTIVE',
+            displayName: input.userId === 'admin-1' ? 'Founder' : 'Ops',
+            disciplineId: null,
+            institutionId: null,
+            freeMocksUsed: 0,
+            dataSaverPref: false,
+            phone: input.e164Phone,
+          },
+          deviceId: `dev-${input.deviceFingerprint}`,
+          sessionId: 'sess-new',
+        };
+      },
+    },
+    tokenService,
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    loginService,
+  });
+
+  try {
+    const superAdminRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: {
+        phone: '0911000001',
+        password: 'Admin@2026!!',
+        deviceFingerprint: 'tunnel-fp-2',
+        platformLabel: 'Mobile Chrome',
+      },
+    });
+    assert.equal(superAdminRes.statusCode, 200);
+
+    const opsAdminRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/login',
+      payload: {
+        phone: '0911000002',
+        password: 'Admin@2026!!',
+        deviceFingerprint: 'laptop-fp-3',
+        platformLabel: 'Linux Chrome',
+      },
+    });
+    assert.equal(opsAdminRes.statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});

@@ -10,19 +10,43 @@
 
 @layer components {
   .ep-btn-primary {
-    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-primary px-5 text-[0.9375rem] font-semibold text-on-primary shadow-sm transition-all hover:bg-primary-hover active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-[0.9375rem] font-semibold text-on-primary transition-colors hover:bg-primary-hover active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary;
   }
 
   .ep-btn-secondary {
-    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border-2 border-primary bg-[var(--ep-color-success-bg)] px-4 text-[0.9375rem] font-semibold text-primary shadow-sm transition-all hover:bg-surface-alt active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+    @apply inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 py-2 text-[0.9375rem] font-semibold text-text transition-colors hover:border-primary hover:bg-surface-alt active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary;
   }
 
   .ep-btn-nav {
-    @apply inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-alt px-3.5 text-[0.875rem] font-semibold text-text shadow-sm transition-all hover:border-primary hover:bg-surface active:translate-y-px disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+    @apply ep-btn-secondary;
+  }
+
+  .ep-link {
+    @apply inline-flex min-h-[40px] items-center gap-1.5 text-[0.9375rem] font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary-hover disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary;
   }
 
   .ep-btn-chip {
-    @apply inline-flex min-h-[40px] items-center justify-center gap-1 rounded-md border border-primary bg-[var(--ep-color-success-bg)] px-3 text-[0.8125rem] font-semibold text-primary shadow-sm transition-all hover:bg-surface-alt active:translate-y-px focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+    @apply ep-btn-secondary min-h-[40px] px-3 py-1 text-[0.875rem];
+  }
+
+  .ep-tab {
+    @apply inline-flex min-h-[48px] items-center justify-center border-b-2 border-transparent px-3 py-2 text-[0.9375rem] font-medium text-muted transition-colors hover:text-text disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary;
+  }
+
+  .ep-tab-active {
+    @apply border-primary font-bold text-text;
+  }
+
+  .ep-input {
+    @apply min-h-[48px] w-full rounded-lg border border-border bg-surface px-3.5 py-2 text-[1rem] text-text placeholder:text-muted transition-colors focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .ep-input-error {
+    @apply border-danger focus:border-danger focus:ring-danger;
+  }
+
+  .ep-card {
+    @apply rounded-xl border border-border bg-surface p-5 sm:p-6;
   }
 }
 
@@ -32,6 +56,13 @@ html {
   line-height: var(--ep-leading-latin);
   background: var(--ep-color-bg);
   color: var(--ep-color-text);
+}
+
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: 1rem;
 }
 
 /* Amharic / Ethiopic script needs 1.75 line-height so diacritics are not clipped (NFR-010). */
@@ -73,4 +104,83 @@ html {
   overflow-x: auto;
   max-width: 100%;
   -webkit-overflow-scrolling: touch;
+}
+
+/* One-time logo draw-in (1.4s ordered outlines, then 0.5s fill fade-in, stop). */
+@keyframes ep-logo-draw {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ep-logo-fill-in {
+  0% {
+    fill-opacity: 0;
+  }
+  100% {
+    fill-opacity: 1;
+  }
+}
+
+.ep-logo-badge {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  fill-opacity: 0;
+  animation:
+    ep-logo-draw 0.7s ease-in-out 0s 1 forwards,
+    ep-logo-fill-in 0.5s ease-in-out 1.4s 1 forwards;
+}
+
+.ep-logo-book {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: ep-logo-draw 0.75s ease-in-out 0.65s 1 both;
+}
+
+@keyframes ep-wordmark-draw {
+  0% {
+    stroke-dashoffset: 220;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ep-wordmark-stroke-out {
+  0% {
+    stroke-opacity: 1;
+  }
+  100% {
+    stroke-opacity: 0;
+  }
+}
+
+.ep-wordmark-text {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  stroke-opacity: 1;
+  fill-opacity: 0;
+  animation:
+    ep-wordmark-draw 1.4s ease-in-out 0s 1 forwards,
+    ep-logo-fill-in 0.5s ease-in-out 1.4s 1 forwards,
+    ep-wordmark-stroke-out 0.5s ease-in-out 1.4s 1 forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ep-logo-badge,
+  .ep-logo-book {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    fill-opacity: 1 !important;
+  }
+
+  .ep-wordmark-text {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    stroke-opacity: 0 !important;
+    fill-opacity: 1 !important;
+  }
 }

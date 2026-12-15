@@ -63,6 +63,11 @@ enum UserStatus {
   ERASED
 }
 
+enum OtpChannel {
+  SMS
+  EMAIL
+}
+
 enum InstitutionType {
   PUBLIC
   PRIVATE
@@ -200,6 +205,8 @@ model User {
   role            UserRole   @default(LEARNER)
   status          UserStatus @default(ACTIVE)
   displayName     String?    @map("display_name") @db.VarChar(120)
+  email           String?    @unique @db.VarChar(254)
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
   disciplineId    String?    @map("discipline_id") @db.Uuid
   institutionId   String?    @map("institution_id") @db.Uuid
   freeMocksUsed   Int        @default(0) @map("free_mocks_used")
@@ -250,9 +257,12 @@ model PhoneIdentity {
 }
 
 model OtpChallenge {
-  id            String    @id @default(uuid()) @db.Uuid
-  e164Phone     String    @map("e164_phone") @db.VarChar(20)
-  codeHash      String    @map("code_hash") @db.VarChar(128)
+  id            String     @id @default(uuid()) @db.Uuid
+  e164Phone     String     @map("e164_phone") @db.VarChar(20)
+  channel       OtpChannel @default(SMS)
+  targetEmail   String?    @map("target_email") @db.VarChar(254)
+  purpose       String     @default("signup") @db.VarChar(20)
+  codeHash      String     @map("code_hash") @db.VarChar(128)
   attemptCount  Int       @default(0) @map("attempt_count")
   maxAttempts   Int       @default(5) @map("max_attempts")
   requestIpHash String    @map("request_ip_hash") @db.VarChar(128)

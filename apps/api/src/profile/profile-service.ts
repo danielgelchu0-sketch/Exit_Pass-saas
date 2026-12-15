@@ -1,6 +1,7 @@
 import type { Logger } from 'pino';
 import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
 import type { AuthenticatedUserView } from '../auth/auth-repository.ts';
+import { normalizeEmailAddress } from '../auth/otp-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
 import type {
   EraseUserAccountResult,
@@ -20,6 +21,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export interface UpdateProfileInput {
   readonly userId: string;
   readonly displayName?: string | null | undefined;
+  readonly email?: string | null | undefined;
   readonly disciplineId?: string | undefined;
   readonly institutionId?: string | undefined;
   readonly dataSaverPref?: boolean | undefined;
@@ -72,6 +74,7 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
     async updateProfile(input: UpdateProfileInput): Promise<UpdateProfileResult> {
       if (
         input.displayName === undefined &&
+        input.email === undefined &&
         input.disciplineId === undefined &&
         input.institutionId === undefined &&
         input.dataSaverPref === undefined
@@ -97,6 +100,19 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
             throw new AppError('VALIDATION_ERROR', 'displayName must be 1 to 120 characters');
           }
           normalizedDisplayName = trimmed;
+        }
+      }
+
+      let normalizedEmail: string | null | undefined;
+      if (input.email !== undefined) {
+        if (input.email === null || input.email.trim().length === 0) {
+          normalizedEmail = null;
+        } else {
+          const parsedEmail = normalizeEmailAddress(input.email);
+          if (parsedEmail === null) {
+            throw new AppError('VALIDATION_ERROR', 'Enter a valid email address.');
+          }
+          normalizedEmail = parsedEmail;
         }
       }
 
@@ -134,6 +150,7 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
 
       const updateData: UpdateLearnerProfileData = {
         ...(normalizedDisplayName !== undefined ? { displayName: normalizedDisplayName } : {}),
+        ...(normalizedEmail !== undefined ? { email: normalizedEmail } : {}),
         ...(normalizedDisciplineId !== undefined ? { disciplineId: normalizedDisciplineId } : {}),
         ...(normalizedInstitutionId !== undefined
           ? { institutionId: normalizedInstitutionId }

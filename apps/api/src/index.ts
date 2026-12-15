@@ -10,8 +10,12 @@ import { createAdminOrderService } from './admin/admin-order-service.ts';
 import { createPrismaQuestionRepository } from './content/question-repository.ts';
 import { createQuestionService } from './content/question-service.ts';
 import { createPrismaAuthSessionRepository } from './auth/auth-repository.ts';
+import { createMockEmailGateway, createSmtpEmailGateway } from './auth/email-gateway.ts';
 import { createPasswordLoginService } from './auth/login-service.ts';
-import { createPrismaOtpChallengeRepository } from './auth/otp-repository.ts';
+import {
+  createPrismaOtpAccountLookupRepository,
+  createPrismaOtpChallengeRepository,
+} from './auth/otp-repository.ts';
 import { createOtpChallengeService } from './auth/otp-service.ts';
 import { createOtpVerifyService } from './auth/otp-verify-service.ts';
 import { createAuthSessionService } from './auth/session-service.ts';
@@ -70,7 +74,20 @@ export async function startApiServer(): Promise<StartedApiServer> {
           logger,
         })
       : createMockSmsGateway({ logger });
+  const emailGateway =
+    config.emailProvider === 'smtp'
+      ? createSmtpEmailGateway({
+          host: config.smtpHost ?? '',
+          port: config.smtpPort,
+          secure: config.smtpSecure,
+          user: config.smtpUser ?? '',
+          pass: config.smtpPass ?? '',
+          from: config.smtpFrom ?? '',
+          logger,
+        })
+      : createMockEmailGateway({ logger });
   const otpRepository = createPrismaOtpChallengeRepository(prisma);
+  const otpAccountLookup = createPrismaOtpAccountLookupRepository(prisma);
   const authSessionRepository = createPrismaAuthSessionRepository(prisma);
   const tokenService = createTokenService({
     jwtSecret: config.jwtSecret,
@@ -80,6 +97,10 @@ export async function startApiServer(): Promise<StartedApiServer> {
   const otpService = createOtpChallengeService({
     repository: otpRepository,
     smsGateway,
+    emailGateway,
+    accountLookup: otpAccountLookup,
+    authSignupOtpChannel: config.authSignupOtpChannel,
+    authRecoveryOtpChannel: config.authRecoveryOtpChannel,
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,
     resendCooldownSec: config.otpCooldownSec,

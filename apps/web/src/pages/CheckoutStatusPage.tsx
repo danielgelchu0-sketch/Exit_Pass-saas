@@ -136,8 +136,8 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
         <section className="rounded-lg border border-border bg-surface p-5 sm:p-6">
           <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Payment Status</h1>
           <p className="mt-2 text-[1rem] text-muted">
-            We could not find a recent payment on this device yet. If you just paid, open your
-            latest receipt or start a Season Pass checkout.
+            We could not find a recent payment on this phone yet. If you just paid, open your latest
+            receipt or start a new payment.
           </p>
           <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
             <button
@@ -145,7 +145,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
               onClick={props.onRetryCheckout}
               className="ep-btn-primary text-[1rem]"
             >
-              Get Season Pass
+              Unlock Full Access
             </button>
             <a
               href={telegramUrl}
@@ -156,7 +156,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
               <MessageCircle className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Contact Support on Telegram (@{telegramHandle})</span>
             </a>
-            <button type="button" onClick={props.onBackHome} className="ep-btn-nav">
+            <button type="button" onClick={props.onBackHome} className="ep-btn-secondary">
               <ArrowLeft
                 className="h-5 w-5 shrink-0 text-primary"
                 strokeWidth={1.75}
@@ -214,7 +214,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
         {order !== null && (
           <dl className="mt-5 grid gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-border bg-surface p-3">
-              <dt className="text-[0.875rem] font-medium text-muted">Season Pass</dt>
+              <dt className="text-[0.875rem] font-medium text-muted">Plan</dt>
               <dd className="mt-1 text-[1rem] font-semibold text-text">{order.productName}</dd>
             </div>
             <div className="rounded-md border border-border bg-surface p-3">
@@ -294,7 +294,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
           <div className="mt-4 flex flex-col gap-2 rounded-md border border-border bg-surface-alt p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="text-[0.75rem] font-medium text-muted">Payment Reference</div>
-              <div className="break-all font-mono text-[0.875rem] font-semibold text-text">
+              <div className="break-all text-[0.875rem] font-semibold text-text">
                 {paymentReference}
               </div>
             </div>

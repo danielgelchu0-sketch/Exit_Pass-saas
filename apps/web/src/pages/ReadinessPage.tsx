@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Info,
   RefreshCw,
+  Sparkles,
   TrendingUp,
   WifiOff,
 } from 'lucide-react';
@@ -31,9 +32,11 @@ export interface ReadinessPageProps {
   } | null;
   readonly isCompanionMode?: boolean | undefined;
   readonly refreshingStatus?: boolean | undefined;
+  readonly showUpgradeCta?: boolean | undefined;
   readonly onRefresh: () => void;
   readonly onPracticeTopic: (blueprintModuleId: string, topicTitle: string) => void;
   readonly onStartCheckout: () => void;
+  readonly onOpenShowcase?: (() => void) | undefined;
   readonly onRefreshStatus?: (() => void) | undefined;
   readonly onDismissUpgrade: () => void;
   readonly onBackHome: () => void;
@@ -107,10 +110,32 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
           isCompanionMode={props.isCompanionMode}
           refreshingStatus={props.refreshingStatus}
           onStartCheckout={props.onStartCheckout}
+          onLearnMore={props.onOpenShowcase}
           onRefreshStatus={props.onRefreshStatus}
           onDismiss={props.onDismissUpgrade}
         />
       )}
+
+      {props.upgradePrompt === null &&
+        props.showUpgradeCta === true &&
+        props.onOpenShowcase !== undefined && (
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-4">
+            <div>
+              <p className="text-[0.9375rem] font-semibold text-text">Practice your weak topics</p>
+              <p className="text-[0.875rem] text-muted">
+                Full Access opens Practice Mode, instant answers, and offline study.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={props.onOpenShowcase}
+              className="ep-btn-primary shrink-0 px-4 text-[0.875rem]"
+            >
+              <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>See What You Get</span>
+            </button>
+          </section>
+        )}
 
       {props.attemptError !== null && (
         <div
@@ -136,11 +161,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
         >
           <p>{props.error}</p>
           {props.isOnline && (
-            <button
-              type="button"
-              onClick={props.onRefresh}
-              className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-danger bg-surface px-4 font-semibold text-danger hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-            >
+            <button type="button" onClick={props.onRefresh} className="ep-btn-secondary">
               <RefreshCw className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>Retry</span>
             </button>
@@ -179,8 +200,8 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
               />
               <span>
                 You have {props.pendingOfflineSyncCount} offline{' '}
-                {props.pendingOfflineSyncCount === 1 ? 'session' : 'sessions'} waiting to sync.
-                Readiness updates automatically once synced online.
+                {props.pendingOfflineSyncCount === 1 ? 'exam' : 'exams'} waiting to upload. Your
+                readiness score updates when you connect to the internet.
               </span>
             </div>
           )}

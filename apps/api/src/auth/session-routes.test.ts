@@ -345,7 +345,7 @@ async function signInTestUser(
   const reqRes = await app.inject({
     method: 'POST',
     url: '/v1/auth/otp/request',
-    payload: { phone, consentAccepted: true },
+    payload: { phone, email: 'session.test@gmail.com', consentAccepted: true },
   });
   assert.equal(reqRes.statusCode, 202);
   const { challengeId } = reqRes.json<{ challengeId: string }>();

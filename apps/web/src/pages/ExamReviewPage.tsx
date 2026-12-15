@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Flag, RefreshCw, WifiOff, XCircle } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Flag, RefreshCw, Sparkles, WifiOff, XCircle } from 'lucide-react';
 import { MathContent } from '../components/MathContent.tsx';
 import { QuestionMediaFrame } from '../components/QuestionMediaFrame.tsx';
 import {
@@ -16,6 +16,8 @@ export interface ExamReviewPageProps {
   readonly attemptId: string;
   readonly dataSaverPref: boolean;
   readonly offlineAccess?: OfflineAccessContext | undefined;
+  readonly showUpgradeCta?: boolean | undefined;
+  readonly onOpenShowcase?: (() => void) | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onBackHome: () => void;
 }
@@ -261,7 +263,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
           {/* Top Summary Card */}
           <section
             aria-labelledby="exam-result-heading"
-            className="rounded-lg border border-border bg-surface p-5 sm:p-6"
+            className="rounded-xl border border-border bg-surface p-5 sm:p-6"
           >
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
@@ -308,6 +310,24 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
               </span>
             </div>
 
+            {props.showUpgradeCta === true && props.onOpenShowcase !== undefined && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-primary bg-[var(--ep-color-info-bg)] p-3.5">
+                <p className="text-[0.875rem] font-medium text-text">
+                  {result.passed
+                    ? 'Great work! Unlock all timed exams, Practice Mode, and offline study.'
+                    : 'Want to pass next time? Practice your weak topics with instant answers.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={props.onOpenShowcase}
+                  className="ep-btn-primary shrink-0 px-4 text-[0.875rem]"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{result.passed ? 'See Full Access' : 'Unlock Practice Mode'}</span>
+                </button>
+              </div>
+            )}
+
             {result.attempt.status === 'EXPIRED_SUBMITTED' && (
               <p className="mt-4 rounded-md border border-warning bg-[var(--ep-color-warning-bg)] p-3 text-[0.875rem] text-warning">
                 Time ran out, so your saved answers were submitted automatically.
@@ -348,7 +368,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
             <div
               role="tablist"
               aria-label="Filter reviewed questions"
-              className="flex flex-wrap gap-2"
+              className="flex flex-wrap border-b border-border"
             >
               {(
                 [
@@ -365,11 +385,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
                     role="tab"
                     aria-selected={selected}
                     onClick={() => setActiveFilter(tab.id)}
-                    className={`inline-flex min-h-[48px] items-center justify-center rounded-md border px-4 text-[0.875rem] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
-                      selected
-                        ? 'border-primary bg-primary text-on-primary'
-                        : 'border-border bg-surface text-text hover:bg-surface-alt'
-                    }`}
+                    className={`ep-tab ${selected ? 'ep-tab-active' : ''}`}
                   >
                     {tab.label}
                   </button>

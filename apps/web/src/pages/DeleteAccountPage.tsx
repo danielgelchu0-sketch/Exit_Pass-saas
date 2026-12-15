@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
+import { normalizeEthiopianPhone } from '@exit-pass/shared';
 import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
@@ -8,6 +9,21 @@ import {
   type ExitPassApiClient,
 } from '../lib/api-client.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+import { useIsDesktopLayout } from '../lib/viewport.ts';
+
+function validateEthPhoneField(raw: string): string | null {
+  if (raw.trim().length === 0) return 'Enter your Ethiopian mobile number.';
+  if (normalizeEthiopianPhone(raw) === null) {
+    return 'Enter a valid Ethiopian mobile number (09... or 07...).';
+  }
+  return null;
+}
+
+function validateOtpCodeField(raw: string): string | null {
+  if (raw.trim().length === 0) return 'Enter the 6-digit verification code.';
+  if (!/^\d{6}$/.test(raw.trim())) return 'Verification code must be 6 digits.';
+  return null;
+}
 
 export interface DeleteAccountPageProps {
   readonly apiClient: ExitPassApiClient;
@@ -23,10 +39,13 @@ export interface DeleteAccountPageProps {
  */
 export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Element {
   const [phoneInput, setPhoneInput] = useState<string>(props.session?.user.phone ?? '');
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState<string>('');
+  const [otpError, setOtpError] = useState<string | null>(null);
   const [verifiedToken, setVerifiedToken] = useState<string | null>(null);
   const [confirmPhone, setConfirmPhone] = useState<string>('');
+  const [confirmPhoneError, setConfirmPhoneError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
@@ -34,6 +53,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
 
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const isDesktop = useIsDesktopLayout();
   const hasAuthToken = props.session !== null || verifiedToken !== null;
 
   const runWithToken = async <T,>(fn: (token: string) => Promise<T>): Promise<T> => {
@@ -52,16 +72,26 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   const handleRequestOtp = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
+    const pErr = validateEthPhoneField(phoneInput);
+    if (pErr !== null) {
+      setPhoneError(pErr);
+      return;
+    }
     setBusy(true);
     setErrorMessage(null);
     setInfoMessage(null);
     try {
       const challenge = await props.apiClient.requestOtp({
-        phone: phoneInput.trim(),
+        phone: normalizeEthiopianPhone(phoneInput) ?? phoneInput.trim(),
         consentAccepted: true,
+        purpose: 'delete',
       });
       setChallengeId(challenge.challengeId);
-      setInfoMessage('We sent a 6-digit verification code to your phone.');
+      setInfoMessage(
+        challenge.channel === 'EMAIL'
+          ? `We sent a 6-digit code to ${challenge.destinationHint ?? 'your saved email'}. Check Gmail and Spam.`
+          : 'We sent a 6-digit verification code to your phone.',
+      );
     } catch (err: unknown) {
       setErrorMessage(
         err instanceof ClientRequestError
@@ -76,6 +106,11 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   const handleVerifyOtp = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy || challengeId === null) return;
+    const cErr = validateOtpCodeField(otpCode);
+    if (cErr !== null) {
+      setOtpError(cErr);
+      return;
+    }
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -130,6 +165,11 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   const handleDeleteAccount = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
+    const cErr = validateEthPhoneField(confirmPhone);
+    if (cErr !== null) {
+      setConfirmPhoneError(cErr);
+      return;
+    }
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -161,9 +201,8 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
           <div>
             <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Account Deleted</h1>
             <p className="mt-2 text-[1rem] leading-[1.5] text-text">
-              Your phone number, profile name, and active sessions have been permanently deleted
-              from Exit_Pass. Any legally required payment ledger records are retained in anonymized
-              form without personal identity details.
+              Your phone number, name, and active sessions are deleted forever from Exit_Pass. Only
+              payment numbers without your name or phone are kept for Ethiopian tax rules.
             </p>
             <p className="mt-2 text-[0.875rem] text-muted">Reference: {deletedTicketId}</p>
           </div>
@@ -180,18 +219,20 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div
+      className={`mx-auto w-full space-y-6 ${isDesktop ? 'max-w-2xl' : 'max-w-full sm:max-w-[480px]'}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
-            Delete Account &amp; Data Rights
+            Delete Account &amp; My Data
           </h1>
           <p className="mt-1 text-[1rem] text-muted">
-            Export your data or permanently delete your Exit_Pass account.
+            Download your data or delete your Exit_Pass account forever.
           </p>
         </div>
 
-        <button type="button" onClick={props.onBack} className="ep-btn-nav">
+        <button type="button" onClick={props.onBack} className="ep-btn-secondary">
           <ArrowLeft
             className="h-5 w-5 shrink-0 text-primary"
             strokeWidth={1.75}
@@ -209,9 +250,8 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             aria-hidden="true"
           />
           <p className="leading-[1.5]">
-            Deleting your account removes your phone number, display name, devices, and active
-            sessions permanently. Anonymized payment records required by Ethiopian tax law are kept
-            without personal identity details.
+            Deleting your account removes your phone number, name, and active phones forever. Only
+            payment numbers without your name or phone are kept for Ethiopian tax rules.
           </p>
         </div>
       </section>
@@ -235,59 +275,130 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
       )}
 
       {!hasAuthToken ? (
-        <section className="space-y-4 rounded-lg border border-border bg-surface p-5 sm:p-6">
+        <section className="ep-card space-y-4">
           <h2 className="text-[1.25rem] font-semibold text-text">
             Step 1: Verify Your Phone Number
           </h2>
+          <p className="text-[0.875rem] text-muted">
+            Fields marked <span className="font-semibold text-danger">*</span> are required.
+          </p>
           {challengeId === null ? (
-            <form onSubmit={(e) => void handleRequestOtp(e)} className="space-y-4">
+            <form onSubmit={(e) => void handleRequestOtp(e)} className="space-y-4" noValidate>
               <div>
                 <label
                   htmlFor="delete-phone"
-                  className="block text-[0.875rem] font-medium text-text"
+                  className="block text-[0.9375rem] font-semibold text-text"
                 >
-                  Ethiopian Mobile Number
+                  Ethiopian Mobile Number <span className="text-danger">*</span>
                 </label>
                 <input
                   id="delete-phone"
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   required
+                  aria-invalid={phoneError !== null}
+                  aria-describedby={phoneError !== null ? 'delete-phone-error' : undefined}
                   value={phoneInput}
-                  onChange={(e) => setPhoneInput(e.target.value)}
-                  placeholder="0911234567"
-                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                  onChange={(e) => {
+                    setPhoneInput(e.target.value);
+                    if (phoneError !== null) {
+                      setPhoneError(validateEthPhoneField(e.target.value));
+                    }
+                  }}
+                  onBlur={() => setPhoneError(validateEthPhoneField(phoneInput))}
+                  placeholder="0911234567 or 0711234567"
+                  disabled={busy}
+                  className={`ep-input mt-2 ${phoneError !== null ? 'ep-input-error' : ''}`}
                 />
+                {phoneError !== null && (
+                  <p
+                    id="delete-phone-error"
+                    className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                  >
+                    {phoneError}
+                  </p>
+                )}
               </div>
-              <button type="submit" disabled={busy} className="ep-btn-primary w-full text-[1rem]">
-                {busy ? 'Sending code...' : 'Send Verification Code'}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={busy || validateEthPhoneField(phoneInput) !== null}
+                  className="ep-btn-primary w-full"
+                >
+                  {busy && (
+                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{busy ? 'Sending code...' : 'Send Verification Code'}</span>
+                </button>
+                {!busy && validateEthPhoneField(phoneInput) !== null && (
+                  <p className="text-[0.875rem] text-muted">
+                    Enter your registered mobile number to continue.
+                  </p>
+                )}
+              </div>
             </form>
           ) : (
-            <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-4">
+            <form onSubmit={(e) => void handleVerifyOtp(e)} className="space-y-4" noValidate>
               <div>
-                <label htmlFor="delete-otp" className="block text-[0.875rem] font-medium text-text">
-                  6-Digit SMS Code
+                <label
+                  htmlFor="delete-otp"
+                  className="block text-[0.9375rem] font-semibold text-text"
+                >
+                  6-Digit Verification Code <span className="text-danger">*</span>
                 </label>
                 <input
                   id="delete-otp"
                   type="text"
                   inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
                   required
+                  aria-invalid={otpError !== null}
+                  aria-describedby={otpError !== null ? 'delete-otp-error' : undefined}
                   value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value)}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setOtpCode(clean);
+                    if (otpError !== null) setOtpError(validateOtpCodeField(clean));
+                  }}
+                  onBlur={() => setOtpError(validateOtpCodeField(otpCode))}
                   placeholder="123456"
-                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-primary focus:outline-none"
+                  disabled={busy}
+                  className={`ep-input mt-2 ${otpError !== null ? 'ep-input-error' : ''}`}
                 />
+                {otpError !== null && (
+                  <p
+                    id="delete-otp-error"
+                    className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                  >
+                    {otpError}
+                  </p>
+                )}
               </div>
-              <button type="submit" disabled={busy} className="ep-btn-primary w-full text-[1rem]">
-                {busy ? 'Verifying...' : 'Verify Phone'}
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={busy || validateOtpCodeField(otpCode) !== null}
+                  className="ep-btn-primary w-full"
+                >
+                  {busy && (
+                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{busy ? 'Verifying...' : 'Verify Phone'}</span>
+                </button>
+                {!busy && validateOtpCodeField(otpCode) !== null && (
+                  <p className="text-[0.875rem] text-muted">
+                    Enter your 6-digit verification code to continue.
+                  </p>
+                )}
+              </div>
             </form>
           )}
         </section>
       ) : (
-        <div className="space-y-4">
-          <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface p-5">
+        <div className="space-y-6">
+          <section className="ep-card flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-[1.125rem] font-semibold text-text">Download Your Data</h2>
               <p className="mt-1 text-[0.875rem] text-muted">
@@ -301,41 +412,83 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
               className="ep-btn-secondary text-[0.875rem]"
             >
               <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>Export My Data</span>
+              <span>Download My Data</span>
             </button>
           </section>
 
-          <section className="rounded-lg border border-danger bg-surface p-5 sm:p-6">
+          <section className="rounded-xl border border-danger bg-surface p-4 sm:p-6">
             <h2 className="text-[1.125rem] font-semibold text-danger">
               Permanently Delete Account
             </h2>
-            <form onSubmit={(e) => void handleDeleteAccount(e)} className="mt-4 space-y-4">
+            <p className="mt-1 text-[0.875rem] text-muted">
+              Fields marked <span className="font-semibold text-danger">*</span> are required.
+            </p>
+            <form
+              onSubmit={(e) => void handleDeleteAccount(e)}
+              className="mt-4 space-y-4"
+              noValidate
+            >
               <div>
                 <label
                   htmlFor="confirm-delete-phone"
-                  className="block text-[0.875rem] font-medium text-text"
+                  className="block text-[0.9375rem] font-semibold text-text"
                 >
-                  Re-enter your phone number to confirm deletion
+                  Re-enter your phone number to confirm deletion{' '}
+                  <span className="text-danger">*</span>
                 </label>
                 <input
                   id="confirm-delete-phone"
                   type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   required
+                  aria-invalid={confirmPhoneError !== null}
+                  aria-describedby={confirmPhoneError !== null ? 'confirm-delete-error' : undefined}
                   value={confirmPhone}
-                  onChange={(e) => setConfirmPhone(e.target.value)}
-                  placeholder="0911234567"
-                  className="mt-1.5 min-h-[48px] w-full rounded-md border border-border bg-surface px-3.5 text-[1rem] text-text focus:border-danger focus:outline-none"
+                  onChange={(e) => {
+                    setConfirmPhone(e.target.value);
+                    if (confirmPhoneError !== null) {
+                      setConfirmPhoneError(validateEthPhoneField(e.target.value));
+                    }
+                  }}
+                  onBlur={() => setConfirmPhoneError(validateEthPhoneField(confirmPhone))}
+                  placeholder="0911234567 or 0711234567"
+                  disabled={busy}
+                  className={`ep-input mt-2 ${confirmPhoneError !== null ? 'ep-input-error' : ''}`}
                 />
+                {confirmPhoneError !== null && (
+                  <p
+                    id="confirm-delete-error"
+                    className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                  >
+                    {confirmPhoneError}
+                  </p>
+                )}
               </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md bg-danger px-4 font-semibold text-white hover:opacity-90 disabled:opacity-60"
-              >
-                <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>{busy ? 'Deleting account...' : 'Delete My Account Forever'}</span>
-              </button>
+              <div className="space-y-2">
+                <button
+                  type="submit"
+                  disabled={busy || validateEthPhoneField(confirmPhone) !== null}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-danger px-4 font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {busy ? (
+                    <Loader2
+                      className="h-4 w-4 shrink-0 animate-spin"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Trash2 className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{busy ? 'Deleting account...' : 'Delete My Account Forever'}</span>
+                </button>
+                {!busy && validateEthPhoneField(confirmPhone) !== null && (
+                  <p className="text-[0.875rem] text-muted">
+                    Re-enter your mobile number to enable permanent deletion.
+                  </p>
+                )}
+              </div>
             </form>
           </section>
         </div>

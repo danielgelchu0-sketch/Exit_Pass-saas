@@ -9,6 +9,7 @@ export interface SeasonPassUpgradeCardProps {
   readonly isCompanionMode?: boolean | undefined;
   readonly refreshingStatus?: boolean | undefined;
   readonly onStartCheckout: () => void;
+  readonly onLearnMore?: (() => void) | undefined;
   readonly onRefreshStatus?: (() => void) | undefined;
   readonly onDismiss?: (() => void) | undefined;
 }
@@ -28,15 +29,15 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
     props.customMessage ??
     (companionMode
       ? props.reason === 'practice_mode'
-        ? 'This account does not have an active Season Pass yet. If you activated a pass on your Exit_Pass account, tap Refresh Pass Status.'
+        ? 'This account does not have Full Access yet. If you already paid on your Exit_Pass account, tap Check Account Status.'
         : props.reason === 'pass_ended'
-          ? 'Your Season Pass has ended. If you renewed your pass on your Exit_Pass account, tap Refresh Pass Status.'
-          : 'Your 2 free exams are used. If you already have an active Season Pass on your account, tap Refresh Pass Status.'
+          ? 'Your Full Access has ended. If you paid again on your Exit_Pass account, tap Check Account Status.'
+          : 'Your 2 free exams are finished. If you already have Full Access on your account, tap Check Account Status.'
       : props.reason === 'practice_mode'
-        ? 'Unlock untimed Practice Mode, instant answers, and offline study.'
+        ? 'Unlock Practice Mode with instant answers and offline study.'
         : props.reason === 'pass_ended'
-          ? 'Your Pass has ended. Unlock again for all exams, Practice Mode, and offline study.'
-          : 'Your 2 free exams are used. Get a Season Pass to unlock everything.');
+          ? 'Your Full Access has ended. Pay again to unlock all exams, Practice Mode, and offline study.'
+          : 'Your 2 free exams are finished. Unlock Full Access to open all exams and practice.');
 
   return (
     <section
@@ -54,7 +55,7 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             id="season-pass-upgrade-heading"
             className="text-[1.25rem] font-semibold leading-[1.35] text-text"
           >
-            {companionMode ? 'Season Pass Required' : 'Unlock All Exams & Practice'}
+            {companionMode ? 'Full Access Required' : 'Unlock All Exams & Practice'}
           </h2>
           <p className="mt-1.5 text-[1rem] leading-[1.5] text-text">{description}</p>
         </div>
@@ -89,13 +90,24 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
         {!companionMode ? (
-          <button
-            type="button"
-            onClick={props.onStartCheckout}
-            className="ep-btn-primary text-[1rem]"
-          >
-            Get Season Pass
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={props.onStartCheckout}
+              className="ep-btn-primary text-[1rem]"
+            >
+              Unlock Full Access
+            </button>
+            {props.onLearnMore !== undefined && (
+              <button
+                type="button"
+                onClick={props.onLearnMore}
+                className="ep-btn-secondary text-[0.875rem]"
+              >
+                See What You Get
+              </button>
+            )}
+          </>
         ) : (
           props.onRefreshStatus !== undefined && (
             <button
@@ -109,7 +121,9 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <span>{props.refreshingStatus === true ? 'Checking...' : 'Refresh Pass Status'}</span>
+              <span>
+                {props.refreshingStatus === true ? 'Checking...' : 'Check Account Status'}
+              </span>
             </button>
           )
         )}

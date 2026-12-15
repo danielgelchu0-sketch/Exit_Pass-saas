@@ -21,6 +21,8 @@ const SECRET_KEYS: ReadonlySet<string> = new Set([
   'CHAPA_SECRET_KEY',
   'CHAPA_WEBHOOK_SECRET',
   'SMS_API_KEY',
+  'smtpPass',
+  'SMTP_PASS',
   'LLM_API_KEY',
   'JWT_SECRET',
   'packKek',

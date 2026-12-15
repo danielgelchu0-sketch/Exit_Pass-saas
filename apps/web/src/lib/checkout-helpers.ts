@@ -124,7 +124,7 @@ export function getCheckoutStatusViewModel(
     if (order.entitlementStatus === 'ACTIVE') {
       return {
         phase: 'active',
-        headline: 'Pass Active',
+        headline: 'Full Access Active',
         description: 'All timed exams, Practice Mode, and offline study are now unlocked.',
         shouldPoll: false,
       };
@@ -133,8 +133,8 @@ export function getCheckoutStatusViewModel(
     if (order.entitlementStatus === 'EXPIRED') {
       return {
         phase: 'expired',
-        headline: 'Pass Ended',
-        description: 'Your Season Pass has ended. Unlock again whenever you are ready.',
+        headline: 'Full Access Ended',
+        description: 'Your Full Access has ended. Unlock again whenever you are ready.',
         shouldPoll: false,
       };
     }
@@ -142,9 +142,9 @@ export function getCheckoutStatusViewModel(
     if (order.entitlementStatus === 'REFUNDED' || order.entitlementStatus === 'REVOKED') {
       return {
         phase: 'inactive',
-        headline: 'Pass Not Active',
+        headline: 'Full Access Not Active',
         description:
-          'This pass is no longer active. Please message @Exit_pass on Telegram if you have questions.',
+          'This access is no longer active. Please message @Exit_pass on Telegram if you have questions.',
         shouldPoll: false,
       };
     }
@@ -153,7 +153,7 @@ export function getCheckoutStatusViewModel(
       phase: 'checking',
       headline: 'Checking your payment...',
       description:
-        'Your payment is being finalized. Tap Refresh Status if this takes longer than a minute.',
+        'Your payment is being checked. Tap Check Again if this takes longer than 1 minute.',
       shouldPoll: true,
     };
   }
@@ -161,9 +161,9 @@ export function getCheckoutStatusViewModel(
   if (order.status === 'FAILED') {
     return {
       phase: 'failed',
-      headline: 'Payment Not Completed',
+      headline: 'Payment Not Finished',
       description:
-        'Your payment did not finish, so your Season Pass is not active yet. You can try again or message us on Telegram.',
+        'Your payment did not finish, so Full Access is not active yet. Try again or message us on Telegram.',
       shouldPoll: false,
     };
   }
@@ -171,9 +171,9 @@ export function getCheckoutStatusViewModel(
   if (order.status === 'EXPIRED') {
     return {
       phase: 'expired',
-      headline: 'Payment Window Ended',
+      headline: 'Payment Time Ended',
       description:
-        'This payment request expired before confirmation. Start a new payment whenever you are ready.',
+        'This payment time finished before confirmation. Start a new payment whenever you are ready.',
       shouldPoll: false,
     };
   }
@@ -183,16 +183,16 @@ export function getCheckoutStatusViewModel(
       phase: 'needs_review',
       headline: 'Payment Needs a Quick Check',
       description:
-        'We received a payment update that needs a manual check by our team. Copy your Payment Reference below and message @Exit_pass on Telegram.',
+        'Your payment needs a quick check by our team. Copy your Payment Reference below and send it to @Exit_pass on Telegram.',
       shouldPoll: false,
     };
   }
 
   return {
     phase: 'inactive',
-    headline: 'Payment Refunded',
+    headline: 'Payment Returned',
     description:
-      'This order was refunded and the Season Pass is not active. Message @Exit_pass on Telegram if you need help.',
+      'Your money was returned, so Full Access is not active. Message @Exit_pass on Telegram if you need help.',
     shouldPoll: false,
   };
 }

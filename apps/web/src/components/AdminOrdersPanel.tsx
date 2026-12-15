@@ -244,11 +244,9 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
                     </div>
                     <p className="text-[0.875rem] text-text">
                       {order.customerDisplayName ?? 'Student'}{' '}
-                      <span className="font-mono text-muted">
-                        ({order.customerPhone ?? 'no phone'})
-                      </span>
+                      <span className="text-muted">({order.customerPhone ?? 'no phone'})</span>
                     </p>
-                    <p className="break-all font-mono text-[0.75rem] text-muted">
+                    <p className="break-all text-[0.75rem] text-muted">
                       tx_ref: {order.latestTxRef ?? 'not initialized'} · Payment:{' '}
                       {order.latestPaymentStatus ?? 'NONE'} · Events: {order.eventCount} ·
                       Entitlement: {order.entitlementStatus ?? 'NONE'}
@@ -287,13 +285,11 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
                   {detail.order.status}
                 </span>
               </div>
-              <p className="break-all font-mono text-[0.75rem] text-muted">
-                Order ID: {detail.order.id}
-              </p>
+              <p className="break-all text-[0.75rem] text-muted">Order ID: {detail.order.id}</p>
               <p className="text-[0.875rem] text-text">
                 {detail.order.customerDisplayName ?? 'Student'} ·{' '}
-                <span className="font-mono">{detail.order.customerPhone ?? 'no phone'}</span> ·{' '}
-                {detail.order.productName} ({formatEtb(detail.order.totalAmountMinor)})
+                <span>{detail.order.customerPhone ?? 'no phone'}</span> · {detail.order.productName}{' '}
+                ({formatEtb(detail.order.totalAmountMinor)})
               </p>
               <p className="text-[0.75rem] text-muted">
                 Created: {formatAddisWithGeez(detail.order.createdAt)}
@@ -328,7 +324,7 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
                     className="space-y-1 rounded-md border border-border bg-surface-alt p-3 text-[0.875rem]"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="break-all font-mono font-semibold text-text">{p.txRef}</span>
+                      <span className="break-all font-semibold text-text">{p.txRef}</span>
                       <span className="rounded border border-border bg-surface px-2 py-0.5 text-[0.75rem] font-semibold text-text">
                         {p.status}
                       </span>
@@ -393,7 +389,7 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
                     className="space-y-2 rounded-md border border-border bg-surface-alt p-3 text-[0.8125rem]"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono font-semibold text-text">{evt.eventType}</span>
+                      <span className="font-semibold text-text">{evt.eventType}</span>
                       <span
                         className={`rounded border px-2 py-0.5 text-[0.75rem] font-semibold ${
                           evt.signatureValid
@@ -411,7 +407,7 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
                         : ' · Unprocessed'}
                       {evt.processingError !== null ? ` · Error: ${evt.processingError}` : ''}
                     </p>
-                    <pre className="max-h-40 overflow-x-auto rounded border border-border bg-bg p-2 font-mono text-[0.75rem] text-text">
+                    <pre className="max-h-40 overflow-x-auto rounded border border-border bg-bg p-2 text-[0.75rem] text-text">
                       {evt.rawBodyText}
                     </pre>
                   </li>

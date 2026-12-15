@@ -7,6 +7,7 @@ import type { ProfileService, UpdateProfileResult } from './profile-service.ts';
 
 interface UpdateProfileBody {
   readonly displayName?: string | null | undefined;
+  readonly email?: string | null | undefined;
   readonly disciplineId?: string | undefined;
   readonly institutionId?: string | undefined;
   readonly dataSaverPref?: boolean | undefined;
@@ -31,6 +32,7 @@ const UPDATE_PROFILE_BODY_SCHEMA = {
   additionalProperties: false,
   properties: {
     displayName: { type: ['string', 'null'], maxLength: 120 },
+    email: { type: ['string', 'null'], maxLength: 254 },
     disciplineId: { type: 'string', minLength: 1, maxLength: 64 },
     institutionId: { type: 'string', minLength: 1, maxLength: 64 },
     dataSaverPref: { type: 'boolean' },
@@ -66,6 +68,8 @@ const UPDATE_PROFILE_RESPONSE_SCHEMA = {
         freeMocksUsed: { type: 'number' },
         dataSaverPref: { type: 'boolean' },
         phone: { type: 'string' },
+        email: { type: ['string', 'null'] },
+        emailVerified: { type: 'boolean' },
       },
     },
   },
@@ -100,6 +104,7 @@ export function registerProfileRoutes(
         ...(request.body.displayName !== undefined
           ? { displayName: request.body.displayName }
           : {}),
+        ...(request.body.email !== undefined ? { email: request.body.email } : {}),
         ...(request.body.disciplineId !== undefined
           ? { disciplineId: request.body.disciplineId }
           : {}),

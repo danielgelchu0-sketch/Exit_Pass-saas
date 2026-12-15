@@ -102,7 +102,7 @@ export function formatReadinessBand(
       label: 'Almost Ready',
       tone: 'warning',
       summary:
-        'You are close to the pass mark. Focus on your weakest topics below to build a safer margin.',
+        'You are close to the pass mark. Practice your weakest topics below to feel confident before exam day.',
     };
   }
 

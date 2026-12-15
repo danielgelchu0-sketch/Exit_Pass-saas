@@ -1,5 +1,6 @@
 import type { PrismaClient, UserRole, UserStatus } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
+import { isSingleOperatorAdminRole } from './auth-guard.ts';
 
 export const DEFAULT_DEVICE_SWITCH_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -15,6 +16,8 @@ export interface AuthenticatedUserView {
   readonly freeMocksUsed: number;
   readonly dataSaverPref: boolean;
   readonly phone: string;
+  readonly email?: string | null | undefined;
+  readonly emailVerified?: boolean | undefined;
 }
 
 export interface CompleteOtpVerificationInput {
@@ -29,6 +32,8 @@ export interface CompleteOtpVerificationInput {
   readonly now: Date;
   readonly maxActiveDevices: number;
   readonly passwordHash?: string | undefined;
+  readonly signupEmail?: string | null | undefined;
+  readonly emailVerifiedAt?: Date | null | undefined;
   readonly transferDevice?: boolean | undefined;
   readonly deviceSwitchCooldownMs?: number | undefined;
 }
@@ -188,6 +193,8 @@ export function createPrismaAuthSessionRepository(
           role: UserRole;
           status: UserStatus;
           displayName: string | null;
+          email: string | null;
+          emailVerifiedAt: Date | null;
           disciplineId: string | null;
           institutionId: string | null;
           freeMocksUsed: number;
@@ -212,20 +219,40 @@ export function createPrismaAuthSessionRepository(
             });
           }
 
-          if (existingIdentity.user.consentAt === null) {
+          const shouldMarkExistingEmailVerified =
+            input.emailVerifiedAt !== undefined &&
+            input.emailVerifiedAt !== null &&
+            input.signupEmail !== undefined &&
+            input.signupEmail !== null &&
+            existingIdentity.user.email === input.signupEmail &&
+            existingIdentity.user.emailVerifiedAt === null;
+
+          if (existingIdentity.user.consentAt === null || shouldMarkExistingEmailVerified) {
             await tx.user.update({
               where: { id: existingIdentity.user.id },
-              data: { consentAt: input.now },
+              data: {
+                ...(existingIdentity.user.consentAt === null ? { consentAt: input.now } : {}),
+                ...(shouldMarkExistingEmailVerified && input.emailVerifiedAt !== undefined
+                  ? { emailVerifiedAt: input.emailVerifiedAt }
+                  : {}),
+              },
             });
           }
 
-          userRecord = existingIdentity.user;
+          userRecord = {
+            ...existingIdentity.user,
+            ...(shouldMarkExistingEmailVerified && input.emailVerifiedAt !== undefined
+              ? { emailVerifiedAt: input.emailVerifiedAt }
+              : {}),
+          };
         } else {
           userRecord = await tx.user.create({
             data: {
               role: 'LEARNER',
               status: 'ACTIVE',
               consentAt: input.now,
+              email: input.signupEmail ?? null,
+              emailVerifiedAt: input.emailVerifiedAt ?? null,
               phoneIdentity: {
                 create: {
                   e164Phone: input.e164Phone,
@@ -257,14 +284,17 @@ export function createPrismaAuthSessionRepository(
           });
           deviceId = updatedDevice.id;
         } else {
-          const activeDeviceCount = await tx.device.count({
-            where: {
-              userId: userRecord.id,
-              revokedAt: null,
-            },
-          });
+          const isAdminOperator = isSingleOperatorAdminRole(userRecord.role);
+          const activeDeviceCount = isAdminOperator
+            ? 0
+            : await tx.device.count({
+                where: {
+                  userId: userRecord.id,
+                  revokedAt: null,
+                },
+              });
 
-          if (activeDeviceCount >= input.maxActiveDevices) {
+          if (!isAdminOperator && activeDeviceCount >= input.maxActiveDevices) {
             const cooldownMs = input.deviceSwitchCooldownMs ?? DEFAULT_DEVICE_SWITCH_COOLDOWN_MS;
             const nextSwitchAt =
               userRecord.lastDeviceSwitchAt === null
@@ -374,6 +404,8 @@ export function createPrismaAuthSessionRepository(
             freeMocksUsed: userRecord.freeMocksUsed,
             dataSaverPref: userRecord.dataSaverPref,
             phone: input.e164Phone,
+            email: userRecord.email,
+            emailVerified: userRecord.emailVerifiedAt !== null,
           },
           deviceId,
           sessionId: session.id,
@@ -566,6 +598,8 @@ export function createPrismaAuthSessionRepository(
           freeMocksUsed: identity.user.freeMocksUsed,
           dataSaverPref: identity.user.dataSaverPref,
           phone: identity.e164Phone,
+          email: identity.user.email,
+          emailVerified: identity.user.emailVerifiedAt !== null,
         },
         passwordHash: identity.passwordHash,
         activeDevices: identity.user.devices,
@@ -592,26 +626,51 @@ export function createPrismaAuthSessionRepository(
           },
         });
 
-        if (boundDevice === null || boundDevice.revokedAt !== null) {
+        const isAdminOperator = isSingleOperatorAdminRole(user.role);
+        let deviceId: string;
+        if (boundDevice !== null && boundDevice.revokedAt === null) {
+          await tx.device.update({
+            where: { id: boundDevice.id },
+            data: {
+              lastSeenAt: input.now,
+              platformLabel: input.platformLabel,
+            },
+          });
+          deviceId = boundDevice.id;
+        } else if (isAdminOperator) {
+          if (boundDevice !== null) {
+            const reactivated = await tx.device.update({
+              where: { id: boundDevice.id },
+              data: {
+                revokedAt: null,
+                lastSeenAt: input.now,
+                platformLabel: input.platformLabel,
+              },
+            });
+            deviceId = reactivated.id;
+          } else {
+            const created = await tx.device.create({
+              data: {
+                userId: user.id,
+                deviceFingerprint: input.deviceFingerprint,
+                platformLabel: input.platformLabel,
+                lastSeenAt: input.now,
+              },
+            });
+            deviceId = created.id;
+          }
+        } else {
           throw new AppError(
             'FORBIDDEN',
-            'This account is registered to another phone. Use Reset Password / Switch Device with an SMS code to move your account here.',
+            'This account is registered to another phone. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
             { reason: 'DEVICE_NOT_BOUND' },
           );
         }
 
-        await tx.device.update({
-          where: { id: boundDevice.id },
-          data: {
-            lastSeenAt: input.now,
-            platformLabel: input.platformLabel,
-          },
-        });
-
         const session = await tx.session.create({
           data: {
             userId: user.id,
-            deviceId: boundDevice.id,
+            deviceId,
             tokenFamilyId: input.tokenFamilyId,
             refreshTokenHash: input.refreshTokenHash,
             expiresAt: input.refreshExpiresAt,
@@ -631,8 +690,10 @@ export function createPrismaAuthSessionRepository(
             freeMocksUsed: user.freeMocksUsed,
             dataSaverPref: user.dataSaverPref,
             phone: input.e164Phone,
+            email: user.email,
+            emailVerified: user.emailVerifiedAt !== null,
           },
-          deviceId: boundDevice.id,
+          deviceId,
           sessionId: session.id,
         };
       });

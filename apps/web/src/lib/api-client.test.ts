@@ -9,7 +9,7 @@ import {
 
 test('toPlainEnglishErrorMessage translates internal error codes without leaking jargon or HTTP numbers', () => {
   const entitlementMsg = toPlainEnglishErrorMessage(403, 'ENTITLEMENT_REQUIRED');
-  assert.ok(entitlementMsg.includes('Season Pass'));
+  assert.ok(entitlementMsg.includes('Full Access'));
   assert.equal(entitlementMsg.includes('403'), false);
   assert.equal(entitlementMsg.includes('ENTITLEMENT_REQUIRED'), false);
 
@@ -150,7 +150,7 @@ test('createApiClient calls catalog and profile endpoints and maps errors to Cli
       assert.equal(err.code, 'ENTITLEMENT_REQUIRED');
       assert.equal(err.userMessage.includes('ENTITLEMENT_REQUIRED'), false);
       assert.equal(err.userMessage.includes('403'), false);
-      assert.ok(err.userMessage.includes('Season Pass'));
+      assert.ok(err.userMessage.includes('Full Access'));
       return true;
     },
   );
@@ -887,5 +887,84 @@ test('createApiClient maps DISCIPLINE_LOCKED profile error clearly', async () =>
       err instanceof ClientRequestError &&
       err.reason === 'DISCIPLINE_LOCKED' &&
       err.userMessage.includes('@Exit_pass'),
+  );
+});
+
+test('createApiClient sends hybrid email OTP request fields and maps recovery/signup error reasons', async () => {
+  const capturedBodies: string[] = [];
+  let mode: 'ok' | 'exists' | 'missing-email' = 'ok';
+
+  const mockFetch: typeof fetch = async (_url, init) => {
+    if (typeof init?.body === 'string') {
+      capturedBodies.push(init.body);
+    }
+    if (mode === 'ok') {
+      return new Response(
+        JSON.stringify({
+          challengeId: 'ch-email-1',
+          expiresAt: '2026-12-15T10:05:00.000Z',
+          resendAfterSec: 60,
+          channel: 'EMAIL',
+          destinationHint: 'da***@gmail.com',
+        }),
+        { status: 202, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (mode === 'exists') {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'CONFLICT',
+            message: 'Exists',
+            details: { reason: 'ACCOUNT_ALREADY_EXISTS' },
+          },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: 'FORBIDDEN',
+          message: 'No recovery email',
+          details: { reason: 'RECOVERY_EMAIL_MISSING' },
+        },
+      }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } },
+    );
+  };
+
+  const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
+  const res = await client.requestOtp({
+    phone: '0911223344',
+    email: 'dawit@gmail.com',
+    purpose: 'signup',
+    consentAccepted: true,
+  });
+  assert.equal(res.channel, 'EMAIL');
+  assert.equal(res.destinationHint, 'da***@gmail.com');
+  assert.ok(capturedBodies[0]?.includes('"email":"dawit@gmail.com"'));
+
+  mode = 'exists';
+  await assert.rejects(
+    () =>
+      client.requestOtp({
+        phone: '0911223344',
+        email: 'dawit@gmail.com',
+        purpose: 'signup',
+        consentAccepted: true,
+      }),
+    (err: unknown) => err instanceof ClientRequestError && err.reason === 'ACCOUNT_ALREADY_EXISTS',
+  );
+
+  mode = 'missing-email';
+  await assert.rejects(
+    () =>
+      client.requestOtp({
+        phone: '0911223344',
+        purpose: 'recover',
+        consentAccepted: true,
+      }),
+    (err: unknown) => err instanceof ClientRequestError && err.reason === 'RECOVERY_EMAIL_MISSING',
   );
 });

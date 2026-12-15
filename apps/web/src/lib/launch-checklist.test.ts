@@ -44,6 +44,15 @@ test('P8-02 /help FAQ and @Exit_pass Telegram DM links are present across login,
   assert.ok(loginPage.includes('getTelegramSupportUrl()'));
   assert.ok(loginPage.includes('How to Use &amp; FAQ'));
   assert.ok(loginPage.includes('Help on Telegram (@{telegramHandle})'));
+  assert.ok(loginPage.includes('Sign in to Exit_Pass'));
+  assert.ok(loginPage.includes('<AnimatedLogo'));
+  assert.ok(loginPage.includes('Forgot password?'));
+  assert.ok(loginPage.includes('Changed your phone number?'));
+  assert.ok(loginPage.includes('One phone per account'));
+  assert.ok(loginPage.includes('Terms of use'));
+  assert.ok(loginPage.includes('Phone number or password is incorrect.'));
+  assert.ok(loginPage.includes('autoComplete="one-time-code"'));
+  assert.ok(loginPage.includes('Change number'));
 
   const helpPage = readWebFile('src/pages/HelpPage.tsx');
   assert.ok(helpPage.includes('4 Steps to Get Started'));
@@ -66,6 +75,9 @@ test('P8-02 /help FAQ and @Exit_pass Telegram DM links are present across login,
   assert.ok(appShell.includes("data-exam-mode={timedExamActive ? 'timed' : undefined}"));
   assert.ok(appShell.includes('{!timedExamActive && ('));
   assert.ok(appShell.includes("props.onNavigate('help')"));
+  assert.ok(appShell.includes("props.onNavigate('terms')"));
+  assert.ok(appShell.includes("props.onNavigate('privacy')"));
+  assert.ok(appShell.includes('View plans'));
   assert.ok(appShell.includes('Telegram Support (@{telegramHandle})'));
 
   const appTsx = readWebFile('src/App.tsx');
@@ -90,6 +102,7 @@ test('P8-02 learner-facing pages never expose internal jargon (Dorm Mode, Bluepr
     'src/App.tsx',
     'src/components/AppShell.tsx',
     'src/components/SeasonPassUpgradeCard.tsx',
+    'src/components/SeasonPassShowcaseModal.tsx',
     'src/pages/LoginPage.tsx',
     'src/pages/OnboardingPage.tsx',
     'src/pages/HelpPage.tsx',
@@ -99,6 +112,7 @@ test('P8-02 learner-facing pages never expose internal jargon (Dorm Mode, Bluepr
     'src/pages/ExamReviewPage.tsx',
     'src/pages/ReadinessPage.tsx',
     'src/pages/DeleteAccountPage.tsx',
+    'src/pages/AboutPage.tsx',
   ];
 
   const forbiddenTerms = [
@@ -140,9 +154,58 @@ test('P9-01/P9-02/P9-05 Play Store TWA Companion Mode, assetlinks, and /delete-a
 
   const upgradeCard = readWebFile('src/components/SeasonPassUpgradeCard.tsx');
   assert.ok(upgradeCard.includes('companionMode'));
-  assert.ok(upgradeCard.includes('Refresh Pass Status'));
+  assert.ok(upgradeCard.includes('Check Account Status'));
 
   const appTsx = readWebFile('src/App.tsx');
   assert.ok(appTsx.includes("pathname === '/delete-account'"));
   assert.ok(appTsx.includes('resolvePlayTwaMode'));
+  assert.ok(appTsx.includes('isOpen={!isPlayTwa && !hasActivePass && showcaseOpen}'));
+  assert.ok(
+    appTsx.includes('showUnlockPassCta={session !== null && !isPlayTwa && !hasActivePass}'),
+  );
+});
+
+test('P10-05 plain-English Email OTP signup and Gmail/Spam hint invariants hold', () => {
+  const loginPage = readWebFile('src/pages/LoginPage.tsx');
+  assert.ok(loginPage.includes('Email Address'));
+  assert.ok(loginPage.includes('0911234567 or 0711234567'));
+  assert.ok(loginPage.includes('<AnimatedLogo'));
+  assert.ok(loginPage.includes('Check your Gmail app (and Spam folder)'));
+  assert.ok(loginPage.includes("{mode === 'signup' && ("));
+  assert.ok(loginPage.includes("purpose = mode === 'recover' ? 'recover' : 'signup'"));
+
+  const animatedLogo = readWebFile('src/components/AnimatedLogo.tsx');
+  assert.ok(animatedLogo.includes('ep-logo-badge'));
+  assert.ok(animatedLogo.includes('ep-logo-book'));
+  assert.ok(animatedLogo.includes('ep-wordmark-text'));
+  assert.ok(animatedLogo.includes('#0F5C4D'));
+  assert.ok(animatedLogo.includes('#FFFFFF'));
+
+  const indexCss = readWebFile('src/styles/index.css');
+  assert.ok(indexCss.includes('font-size: 1rem;'));
+  assert.ok(indexCss.includes('.ep-tab-active'));
+  assert.ok(indexCss.includes('.ep-link'));
+});
+
+test('About Exit_Pass, Powered by Biruhdigital, Version 1.0, and framed mobile layout invariants hold', () => {
+  const appShell = readWebFile('src/components/AppShell.tsx');
+  assert.ok(appShell.includes('About Exit_Pass'));
+  assert.ok(appShell.includes("handleMenuNavigate('about')"));
+  assert.ok(appShell.includes("props.onNavigate('about')"));
+  assert.ok(appShell.includes('Biruhdigital'));
+  assert.ok(appShell.includes('Version'));
+  assert.ok(appShell.includes('px-4 py-5 sm:py-8'));
+
+  const indexCss = readWebFile('src/styles/index.css');
+  assert.ok(indexCss.includes('rounded-xl border border-border bg-surface p-5 sm:p-6'));
+
+  const aboutPage = readWebFile('src/pages/AboutPage.tsx');
+  assert.ok(aboutPage.includes('About Exit_Pass'));
+  assert.ok(aboutPage.includes('Powered by Biruhdigital'));
+  assert.ok(aboutPage.includes('Version 1.0'));
+  assert.ok(aboutPage.includes('INDEPENDENT_EXAM_PREP_NOTICE'));
+
+  const appTsx = readWebFile('src/App.tsx');
+  assert.ok(appTsx.includes("pathname === '/about'"));
+  assert.ok(appTsx.includes('<AboutPage'));
 });

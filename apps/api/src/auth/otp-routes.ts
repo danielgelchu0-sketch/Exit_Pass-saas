@@ -1,11 +1,14 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiAppInstance } from '../app.ts';
+import type { OtpPurpose } from './otp-repository.ts';
 import type { OtpChallengeService, RequestOtpResult } from './otp-service.ts';
 import type { OtpVerifyService, VerifyOtpResult } from './otp-verify-service.ts';
 
 interface OtpRequestBody {
   readonly phone: string;
   readonly consentAccepted: boolean;
+  readonly email?: string | undefined;
+  readonly purpose?: OtpPurpose | undefined;
 }
 
 interface OtpVerifyBody {
@@ -24,16 +27,20 @@ const OTP_REQUEST_BODY_SCHEMA = {
   properties: {
     phone: { type: 'string', minLength: 1, maxLength: 32 },
     consentAccepted: { type: 'boolean' },
+    email: { type: 'string', maxLength: 254 },
+    purpose: { type: 'string', enum: ['signup', 'recover', 'delete'] },
   },
 } as const;
 
 const OTP_REQUEST_RESPONSE_SCHEMA = {
   type: 'object',
-  required: ['challengeId', 'expiresAt', 'resendAfterSec'],
+  required: ['challengeId', 'expiresAt', 'resendAfterSec', 'channel', 'destinationHint'],
   properties: {
     challengeId: { type: 'string' },
     expiresAt: { type: 'string' },
     resendAfterSec: { type: 'number' },
+    channel: { type: 'string', enum: ['SMS', 'EMAIL'] },
+    destinationHint: { type: 'string' },
   },
 } as const;
 
@@ -82,6 +89,8 @@ const OTP_VERIFY_RESPONSE_SCHEMA = {
         freeMocksUsed: { type: 'number' },
         dataSaverPref: { type: 'boolean' },
         phone: { type: 'string' },
+        email: { type: ['string', 'null'] },
+        emailVerified: { type: 'boolean' },
       },
     },
   },
@@ -110,6 +119,8 @@ export function registerOtpRoutes(
         phone: request.body.phone,
         consentAccepted: request.body.consentAccepted,
         clientIp: request.ip,
+        ...(request.body.email !== undefined ? { email: request.body.email } : {}),
+        ...(request.body.purpose !== undefined ? { purpose: request.body.purpose } : {}),
       });
       void reply.code(202);
       return result;

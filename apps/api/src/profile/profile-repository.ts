@@ -25,6 +25,7 @@ export interface InstitutionLookup {
 
 export interface UpdateLearnerProfileData {
   readonly displayName?: string | null | undefined;
+  readonly email?: string | null | undefined;
   readonly disciplineId?: string | undefined;
   readonly institutionId?: string | undefined;
   readonly dataSaverPref?: boolean | undefined;
@@ -209,6 +210,8 @@ export function createPrismaProfileRepository(
 
       const updatePayload: {
         displayName?: string | null;
+        email?: string | null;
+        emailVerifiedAt?: Date | null;
         disciplineId?: string;
         disciplineSelectedAt?: Date | null;
         disciplineSwitchesUsed?: number;
@@ -219,6 +222,23 @@ export function createPrismaProfileRepository(
 
       if (data.displayName !== undefined) {
         updatePayload.displayName = data.displayName;
+      }
+
+      if (data.email !== undefined && data.email !== existing.email) {
+        if (data.email !== null) {
+          const emailOwner = await prisma.user.findUnique({
+            where: { email: data.email },
+            select: { id: true },
+          });
+          if (emailOwner !== null && emailOwner.id !== userId) {
+            throw new AppError(
+              'CONFLICT',
+              'This email address is already linked to another Exit_Pass account.',
+            );
+          }
+        }
+        updatePayload.email = data.email;
+        updatePayload.emailVerifiedAt = null;
       }
 
       if (data.disciplineId !== undefined && data.disciplineId !== existing.disciplineId) {
@@ -278,6 +298,8 @@ export function createPrismaProfileRepository(
         freeMocksUsed: updated.freeMocksUsed,
         dataSaverPref: updated.dataSaverPref,
         phone: updated.phoneIdentity?.e164Phone ?? '',
+        email: updated.email,
+        emailVerified: updated.emailVerifiedAt !== null,
       };
     },
 
@@ -349,6 +371,8 @@ export function createPrismaProfileRepository(
           freeMocksUsed: user.freeMocksUsed,
           dataSaverPref: user.dataSaverPref,
           phone: user.phoneIdentity?.e164Phone ?? '',
+          email: user.email,
+          emailVerified: user.emailVerifiedAt !== null,
         },
         attempts: attempts.map((a) => ({
           id: a.id,
@@ -423,6 +447,8 @@ export function createPrismaProfileRepository(
           data: {
             status: 'ERASED',
             displayName: null,
+            email: null,
+            emailVerifiedAt: null,
             disciplineId: null,
             institutionId: null,
             consentAt: null,

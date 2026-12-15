@@ -55,6 +55,8 @@ const PASSWORD_LOGIN_RESPONSE_SCHEMA = {
         freeMocksUsed: { type: 'number' },
         dataSaverPref: { type: 'boolean' },
         phone: { type: 'string' },
+        email: { type: ['string', 'null'] },
+        emailVerified: { type: 'boolean' },
       },
     },
   },

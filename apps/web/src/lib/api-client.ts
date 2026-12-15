@@ -31,6 +31,8 @@ export interface LearnerUser {
   readonly freeMocksUsed: number;
   readonly dataSaverPref: boolean;
   readonly phone: string;
+  readonly email?: string | null | undefined;
+  readonly emailVerified?: boolean | undefined;
 }
 
 export interface AuthSession {
@@ -43,10 +45,13 @@ export interface OtpRequestResponse {
   readonly challengeId: string;
   readonly expiresAt: string;
   readonly resendAfterSec: number;
+  readonly channel?: 'SMS' | 'EMAIL' | undefined;
+  readonly destinationHint?: string | undefined;
 }
 
 export interface UpdateProfilePayload {
   readonly displayName?: string | null | undefined;
+  readonly email?: string | null | undefined;
   readonly disciplineId?: string | undefined;
   readonly institutionId?: string | undefined;
   readonly dataSaverPref?: boolean | undefined;
@@ -764,7 +769,7 @@ export function toPlainEnglishErrorMessage(
   context: ErrorContext = 'general',
 ): string {
   if (code === 'ENTITLEMENT_REQUIRED') {
-    return 'Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study.';
+    return 'Your 2 free exams are finished. Unlock Full Access to get all exams, practice mode, and offline study.';
   }
   if (code === 'ATTEMPT_LOCKED') {
     return 'Your exam time has ended. Loading your results now.';
@@ -847,6 +852,8 @@ export interface ExitPassApiClient {
   requestOtp(input: {
     readonly phone: string;
     readonly consentAccepted: boolean;
+    readonly email?: string | undefined;
+    readonly purpose?: 'signup' | 'recover' | 'delete' | undefined;
   }): Promise<OtpRequestResponse>;
   verifyOtp(input: {
     readonly challengeId: string;
@@ -1153,10 +1160,22 @@ function mapDetailedAuthReasonMessage(reason: string | undefined): string | null
     return 'You already switched phones recently. For security, an account can only move to a new phone once every 30 days.';
   }
   if (reason === 'DEVICE_NOT_BOUND') {
-    return 'This account is registered to another phone. Only 1 phone can stay signed in. Open "Forgot password or switch phone" to verify by SMS.';
+    return 'This account is registered to another phone. Only 1 phone can stay signed in. Open "Forgot password or switched phone" to get a 6-digit code.';
   }
   if (reason === 'PASSWORD_NOT_SET') {
-    return 'No password is set on this account yet. Open "Forgot password or switch phone" to set one with an SMS code.';
+    return 'No password is set on this account yet. Open "Forgot password or switched phone" to create one with a 6-digit code.';
+  }
+  if (reason === 'ACCOUNT_ALREADY_EXISTS') {
+    return 'This phone number already has an account. Sign in with your password, or tap "Forgot password or switched phone".';
+  }
+  if (reason === 'EMAIL_ALREADY_REGISTERED') {
+    return 'This email address is already linked to another Exit_Pass account. Use a different email address.';
+  }
+  if (reason === 'ACCOUNT_NOT_FOUND') {
+    return 'No account was found for this phone number. Tap "Create Account" to sign up.';
+  }
+  if (reason === 'RECOVERY_EMAIL_MISSING') {
+    return 'No recovery email is saved on this account yet. Sign in on your original phone to add an email, or message @Exit_pass on Telegram for help.';
   }
   if (reason === 'DISCIPLINE_LOCKED') {
     return 'You have already used your department change. Message @Exit_pass on Telegram if you transferred departments.';

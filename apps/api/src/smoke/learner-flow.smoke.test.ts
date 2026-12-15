@@ -1431,7 +1431,7 @@ test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -
     const otpReqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234567', consentAccepted: true },
+      payload: { phone: '0911234567', email: 'smoke.student@gmail.com', consentAccepted: true },
     });
     assert.equal(otpReqRes.statusCode, 202);
     const { challengeId } = otpReqRes.json<{ challengeId: string }>();

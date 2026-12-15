@@ -1,8 +1,13 @@
-import type { PrismaClient } from '@prisma/client';
+import type { OtpChannel, PrismaClient } from '@prisma/client';
+
+export type OtpPurpose = 'signup' | 'recover' | 'delete';
 
 export interface CreateOtpChallengeInput {
   readonly id: string;
   readonly e164Phone: string;
+  readonly channel?: OtpChannel | undefined;
+  readonly targetEmail?: string | null | undefined;
+  readonly purpose?: OtpPurpose | undefined;
   readonly codeHash: string;
   readonly maxAttempts: number;
   readonly requestIpHash: string;
@@ -12,6 +17,9 @@ export interface CreateOtpChallengeInput {
 export interface OtpChallengeRecord {
   readonly id: string;
   readonly e164Phone: string;
+  readonly channel?: OtpChannel | undefined;
+  readonly targetEmail?: string | null | undefined;
+  readonly purpose?: string | undefined;
   readonly codeHash: string;
   readonly attemptCount: number;
   readonly maxAttempts: number;
@@ -19,6 +27,18 @@ export interface OtpChallengeRecord {
   readonly expiresAt: Date;
   readonly consumedAt: Date | null;
   readonly createdAt: Date;
+}
+
+export interface OtpAccountSummary {
+  readonly userId: string;
+  readonly status: string;
+  readonly email: string | null;
+  readonly emailVerifiedAt: Date | null;
+}
+
+export interface OtpAccountLookupRepository {
+  findByPhone(e164Phone: string): Promise<OtpAccountSummary | null>;
+  isEmailRegisteredToOtherPhone(email: string, e164Phone: string): Promise<boolean>;
 }
 
 export interface OtpChallengeRepository {
@@ -68,6 +88,9 @@ export function createPrismaOtpChallengeRepository(
         data: {
           id: input.id,
           e164Phone: input.e164Phone,
+          channel: input.channel ?? 'SMS',
+          targetEmail: input.targetEmail ?? null,
+          purpose: input.purpose ?? 'signup',
           codeHash: input.codeHash,
           maxAttempts: input.maxAttempts,
           requestIpHash: input.requestIpHash,
@@ -94,6 +117,49 @@ export function createPrismaOtpChallengeRepository(
         where: { id, consumedAt: null },
         data: { consumedAt: lockedAt },
       });
+    },
+  };
+}
+
+/** Prisma-backed account lookup for hybrid OTP channel routing and registered-email recovery. */
+export function createPrismaOtpAccountLookupRepository(
+  prisma: Pick<PrismaClient, 'phoneIdentity' | 'user'>,
+): OtpAccountLookupRepository {
+  return {
+    async findByPhone(e164Phone: string): Promise<OtpAccountSummary | null> {
+      const identity = await prisma.phoneIdentity.findUnique({
+        where: { e164Phone },
+        select: {
+          user: {
+            select: {
+              id: true,
+              status: true,
+              email: true,
+              emailVerifiedAt: true,
+            },
+          },
+        },
+      });
+      if (identity === null) {
+        return null;
+      }
+      return {
+        userId: identity.user.id,
+        status: identity.user.status,
+        email: identity.user.email,
+        emailVerifiedAt: identity.user.emailVerifiedAt,
+      };
+    },
+
+    async isEmailRegisteredToOtherPhone(email: string, e164Phone: string): Promise<boolean> {
+      const existing = await prisma.user.findUnique({
+        where: { email },
+        select: {
+          id: true,
+          phoneIdentity: { select: { e164Phone: true } },
+        },
+      });
+      return existing !== null && existing.phoneIdentity?.e164Phone !== e164Phone;
     },
   };
 }

@@ -16,6 +16,11 @@ test('loadApiConfig parses valid environment and applies safe defaults', () => {
   assert.equal(cfg.otpTtlSec, 300);
   assert.equal(cfg.otpCooldownSec, 60);
   assert.equal(cfg.smsProvider, 'mock');
+  assert.equal(cfg.emailProvider, 'mock');
+  assert.equal(cfg.smtpPort, 587);
+  assert.equal(cfg.smtpSecure, false);
+  assert.equal(cfg.authSignupOtpChannel, 'email');
+  assert.equal(cfg.authRecoveryOtpChannel, 'email');
   assert.ok(cfg.otpHashPepper.length > 0);
   assert.ok(cfg.jwtSecret.length > 0);
   assert.equal(cfg.accessTokenTtlSec, 900);
@@ -206,4 +211,57 @@ test('loadApiConfig parses offline pack storage defaults and explicit S3 options
   assert.equal(s3Cfg.offlinePackStorageMode, 's3');
   assert.equal(s3Cfg.s3Endpoint, 'http://localhost:9000');
   assert.equal(s3Cfg.s3Bucket, 'exitpass-local');
+});
+
+test('loadApiConfig validates EMAIL_PROVIDER=smtp and hybrid OTP channel flags', () => {
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        EMAIL_PROVIDER: 'sendgrid',
+      }),
+    /Unsupported EMAIL_PROVIDER/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        EMAIL_PROVIDER: 'smtp',
+      }),
+    /SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM are required/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        AUTH_SIGNUP_OTP_CHANNEL: 'telegram',
+      }),
+    /Unsupported AUTH_SIGNUP_OTP_CHANNEL/,
+  );
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        AUTH_RECOVERY_OTP_CHANNEL: 'whatsapp',
+      }),
+    /Unsupported AUTH_RECOVERY_OTP_CHANNEL/,
+  );
+
+  const smtpCfg = loadApiConfig({
+    DATABASE_URL: 'postgresql://localhost:5432/db',
+    EMAIL_PROVIDER: 'smtp',
+    SMTP_HOST: 'smtp.gmail.com',
+    SMTP_PORT: '465',
+    SMTP_USER: 'exitpass@gmail.com',
+    SMTP_PASS: 'app_password_16_chars',
+    SMTP_FROM: 'Exit_Pass <exitpass@gmail.com>',
+    AUTH_SIGNUP_OTP_CHANNEL: 'sms',
+    AUTH_RECOVERY_OTP_CHANNEL: 'auto',
+  });
+  assert.equal(smtpCfg.emailProvider, 'smtp');
+  assert.equal(smtpCfg.smtpHost, 'smtp.gmail.com');
+  assert.equal(smtpCfg.smtpPort, 465);
+  assert.equal(smtpCfg.smtpSecure, true);
+  assert.equal(smtpCfg.authSignupOtpChannel, 'sms');
+  assert.equal(smtpCfg.authRecoveryOtpChannel, 'auto');
 });
