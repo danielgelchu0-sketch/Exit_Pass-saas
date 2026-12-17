@@ -37,6 +37,36 @@ test('toPlainEnglishErrorMessage translates internal error codes without leaking
   assert.equal(notSubmittedMsg.includes('NOT_SUBMITTED'), false);
 });
 
+test('createApiClient uses same-origin API paths from a phone-accessible Vite server', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { location: { port: '5173' } },
+  });
+  const requestedUrls: string[] = [];
+
+  try {
+    const client = createApiClient({
+      fetchFn: async (input) => {
+        requestedUrls.push(typeof input === 'string' ? input : input.toString());
+        return new Response(JSON.stringify({ disciplines: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+
+    await client.listDisciplines(true);
+    assert.deepEqual(requestedUrls, ['/v1/catalog/disciplines?launchedOnly=true']);
+  } finally {
+    if (originalWindow === undefined) {
+      Reflect.deleteProperty(globalThis, 'window');
+    } else {
+      Object.defineProperty(globalThis, 'window', originalWindow);
+    }
+  }
+});
+
 test('createApiClient calls catalog and profile endpoints and maps errors to ClientRequestError', async () => {
   const calls: Array<{ url: string; method: string; auth: string | null }> = [];
 

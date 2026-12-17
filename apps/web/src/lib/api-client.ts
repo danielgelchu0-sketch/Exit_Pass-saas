@@ -1135,9 +1135,6 @@ function resolveDefaultBaseUrl(): string {
   if (configured !== undefined && configured.trim().length > 0) {
     return configured.trim().replace(/\/+$/, '');
   }
-  if (typeof window !== 'undefined' && window.location.port === '5173') {
-    return 'http://localhost:3000';
-  }
   return '';
 }
 

@@ -5,6 +5,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   renderQuestionContentHtml,
   validateSeedCatalogBundle,
+  type RenderedQuestionContent,
   type ValidatedSeedCatalogBundle,
 } from '@exit-pass/content-schema';
 import { normalizeEthiopianPhone } from '@exit-pass/shared';
@@ -36,8 +37,14 @@ export type SeedCatalogTransactionClient = Pick<
 >;
 
 export interface SeedCatalogPrismaClient {
-  $transaction<T>(fn: (tx: SeedCatalogTransactionClient) => Promise<T>): Promise<T>;
+  $transaction<T>(
+    fn: (tx: SeedCatalogTransactionClient) => Promise<T>,
+    options?: { readonly maxWait?: number; readonly timeout?: number },
+  ): Promise<T>;
 }
+
+const SEED_TRANSACTION_MAX_WAIT_MS = 10_000;
+const SEED_TRANSACTION_TIMEOUT_MS = 120_000;
 
 /**
  * Validate and idempotently seed/import a catalog & sample mock exam bundle into PostgreSQL.
@@ -50,339 +57,361 @@ export async function seedCatalogBundle(
 ): Promise<SeedCatalogSummary> {
   const bundle: ValidatedSeedCatalogBundle = validateSeedCatalogBundle(rawBundle);
 
-  return prisma.$transaction(async (tx) => {
-    const disciplineIdByCode = new Map<string, string>();
-    for (const disc of bundle.disciplines) {
-      const permittedAidsValue =
-        disc.permittedAidsJson === null
-          ? Prisma.DbNull
-          : (disc.permittedAidsJson as Prisma.InputJsonObject);
+  // Pre-render KaTeX before opening the database transaction so large bundles do not hold DB locks during CPU work.
+  const preRenderedExams: ReadonlyArray<ReadonlyArray<RenderedQuestionContent>> =
+    bundle.mockExams.map((exam) =>
+      exam.questions.map((q) =>
+        renderQuestionContentHtml({
+          stemMarkdown: q.stemMarkdown,
+          options: q.options,
+          rationaleMarkdown: q.explanation.rationaleMarkdown,
+        }),
+      ),
+    );
 
-      const saved = await tx.discipline.upsert({
-        where: { code: disc.code },
-        update: {
-          name: disc.name,
-          amharicName: disc.amharicName,
-          isLaunched: disc.isLaunched,
-          examQuestionCount: disc.examQuestionCount,
-          examDurationMinutes: disc.examDurationMinutes,
-          permittedAidsJson: permittedAidsValue,
-        },
-        create: {
-          code: disc.code,
-          name: disc.name,
-          amharicName: disc.amharicName,
-          isLaunched: disc.isLaunched,
-          examQuestionCount: disc.examQuestionCount,
-          examDurationMinutes: disc.examDurationMinutes,
-          permittedAidsJson: permittedAidsValue,
-        },
-        select: { id: true, code: true },
-      });
-      disciplineIdByCode.set(saved.code, saved.id);
-    }
+  return prisma.$transaction(
+    async (tx) => {
+      const disciplineIdByCode = new Map<string, string>();
+      for (const disc of bundle.disciplines) {
+        const permittedAidsValue =
+          disc.permittedAidsJson === null
+            ? Prisma.DbNull
+            : (disc.permittedAidsJson as Prisma.InputJsonObject);
 
-    for (const inst of bundle.institutions) {
-      await tx.institution.upsert({
-        where: { name: inst.name },
-        update: {
-          shortCode: inst.shortCode,
-          type: inst.type,
-          region: inst.region,
-          isActive: inst.isActive,
-        },
-        create: {
-          name: inst.name,
-          shortCode: inst.shortCode,
-          type: inst.type,
-          region: inst.region,
-          isActive: inst.isActive,
-        },
-      });
-    }
-
-    const sittingIdByCode = new Map<string, string>();
-    for (const sitting of bundle.examSittings) {
-      const savedSitting = await tx.examSitting.upsert({
-        where: { code: sitting.code },
-        update: {
-          label: sitting.label,
-          examWindowStart: sitting.examWindowStart,
-          examWindowEnd: sitting.examWindowEnd,
-          passValidFrom: sitting.passValidFrom,
-          passValidUntil: sitting.passValidUntil,
-          passMarkPercent: sitting.passMarkPercent,
-          isActive: sitting.isActive,
-        },
-        create: {
-          code: sitting.code,
-          label: sitting.label,
-          examWindowStart: sitting.examWindowStart,
-          examWindowEnd: sitting.examWindowEnd,
-          passValidFrom: sitting.passValidFrom,
-          passValidUntil: sitting.passValidUntil,
-          passMarkPercent: sitting.passMarkPercent,
-          isActive: sitting.isActive,
-        },
-        select: { id: true, code: true },
-      });
-      sittingIdByCode.set(savedSitting.code, savedSitting.id);
-    }
-
-    for (const prod of bundle.products) {
-      const examSittingId = sittingIdByCode.get(prod.sittingCode);
-      if (examSittingId === undefined) {
-        throw new Error(`Missing examSittingId for ${prod.sittingCode}`);
-      }
-      const disciplineId =
-        prod.disciplineCode !== null ? (disciplineIdByCode.get(prod.disciplineCode) ?? null) : null;
-      if (prod.disciplineCode !== null && disciplineId === null) {
-        throw new Error(`Missing disciplineId for ${prod.disciplineCode}`);
-      }
-
-      const savedProduct = await tx.product.upsert({
-        where: { code: prod.code },
-        update: {
-          name: prod.name,
-          type: prod.type,
-          disciplineId,
-          examSittingId,
-          isActive: prod.isActive,
-        },
-        create: {
-          code: prod.code,
-          name: prod.name,
-          type: prod.type,
-          disciplineId,
-          examSittingId,
-          isActive: prod.isActive,
-        },
-        select: { id: true },
-      });
-
-      const latestPrice = await tx.priceVersion.findFirst({
-        where: { productId: savedProduct.id },
-        orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
-        select: {
-          id: true,
-          amountMinor: true,
-          taxMinor: true,
-          isTaxInclusive: true,
-        },
-      });
-      if (
-        latestPrice === null ||
-        latestPrice.amountMinor !== prod.amountMinor ||
-        latestPrice.taxMinor !== prod.taxMinor ||
-        latestPrice.isTaxInclusive !== prod.isTaxInclusive
-      ) {
-        await tx.priceVersion.create({
-          data: {
-            productId: savedProduct.id,
-            currency: 'ETB',
-            amountMinor: prod.amountMinor,
-            taxMinor: prod.taxMinor,
-            isTaxInclusive: prod.isTaxInclusive,
-            effectiveFrom: prod.effectiveFrom,
-          },
-        });
-      }
-    }
-
-    const blueprintLookup = new Map<
-      string,
-      { readonly blueprintId: string; readonly moduleIdByCode: ReadonlyMap<string, string> }
-    >();
-    let blueprintModulesUpserted = 0;
-
-    for (const bp of bundle.blueprints) {
-      const disciplineId = disciplineIdByCode.get(bp.disciplineCode);
-      if (disciplineId === undefined) {
-        throw new Error(`Missing disciplineId for ${bp.disciplineCode}`);
-      }
-
-      const savedBp = await tx.blueprint.upsert({
-        where: {
-          disciplineId_versionNumber: {
-            disciplineId,
-            versionNumber: bp.versionNumber,
-          },
-        },
-        update: {
-          sourceRef: bp.sourceRef,
-          reviewStatus: bp.reviewStatus,
-          effectiveFrom: bp.effectiveFrom,
-        },
-        create: {
-          disciplineId,
-          versionNumber: bp.versionNumber,
-          sourceRef: bp.sourceRef,
-          reviewStatus: bp.reviewStatus,
-          effectiveFrom: bp.effectiveFrom,
-        },
-        select: { id: true },
-      });
-
-      const moduleIdByCode = new Map<string, string>();
-      for (const mod of bp.modules) {
-        const savedMod = await tx.blueprintModule.upsert({
-          where: {
-            blueprintId_code: {
-              blueprintId: savedBp.id,
-              code: mod.code,
-            },
-          },
+        const saved = await tx.discipline.upsert({
+          where: { code: disc.code },
           update: {
-            title: mod.title,
-            amharicTitle: mod.amharicTitle,
-            weightPercent: mod.weightPercent,
-            sortOrder: mod.sortOrder,
+            name: disc.name,
+            amharicName: disc.amharicName,
+            isLaunched: disc.isLaunched,
+            examQuestionCount: disc.examQuestionCount,
+            examDurationMinutes: disc.examDurationMinutes,
+            permittedAidsJson: permittedAidsValue,
           },
           create: {
-            blueprintId: savedBp.id,
-            code: mod.code,
-            title: mod.title,
-            amharicTitle: mod.amharicTitle,
-            weightPercent: mod.weightPercent,
-            sortOrder: mod.sortOrder,
+            code: disc.code,
+            name: disc.name,
+            amharicName: disc.amharicName,
+            isLaunched: disc.isLaunched,
+            examQuestionCount: disc.examQuestionCount,
+            examDurationMinutes: disc.examDurationMinutes,
+            permittedAidsJson: permittedAidsValue,
           },
           select: { id: true, code: true },
         });
-        moduleIdByCode.set(savedMod.code, savedMod.id);
-        blueprintModulesUpserted += 1;
+        disciplineIdByCode.set(saved.code, saved.id);
       }
 
-      blueprintLookup.set(`${bp.disciplineCode}@${bp.versionNumber}`, {
-        blueprintId: savedBp.id,
-        moduleIdByCode,
-      });
-    }
-
-    let mockExamsCreated = 0;
-    let questionsCreated = 0;
-
-    if (bundle.mockExams.length > 0) {
-      let operatorUser = await tx.user.findFirst({
-        where: { role: 'SUPER_ADMIN', status: 'ACTIVE' },
-        select: { id: true },
-      });
-      if (operatorUser === null) {
-        operatorUser = await tx.user.create({
-          data: {
-            role: 'SUPER_ADMIN',
-            status: 'ACTIVE',
-            displayName: 'Exit_Pass Seed Operator',
+      for (const inst of bundle.institutions) {
+        await tx.institution.upsert({
+          where: { name: inst.name },
+          update: {
+            shortCode: inst.shortCode,
+            type: inst.type,
+            region: inst.region,
+            isActive: inst.isActive,
           },
-          select: { id: true },
+          create: {
+            name: inst.name,
+            shortCode: inst.shortCode,
+            type: inst.type,
+            region: inst.region,
+            isActive: inst.isActive,
+          },
         });
       }
 
-      for (const exam of bundle.mockExams) {
-        const disciplineId = disciplineIdByCode.get(exam.disciplineCode);
-        const bpEntry = blueprintLookup.get(`${exam.disciplineCode}@${exam.blueprintVersion}`);
-        if (disciplineId === undefined || bpEntry === undefined) {
-          throw new Error(
-            `Missing blueprint ${exam.disciplineCode}@${exam.blueprintVersion} for mock exam "${exam.title}"`,
-          );
+      const sittingIdByCode = new Map<string, string>();
+      for (const sitting of bundle.examSittings) {
+        const savedSitting = await tx.examSitting.upsert({
+          where: { code: sitting.code },
+          update: {
+            label: sitting.label,
+            examWindowStart: sitting.examWindowStart,
+            examWindowEnd: sitting.examWindowEnd,
+            passValidFrom: sitting.passValidFrom,
+            passValidUntil: sitting.passValidUntil,
+            passMarkPercent: sitting.passMarkPercent,
+            isActive: sitting.isActive,
+          },
+          create: {
+            code: sitting.code,
+            label: sitting.label,
+            examWindowStart: sitting.examWindowStart,
+            examWindowEnd: sitting.examWindowEnd,
+            passValidFrom: sitting.passValidFrom,
+            passValidUntil: sitting.passValidUntil,
+            passMarkPercent: sitting.passMarkPercent,
+            isActive: sitting.isActive,
+          },
+          select: { id: true, code: true },
+        });
+        sittingIdByCode.set(savedSitting.code, savedSitting.id);
+      }
+
+      for (const prod of bundle.products) {
+        const examSittingId = sittingIdByCode.get(prod.sittingCode);
+        if (examSittingId === undefined) {
+          throw new Error(`Missing examSittingId for ${prod.sittingCode}`);
+        }
+        const disciplineId =
+          prod.disciplineCode !== null
+            ? (disciplineIdByCode.get(prod.disciplineCode) ?? null)
+            : null;
+        if (prod.disciplineCode !== null && disciplineId === null) {
+          throw new Error(`Missing disciplineId for ${prod.disciplineCode}`);
         }
 
-        const existingExam = await tx.mockExam.findFirst({
-          where: {
+        const savedProduct = await tx.product.upsert({
+          where: { code: prod.code },
+          update: {
+            name: prod.name,
+            type: prod.type,
             disciplineId,
-            blueprintId: bpEntry.blueprintId,
-            title: exam.title,
+            examSittingId,
+            isActive: prod.isActive,
+          },
+          create: {
+            code: prod.code,
+            name: prod.name,
+            type: prod.type,
+            disciplineId,
+            examSittingId,
+            isActive: prod.isActive,
           },
           select: { id: true },
         });
 
-        if (existingExam !== null) {
-          continue;
+        const latestPrice = await tx.priceVersion.findFirst({
+          where: { productId: savedProduct.id },
+          orderBy: [{ effectiveFrom: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            id: true,
+            amountMinor: true,
+            taxMinor: true,
+            isTaxInclusive: true,
+          },
+        });
+        if (
+          latestPrice === null ||
+          latestPrice.amountMinor !== prod.amountMinor ||
+          latestPrice.taxMinor !== prod.taxMinor ||
+          latestPrice.isTaxInclusive !== prod.isTaxInclusive
+        ) {
+          await tx.priceVersion.create({
+            data: {
+              productId: savedProduct.id,
+              currency: 'ETB',
+              amountMinor: prod.amountMinor,
+              taxMinor: prod.taxMinor,
+              isTaxInclusive: prod.isTaxInclusive,
+              effectiveFrom: prod.effectiveFrom,
+            },
+          });
+        }
+      }
+
+      const blueprintLookup = new Map<
+        string,
+        { readonly blueprintId: string; readonly moduleIdByCode: ReadonlyMap<string, string> }
+      >();
+      let blueprintModulesUpserted = 0;
+
+      for (const bp of bundle.blueprints) {
+        const disciplineId = disciplineIdByCode.get(bp.disciplineCode);
+        if (disciplineId === undefined) {
+          throw new Error(`Missing disciplineId for ${bp.disciplineCode}`);
         }
 
-        const createdQuestionIds: string[] = [];
-        for (const q of exam.questions) {
-          const blueprintModuleId = bpEntry.moduleIdByCode.get(q.moduleCode);
-          if (blueprintModuleId === undefined) {
-            throw new Error(`Missing module ${q.moduleCode} in blueprint`);
-          }
-
-          const rendered = renderQuestionContentHtml({
-            stemMarkdown: q.stemMarkdown,
-            options: q.options,
-            rationaleMarkdown: q.explanation.rationaleMarkdown,
-          });
-
-          const createdQuestion = await tx.question.create({
-            data: {
+        const savedBp = await tx.blueprint.upsert({
+          where: {
+            disciplineId_versionNumber: {
               disciplineId,
-              blueprintModuleId,
-              authorId: operatorUser.id,
-              stemMarkdown: q.stemMarkdown,
-              stemRenderedHtml: rendered.stemRenderedHtml,
-              provenanceNote: q.provenanceNote,
-              licenceStatus: q.licenceStatus,
-              reviewStatus: q.reviewStatus,
-              publishedAt: q.reviewStatus === 'PUBLISHED' ? now : null,
-              createdAt: new Date(now.getTime() + createdQuestionIds.length),
-              options: {
-                create: q.options.map((opt) => ({
-                  optionIndex: opt.optionIndex,
-                  label: opt.label,
-                  bodyMarkdown: opt.bodyMarkdown,
-                  bodyRenderedHtml: rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
-                  isCorrect: opt.isCorrect,
-                })),
+              versionNumber: bp.versionNumber,
+            },
+          },
+          update: {
+            sourceRef: bp.sourceRef,
+            reviewStatus: bp.reviewStatus,
+            effectiveFrom: bp.effectiveFrom,
+          },
+          create: {
+            disciplineId,
+            versionNumber: bp.versionNumber,
+            sourceRef: bp.sourceRef,
+            reviewStatus: bp.reviewStatus,
+            effectiveFrom: bp.effectiveFrom,
+          },
+          select: { id: true },
+        });
+
+        const moduleIdByCode = new Map<string, string>();
+        for (const mod of bp.modules) {
+          const savedMod = await tx.blueprintModule.upsert({
+            where: {
+              blueprintId_code: {
+                blueprintId: savedBp.id,
+                code: mod.code,
               },
-              explanation: {
-                create: {
-                  rationaleMarkdown: q.explanation.rationaleMarkdown,
-                  rationaleHtml: rendered.rationaleHtml,
-                  amharicConceptNotes: q.explanation.amharicConceptNotes,
-                  reviewStatus: q.reviewStatus,
-                  amharicReviewStatus:
-                    q.explanation.amharicConceptNotes !== null ? q.reviewStatus : 'DRAFT',
-                },
-              },
+            },
+            update: {
+              title: mod.title,
+              amharicTitle: mod.amharicTitle,
+              weightPercent: mod.weightPercent,
+              sortOrder: mod.sortOrder,
+            },
+            create: {
+              blueprintId: savedBp.id,
+              code: mod.code,
+              title: mod.title,
+              amharicTitle: mod.amharicTitle,
+              weightPercent: mod.weightPercent,
+              sortOrder: mod.sortOrder,
+            },
+            select: { id: true, code: true },
+          });
+          moduleIdByCode.set(savedMod.code, savedMod.id);
+          blueprintModulesUpserted += 1;
+        }
+
+        blueprintLookup.set(`${bp.disciplineCode}@${bp.versionNumber}`, {
+          blueprintId: savedBp.id,
+          moduleIdByCode,
+        });
+      }
+
+      let mockExamsCreated = 0;
+      let questionsCreated = 0;
+
+      if (bundle.mockExams.length > 0) {
+        let operatorUser = await tx.user.findFirst({
+          where: { role: 'SUPER_ADMIN', status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (operatorUser === null) {
+          operatorUser = await tx.user.create({
+            data: {
+              role: 'SUPER_ADMIN',
+              status: 'ACTIVE',
+              displayName: 'Exit_Pass Seed Operator',
             },
             select: { id: true },
           });
-          createdQuestionIds.push(createdQuestion.id);
-          questionsCreated += 1;
         }
 
-        await tx.mockExam.create({
-          data: {
-            disciplineId,
-            blueprintId: bpEntry.blueprintId,
-            title: exam.title,
-            examYear: exam.examYear,
-            isFreeEligible: exam.isFreeEligible,
-            durationMinutes: exam.durationMinutes,
-            questionCount: createdQuestionIds.length,
-            reviewStatus: exam.reviewStatus,
-            items: {
-              create: createdQuestionIds.map((questionId, sortOrder) => ({
-                questionId,
-                sortOrder: sortOrder + 1,
-              })),
-            },
-          },
-        });
-        mockExamsCreated += 1;
-      }
-    }
+        for (let examIdx = 0; examIdx < bundle.mockExams.length; examIdx += 1) {
+          const exam = bundle.mockExams[examIdx];
+          const renderedQuestions = preRenderedExams[examIdx];
+          if (exam === undefined || renderedQuestions === undefined) {
+            continue;
+          }
+          const disciplineId = disciplineIdByCode.get(exam.disciplineCode);
+          const bpEntry = blueprintLookup.get(`${exam.disciplineCode}@${exam.blueprintVersion}`);
+          if (disciplineId === undefined || bpEntry === undefined) {
+            throw new Error(
+              `Missing blueprint ${exam.disciplineCode}@${exam.blueprintVersion} for mock exam "${exam.title}"`,
+            );
+          }
 
-    return {
-      disciplinesUpserted: bundle.disciplines.length,
-      institutionsUpserted: bundle.institutions.length,
-      examSittingsUpserted: bundle.examSittings.length,
-      blueprintsUpserted: bundle.blueprints.length,
-      blueprintModulesUpserted,
-      productsUpserted: bundle.products.length,
-      mockExamsCreated,
-      questionsCreated,
-    };
-  });
+          const existingExam = await tx.mockExam.findFirst({
+            where: {
+              disciplineId,
+              blueprintId: bpEntry.blueprintId,
+              title: exam.title,
+            },
+            select: { id: true },
+          });
+
+          if (existingExam !== null) {
+            continue;
+          }
+
+          const createdQuestionIds: string[] = [];
+          for (let qIdx = 0; qIdx < exam.questions.length; qIdx += 1) {
+            const q = exam.questions[qIdx];
+            const rendered = renderedQuestions[qIdx];
+            if (q === undefined || rendered === undefined) {
+              continue;
+            }
+            const blueprintModuleId = bpEntry.moduleIdByCode.get(q.moduleCode);
+            if (blueprintModuleId === undefined) {
+              throw new Error(`Missing module ${q.moduleCode} in blueprint`);
+            }
+
+            const createdQuestion = await tx.question.create({
+              data: {
+                disciplineId,
+                blueprintModuleId,
+                authorId: operatorUser.id,
+                stemMarkdown: q.stemMarkdown,
+                stemRenderedHtml: rendered.stemRenderedHtml,
+                provenanceNote: q.provenanceNote,
+                licenceStatus: q.licenceStatus,
+                reviewStatus: q.reviewStatus,
+                publishedAt: q.reviewStatus === 'PUBLISHED' ? now : null,
+                createdAt: new Date(now.getTime() + createdQuestionIds.length),
+                options: {
+                  create: q.options.map((opt) => ({
+                    optionIndex: opt.optionIndex,
+                    label: opt.label,
+                    bodyMarkdown: opt.bodyMarkdown,
+                    bodyRenderedHtml:
+                      rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
+                    isCorrect: opt.isCorrect,
+                  })),
+                },
+                explanation: {
+                  create: {
+                    rationaleMarkdown: q.explanation.rationaleMarkdown,
+                    rationaleHtml: rendered.rationaleHtml,
+                    amharicConceptNotes: q.explanation.amharicConceptNotes,
+                    reviewStatus: q.reviewStatus,
+                    amharicReviewStatus:
+                      q.explanation.amharicConceptNotes !== null ? q.reviewStatus : 'DRAFT',
+                  },
+                },
+              },
+              select: { id: true },
+            });
+            createdQuestionIds.push(createdQuestion.id);
+            questionsCreated += 1;
+          }
+
+          await tx.mockExam.create({
+            data: {
+              disciplineId,
+              blueprintId: bpEntry.blueprintId,
+              title: exam.title,
+              examYear: exam.examYear,
+              isFreeEligible: exam.isFreeEligible,
+              durationMinutes: exam.durationMinutes,
+              questionCount: createdQuestionIds.length,
+              reviewStatus: exam.reviewStatus,
+              items: {
+                create: createdQuestionIds.map((questionId, sortOrder) => ({
+                  questionId,
+                  sortOrder: sortOrder + 1,
+                })),
+              },
+            },
+          });
+          mockExamsCreated += 1;
+        }
+      }
+
+      return {
+        disciplinesUpserted: bundle.disciplines.length,
+        institutionsUpserted: bundle.institutions.length,
+        examSittingsUpserted: bundle.examSittings.length,
+        blueprintsUpserted: bundle.blueprints.length,
+        blueprintModulesUpserted,
+        productsUpserted: bundle.products.length,
+        mockExamsCreated,
+        questionsCreated,
+      };
+    },
+    { maxWait: SEED_TRANSACTION_MAX_WAIT_MS, timeout: SEED_TRANSACTION_TIMEOUT_MS },
+  );
 }
 
 function parseCliArgs(argv: readonly string[]): {

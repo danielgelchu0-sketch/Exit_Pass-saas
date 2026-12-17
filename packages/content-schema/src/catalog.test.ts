@@ -187,15 +187,27 @@ test('validateSeedCatalogBundle validates the Wave-1 catalog JSON file and rejec
   assert.equal(validated.institutions.length, 7);
   assert.equal(validated.institutions[0]?.name, 'Haramaya University');
   assert.equal(validated.examSittings.length, 1);
-  assert.equal(validated.blueprints.length, 6);
+  assert.equal(validated.blueprints.length, 8);
   assert.equal(validated.products.length, 1);
   assert.equal(validated.products[0]?.amountMinor, 9900);
-  assert.equal(validated.mockExams.length, 4);
+  assert.equal(validated.mockExams.length, 10);
   assert.equal(validated.mockExams[0]?.questions.length, 18);
   assert.equal(validated.mockExams[1]?.questions.length, 18);
   assert.equal(validated.mockExams[2]?.questions.length, 18);
   assert.equal(validated.mockExams[3]?.disciplineCode, 'CIVIL_ENG');
   assert.equal(validated.mockExams[3]?.questions.length, 80);
+  assert.equal(validated.mockExams[4]?.disciplineCode, 'ACCT_FIN');
+  assert.equal(validated.mockExams[4]?.questions.length, 88);
+  assert.equal(validated.mockExams[5]?.disciplineCode, 'CHEM_ENG');
+  assert.equal(validated.mockExams[5]?.questions.length, 97);
+  assert.equal(validated.mockExams[6]?.disciplineCode, 'CIVIL_ENG');
+  assert.equal(validated.mockExams[6]?.questions.length, 111);
+  assert.equal(validated.mockExams[7]?.disciplineCode, 'CIVIL_ENG');
+  assert.equal(validated.mockExams[7]?.questions.length, 100);
+  assert.equal(validated.mockExams[8]?.disciplineCode, 'CS_SE');
+  assert.equal(validated.mockExams[8]?.questions.length, 99);
+  assert.equal(validated.mockExams[9]?.disciplineCode, 'NURS_PH');
+  assert.equal(validated.mockExams[9]?.questions.length, 77);
 
   // Reject unverified provenance in seed bundle
   const tamperedMockExams = structuredClone(raw['mockExams']) as Array<Record<string, unknown>>;

@@ -23,9 +23,12 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspace=@exit-pass/web",
     "budget": "node scripts/check-bundle-budget.mjs",
-    "db:seed": "node --experimental-strip-types apps/api/src/catalog/seed-catalog.ts"
+    "db:seed": "node --experimental-strip-types apps/api/src/catalog/seed-catalog.ts",
+    "db:import-dept": "node --experimental-strip-types apps/api/src/catalog/import-department-bundle.ts"
   },
   "dependencies": {
-    "@prisma/client": "^6.19.3"
+    "@prisma/client": "^6.19.3",
+    "mammoth": "^1.13.1",
+    "pdf-parse": "^2.4.5"
   }
 }

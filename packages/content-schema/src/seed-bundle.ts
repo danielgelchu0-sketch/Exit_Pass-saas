@@ -78,10 +78,10 @@ export interface ValidatedSeedCatalogBundle {
   readonly products: readonly ValidatedSeedProduct[];
 }
 
-function collectSeedQuestion(
+export function collectSeedQuestion(
   raw: unknown,
   path: string,
-  validModuleCodes: ReadonlySet<string>,
+  validModuleCodes: ReadonlySet<string> | null,
   issues: ContentValidationIssue[],
 ): ValidatedSeedQuestion | null {
   if (!isPlainRecord(raw)) {
@@ -93,7 +93,7 @@ function collectSeedQuestion(
     max: 40,
     pattern: SLUG_CODE_PATTERN,
   });
-  if (moduleCode !== null && !validModuleCodes.has(moduleCode)) {
+  if (moduleCode !== null && validModuleCodes !== null && !validModuleCodes.has(moduleCode)) {
     issues.push({
       path: `${path}.moduleCode`,
       code: 'UNKNOWN_REFERENCE',
@@ -158,6 +158,130 @@ function collectSeedQuestion(
     reviewStatus,
     options,
     explanation,
+  };
+}
+
+/** Validate a single seed MockExam entry against an optional map of known blueprint module codes. */
+export function collectSeedMockExam(
+  examRaw: unknown,
+  examPath: string,
+  blueprintModuleMap: ReadonlyMap<string, ReadonlySet<string>> | null,
+  issues: ContentValidationIssue[],
+): ValidatedSeedMockExam | null {
+  if (!isPlainRecord(examRaw)) {
+    issues.push({
+      path: examPath,
+      code: 'INVALID_TYPE',
+      message: `${examPath} must be an object`,
+    });
+    return null;
+  }
+
+  const disciplineCode = readTrimmedString(
+    examRaw['disciplineCode'],
+    `${examPath}.disciplineCode`,
+    issues,
+    { max: 40, pattern: DISCIPLINE_CODE_PATTERN },
+  );
+  const blueprintVersion = readIntRange(
+    examRaw['blueprintVersion'],
+    `${examPath}.blueprintVersion`,
+    issues,
+    1,
+    1000,
+  );
+  const title = readTrimmedString(examRaw['title'], `${examPath}.title`, issues, { max: 160 });
+  const rawExamYear = examRaw['examYear'];
+  const examYear =
+    rawExamYear === undefined || rawExamYear === null
+      ? title !== null
+        ? extractExamYearFromTitle(title)
+        : null
+      : readIntRange(rawExamYear, `${examPath}.examYear`, issues, MIN_EXAM_YEAR, MAX_EXAM_YEAR);
+  const isFreeEligible = readBoolean(
+    examRaw['isFreeEligible'],
+    `${examPath}.isFreeEligible`,
+    issues,
+    false,
+  );
+  const durationMinutes = readIntRange(
+    examRaw['durationMinutes'],
+    `${examPath}.durationMinutes`,
+    issues,
+    1,
+    480,
+  );
+
+  const rawReview = examRaw['reviewStatus'] ?? 'PUBLISHED';
+  let reviewStatus: SeedPublishStatus | null = null;
+  if (rawReview === 'DRAFT' || rawReview === 'PUBLISHED') {
+    reviewStatus = rawReview;
+  } else {
+    issues.push({
+      path: `${examPath}.reviewStatus`,
+      code: 'INVALID_FORMAT',
+      message: `${examPath}.reviewStatus must be "DRAFT" or "PUBLISHED"`,
+    });
+  }
+
+  let validModules: ReadonlySet<string> | null = null;
+  if (blueprintModuleMap !== null && disciplineCode !== null && blueprintVersion !== null) {
+    const key = `${disciplineCode}@${blueprintVersion}`;
+    const foundModules = blueprintModuleMap.get(key);
+    if (foundModules === undefined) {
+      issues.push({
+        path: examPath,
+        code: 'UNKNOWN_REFERENCE',
+        message: `Mock exam references unknown blueprint ${key}`,
+      });
+      validModules = new Set();
+    } else {
+      validModules = foundModules;
+    }
+  }
+
+  const questions: ValidatedSeedQuestion[] = [];
+  const rawQuestions = examRaw['questions'];
+  if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
+    issues.push({
+      path: `${examPath}.questions`,
+      code: 'REQUIRED',
+      message: `${examPath}.questions must be a non-empty array`,
+    });
+  } else {
+    rawQuestions.forEach((qRaw, qIdx) => {
+      const parsedQ = collectSeedQuestion(
+        qRaw,
+        `${examPath}.questions[${qIdx}]`,
+        validModules,
+        issues,
+      );
+      if (parsedQ !== null) {
+        questions.push(parsedQ);
+      }
+    });
+  }
+
+  if (
+    disciplineCode === null ||
+    blueprintVersion === null ||
+    title === null ||
+    isFreeEligible === null ||
+    durationMinutes === null ||
+    reviewStatus === null
+  ) {
+    return null;
+  }
+
+  return {
+    disciplineCode,
+    blueprintVersion,
+    title,
+    examYear: examYear ?? null,
+    isFreeEligible,
+    durationMinutes,
+    reviewStatus,
+    questions,
   };
 }
 
@@ -297,118 +421,14 @@ export function validateSeedCatalogBundle(raw: unknown): ValidatedSeedCatalogBun
     });
   } else {
     rawMockExams.forEach((examRaw, idx) => {
-      const examPath = `mockExams[${idx}]`;
-      if (!isPlainRecord(examRaw)) {
-        issues.push({
-          path: examPath,
-          code: 'INVALID_TYPE',
-          message: `${examPath} must be an object`,
-        });
-        return;
-      }
-
-      const disciplineCode = readTrimmedString(
-        examRaw['disciplineCode'],
-        `${examPath}.disciplineCode`,
+      const parsedExam = collectSeedMockExam(
+        examRaw,
+        `mockExams[${idx}]`,
+        blueprintModuleMap,
         issues,
-        { max: 40, pattern: DISCIPLINE_CODE_PATTERN },
       );
-      const blueprintVersion = readIntRange(
-        examRaw['blueprintVersion'],
-        `${examPath}.blueprintVersion`,
-        issues,
-        1,
-        1000,
-      );
-      const title = readTrimmedString(examRaw['title'], `${examPath}.title`, issues, { max: 160 });
-      const rawExamYear = examRaw['examYear'];
-      const examYear =
-        rawExamYear === undefined || rawExamYear === null
-          ? title !== null
-            ? extractExamYearFromTitle(title)
-            : null
-          : readIntRange(rawExamYear, `${examPath}.examYear`, issues, MIN_EXAM_YEAR, MAX_EXAM_YEAR);
-      const isFreeEligible = readBoolean(
-        examRaw['isFreeEligible'],
-        `${examPath}.isFreeEligible`,
-        issues,
-        false,
-      );
-      const durationMinutes = readIntRange(
-        examRaw['durationMinutes'],
-        `${examPath}.durationMinutes`,
-        issues,
-        1,
-        480,
-      );
-
-      const rawReview = examRaw['reviewStatus'] ?? 'PUBLISHED';
-      let reviewStatus: SeedPublishStatus | null = null;
-      if (rawReview === 'DRAFT' || rawReview === 'PUBLISHED') {
-        reviewStatus = rawReview;
-      } else {
-        issues.push({
-          path: `${examPath}.reviewStatus`,
-          code: 'INVALID_FORMAT',
-          message: `${examPath}.reviewStatus must be "DRAFT" or "PUBLISHED"`,
-        });
-      }
-
-      let validModules: ReadonlySet<string> = new Set();
-      if (disciplineCode !== null && blueprintVersion !== null) {
-        const key = `${disciplineCode}@${blueprintVersion}`;
-        const foundModules = blueprintModuleMap.get(key);
-        if (foundModules === undefined) {
-          issues.push({
-            path: examPath,
-            code: 'UNKNOWN_REFERENCE',
-            message: `Mock exam references unknown blueprint ${key}`,
-          });
-        } else {
-          validModules = foundModules;
-        }
-      }
-
-      const questions: ValidatedSeedQuestion[] = [];
-      const rawQuestions = examRaw['questions'];
-      if (!Array.isArray(rawQuestions) || rawQuestions.length === 0) {
-        issues.push({
-          path: `${examPath}.questions`,
-          code: 'REQUIRED',
-          message: `${examPath}.questions must be a non-empty array`,
-        });
-      } else {
-        rawQuestions.forEach((qRaw, qIdx) => {
-          const parsedQ = collectSeedQuestion(
-            qRaw,
-            `${examPath}.questions[${qIdx}]`,
-            validModules,
-            issues,
-          );
-          if (parsedQ !== null) {
-            questions.push(parsedQ);
-          }
-        });
-      }
-
-      if (
-        disciplineCode !== null &&
-        blueprintVersion !== null &&
-        title !== null &&
-        isFreeEligible !== null &&
-        durationMinutes !== null &&
-        reviewStatus !== null
-      ) {
-        mockExams.push({
-          disciplineCode,
-          blueprintVersion,
-          title,
-          examYear: examYear ?? null,
-          isFreeEligible,
-          durationMinutes,
-          reviewStatus,
-          questions,
-        });
+      if (parsedExam !== null) {
+        mockExams.push(parsedExam);
       }
     });
   }

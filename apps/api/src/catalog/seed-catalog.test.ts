@@ -249,21 +249,21 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
   assert.equal(firstRun.disciplinesUpserted, 98);
   assert.equal(firstRun.institutionsUpserted, 7);
   assert.equal(firstRun.examSittingsUpserted, 1);
-  assert.equal(firstRun.blueprintsUpserted, 6);
-  assert.equal(firstRun.blueprintModulesUpserted, 27);
+  assert.equal(firstRun.blueprintsUpserted, 8);
+  assert.equal(firstRun.blueprintModulesUpserted, 35);
   assert.equal(firstRun.productsUpserted, 1);
-  assert.equal(firstRun.mockExamsCreated, 4);
-  assert.equal(firstRun.questionsCreated, 134);
+  assert.equal(firstRun.mockExamsCreated, 10);
+  assert.equal(firstRun.questionsCreated, 706);
   assert.deepEqual(mem.counts(), {
     disciplines: 98,
     institutions: 7,
     examSittings: 1,
-    blueprints: 6,
-    blueprintModules: 27,
+    blueprints: 8,
+    blueprintModules: 35,
     products: 1,
     priceVersions: 1,
-    questions: 134,
-    mockExams: 4,
+    questions: 706,
+    mockExams: 10,
   });
 
   // Civil Engineering questions preserve exact PDF order via monotonic createdAt
@@ -287,12 +287,12 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
     disciplines: 98,
     institutions: 7,
     examSittings: 1,
-    blueprints: 6,
-    blueprintModules: 27,
+    blueprints: 8,
+    blueprintModules: 35,
     products: 1,
     priceVersions: 1,
-    questions: 134,
-    mockExams: 4,
+    questions: 706,
+    mockExams: 10,
   });
 });
 
