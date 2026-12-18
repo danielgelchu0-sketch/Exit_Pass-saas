@@ -9,7 +9,7 @@ import {
 
 test('toPlainEnglishErrorMessage translates internal error codes without leaking jargon or HTTP numbers', () => {
   const entitlementMsg = toPlainEnglishErrorMessage(403, 'ENTITLEMENT_REQUIRED');
-  assert.ok(entitlementMsg.includes('Full Access'));
+  assert.ok(entitlementMsg.includes('paid access'));
   assert.equal(entitlementMsg.includes('403'), false);
   assert.equal(entitlementMsg.includes('ENTITLEMENT_REQUIRED'), false);
 
@@ -20,6 +20,20 @@ test('toPlainEnglishErrorMessage translates internal error codes without leaking
   const otpVerifyUnauthorized = toPlainEnglishErrorMessage(401, 'UNAUTHORIZED', 'otp-verify');
   assert.ok(otpVerifyUnauthorized.includes('6 digits'));
   assert.equal(otpVerifyUnauthorized.includes('401'), false);
+
+  const otpVerifyValidation = toPlainEnglishErrorMessage(400, 'VALIDATION_ERROR', 'otp-verify');
+  assert.ok(otpVerifyValidation.includes('code you received'));
+  assert.equal(otpVerifyValidation.includes('SMS'), false);
+  assert.ok(
+    toPlainEnglishErrorMessage(503, 'SERVICE_UNAVAILABLE', 'otp-request').includes(
+      'send your verification code',
+    ),
+  );
+  assert.ok(
+    toPlainEnglishErrorMessage(503, 'SERVICE_UNAVAILABLE', 'otp-verify').includes(
+      'check your code',
+    ),
+  );
 
   const sessionExpired = toPlainEnglishErrorMessage(401, 'UNAUTHORIZED', 'profile');
   assert.equal(sessionExpired, 'Please sign in again.');
@@ -180,7 +194,7 @@ test('createApiClient calls catalog and profile endpoints and maps errors to Cli
       assert.equal(err.code, 'ENTITLEMENT_REQUIRED');
       assert.equal(err.userMessage.includes('ENTITLEMENT_REQUIRED'), false);
       assert.equal(err.userMessage.includes('403'), false);
-      assert.ok(err.userMessage.includes('Full Access'));
+      assert.ok(err.userMessage.includes('paid access'));
       return true;
     },
   );
@@ -920,9 +934,38 @@ test('createApiClient maps DISCIPLINE_LOCKED profile error clearly', async () =>
   );
 });
 
+test('createApiClient explains when paid exams are not available for a department', async () => {
+  const client = createApiClient({
+    baseUrl: 'https://api.example.test',
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'No exams available',
+            details: { reason: 'NO_EXAMS_AVAILABLE' },
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      ),
+  });
+
+  await assert.rejects(
+    () =>
+      client.createOrder('jwt', {
+        productId: 'prod-1',
+        idempotencyKey: 'idem-no-exams',
+      }),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.reason === 'NO_EXAMS_AVAILABLE' &&
+      err.userMessage.includes('There are no practice exams'),
+  );
+});
+
 test('createApiClient sends hybrid email OTP request fields and maps recovery/signup error reasons', async () => {
   const capturedBodies: string[] = [];
-  let mode: 'ok' | 'exists' | 'missing-email' = 'ok';
+  let mode: 'ok' | 'exists' | 'missing-email' | 'email-expired' = 'ok';
 
   const mockFetch: typeof fetch = async (_url, init) => {
     if (typeof init?.body === 'string') {
@@ -952,12 +995,24 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
         { status: 409, headers: { 'Content-Type': 'application/json' } },
       );
     }
+    if (mode === 'missing-email') {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'No recovery email',
+            details: { reason: 'RECOVERY_EMAIL_MISSING' },
+          },
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     return new Response(
       JSON.stringify({
         error: {
           code: 'FORBIDDEN',
-          message: 'No recovery email',
-          details: { reason: 'RECOVERY_EMAIL_MISSING' },
+          message: 'Email proof expired',
+          details: { reason: 'SIGNUP_EMAIL_NOT_VERIFIED' },
         },
       }),
       { status: 403, headers: { 'Content-Type': 'application/json' } },
@@ -996,5 +1051,46 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
         consentAccepted: true,
       }),
     (err: unknown) => err instanceof ClientRequestError && err.reason === 'RECOVERY_EMAIL_MISSING',
+  );
+
+  mode = 'email-expired';
+  await assert.rejects(
+    () =>
+      client.requestOtp({
+        phone: '0911223344',
+        purpose: 'signup_phone',
+        consentAccepted: true,
+      }),
+    (err: unknown) =>
+      err instanceof ClientRequestError &&
+      err.reason === 'SIGNUP_EMAIL_NOT_VERIFIED' &&
+      err.userMessage.includes('Verify your email again'),
+  );
+});
+
+test('verifySignupEmailOtp posts the email challenge code to the dedicated endpoint', async () => {
+  let capturedUrl = '';
+  let capturedBody = '';
+  const client = createApiClient({
+    baseUrl: 'https://api.example.test',
+    fetchFn: async (input, init) => {
+      capturedUrl = String(input);
+      capturedBody = String(init?.body ?? '');
+      return new Response(JSON.stringify({ verified: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  });
+
+  const result = await client.verifySignupEmailOtp({
+    challengeId: '4a4b9cd3-b31b-4ddf-9226-192e22f2bc8f',
+    code: '483921',
+  });
+  assert.equal(result.verified, true);
+  assert.equal(capturedUrl, 'https://api.example.test/v1/auth/otp/verify-email');
+  assert.equal(
+    capturedBody,
+    JSON.stringify({ challengeId: '4a4b9cd3-b31b-4ddf-9226-192e22f2bc8f', code: '483921' }),
   );
 });

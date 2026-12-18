@@ -60,35 +60,21 @@ function clampPercent(value: number): number {
 }
 
 function buildMethodSummary(input: {
-  readonly passMarkPercent: number;
   readonly minimumSampleMet: boolean;
-  readonly completedMocksCount: number;
-  readonly totalAnsweredCount: number;
   readonly includesOffline: boolean;
 }): string {
   const parts: string[] = [
-    `Topics are weighted by official blueprint percentages against the ${input.passMarkPercent}% sitting pass mark.`,
+    'We compare your answers in each topic with the pass mark. This result is a guide to help you choose what to study, not a promise that you will pass.',
   ];
-
   if (!input.minimumSampleMet) {
     parts.push(
-      `Minimum sample not yet reached (${input.completedMocksCount} completed mock(s), ${input.totalAnsweredCount} answered items): complete at least ${MIN_COMPLETED_MOCKS_FOR_ON_TRACK} mock exam or ${MIN_TAGGED_ANSWERS_FOR_ON_TRACK} blueprint-tagged questions before Ready to Pass status can be issued.`,
-    );
-  } else {
-    parts.push(
-      `Sample threshold met (${input.completedMocksCount} completed mock(s), ${input.totalAnsweredCount} answered items).`,
+      `Finish one mock exam or answer ${MIN_TAGGED_ANSWERS_FOR_ON_TRACK} practice questions for a clearer result.`,
     );
   }
 
   if (input.includesOffline) {
-    parts.push('Includes offline practice synced from your device (marked as taken offline).');
-  } else {
-    parts.push('Based on online scored attempts.');
+    parts.push('This includes practice you completed offline.');
   }
-
-  parts.push(
-    'This qualitative band guides study focus only and is not a numeric pass probability or guarantee of exam outcome.',
-  );
 
   return parts.join(' ');
 }
@@ -197,10 +183,7 @@ export function computeBlueprintReadiness(input: ComputeReadinessInput): Compute
     topWeakModules,
     includesOffline,
     methodSummary: buildMethodSummary({
-      passMarkPercent,
       minimumSampleMet,
-      completedMocksCount,
-      totalAnsweredCount,
       includesOffline,
     }),
   };

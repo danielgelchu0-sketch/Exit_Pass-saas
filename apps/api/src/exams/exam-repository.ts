@@ -3,7 +3,8 @@ import { extractExamYearFromTitle } from '@exit-pass/content-schema';
 import { AppError } from '@exit-pass/shared';
 import { updateMasterySnapshotsForAttempt } from '../readiness/mastery-updater.ts';
 
-export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 2;
+export const FREE_LIFETIME_TIMED_MOCK_LIMIT = 1;
+export const FREE_LIFETIME_WHOLE_PRACTICE_LIMIT = 1;
 export const DEFAULT_TOPIC_PRACTICE_LIMIT = 20;
 export const MAX_TOPIC_PRACTICE_LIMIT = 100;
 export const RESPONSE_GRACE_WINDOW_MS = 30_000;
@@ -399,6 +400,7 @@ async function requireOwnedAttemptAndActiveUser(tx: ExamTx, attemptId: string, u
       mode: true,
       status: true,
       verificationStatus: true,
+      isFreeQuotaCounted: true,
       startedAt: true,
       expiresAt: true,
       submittedAt: true,
@@ -557,7 +559,7 @@ async function finalizeAndScoreAttempt(
 
 /**
  * Prisma-backed exam catalog & attempt repository enforcing server-UTC entitlement checks
- * and atomic 2-lifetime-free-mock quota increments (`BR-004`).
+ * and atomic lifetime-free mock/practice quota increments (`BR-004`).
  */
 function isOperatorRole(user: { readonly role?: string | undefined }): boolean {
   return user.role === 'SUPER_ADMIN' || user.role === 'OPS_ADMIN';
@@ -792,14 +794,6 @@ export function createPrismaExamRepository(
           };
         }
 
-        // TUTOR (Practice Mode & Topic Practice) strictly requires an ACTIVE entitlement (BR-004)
-        if (!hasActivePass) {
-          throw new AppError(
-            'ENTITLEMENT_REQUIRED',
-            'An active Season Pass is required for Practice Mode',
-          );
-        }
-
         if (input.mockExamId !== undefined) {
           const mockExam = await tx.mockExam.findUnique({
             where: { id: input.mockExamId },
@@ -830,15 +824,48 @@ export function createPrismaExamRepository(
               startedAt: true,
               expiresAt: true,
               mode: true,
+              isFreeQuotaCounted: true,
             },
           });
           if (activeTutor !== null) {
+            if (!hasActivePass && !activeTutor.isFreeQuotaCounted) {
+              throw new AppError(
+                'ENTITLEMENT_REQUIRED',
+                'An active Season Pass is required to continue this practice exam',
+              );
+            }
             return {
               attemptId: activeTutor.id,
               startedAt: activeTutor.startedAt.toISOString(),
               expiresAt: null,
               mode: activeTutor.mode,
             };
+          }
+
+          if (!hasActivePass) {
+            if (!mockExam.isFreeEligible) {
+              throw new AppError(
+                'ENTITLEMENT_REQUIRED',
+                'An active Season Pass is required for this practice exam',
+              );
+            }
+
+            const consumed = await tx.user.updateMany({
+              where: {
+                id: user.id,
+                status: 'ACTIVE',
+                freeTutorUsed: { lt: FREE_LIFETIME_WHOLE_PRACTICE_LIMIT },
+              },
+              data: {
+                freeTutorUsed: { increment: 1 },
+              },
+            });
+            if (consumed.count !== 1) {
+              throw new AppError(
+                'ENTITLEMENT_REQUIRED',
+                'Free full-practice exam used; an active Season Pass is required',
+              );
+            }
           }
 
           const created = await tx.attempt.create({
@@ -849,7 +876,7 @@ export function createPrismaExamRepository(
               mode: 'TUTOR',
               status: 'IN_PROGRESS',
               verificationStatus: 'VERIFIED_ONLINE',
-              isFreeQuotaCounted: false,
+              isFreeQuotaCounted: !hasActivePass,
               startedAt: input.now,
               expiresAt: null,
             },
@@ -866,6 +893,14 @@ export function createPrismaExamRepository(
             expiresAt: null,
             mode: created.mode,
           };
+        }
+
+        // Topic Practice remains a Season Pass feature; the free trial is one full mock only.
+        if (!hasActivePass) {
+          throw new AppError(
+            'ENTITLEMENT_REQUIRED',
+            'An active Season Pass is required for Topic Practice',
+          );
         }
 
         // Topic Practice (optional blueprintModuleId + questionLimit)
@@ -976,8 +1011,8 @@ export function createPrismaExamRepository(
         }
 
         const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
-        // Never leak answer keys or explanations in TIMED mode or for unpaid users
-        const includeAnswers = attempt.mode === 'TUTOR' && hasActivePass;
+        const includeAnswers =
+          attempt.mode === 'TUTOR' && (hasActivePass || attempt.isFreeQuotaCounted);
 
         const publishedQuestionFilter = {
           reviewStatus: 'PUBLISHED' as const,
@@ -1112,8 +1147,9 @@ export function createPrismaExamRepository(
           return { kind: 'LOCKED' as const };
         }
 
+        const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
         const includeTutorFeedback =
-          attempt.mode === 'TUTOR' && (await hasActiveEntitlement(tx, user.id, input.now));
+          attempt.mode === 'TUTOR' && (hasActivePass || attempt.isFreeQuotaCounted);
 
         if (input.responses.length === 0) {
           return {

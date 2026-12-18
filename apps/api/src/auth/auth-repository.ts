@@ -1,6 +1,7 @@
 import type { PrismaClient, UserRole, UserStatus } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
 import { isSingleOperatorAdminRole } from './auth-guard.ts';
+import { SIGNUP_EMAIL_PROOF_TTL_MS } from './otp-repository.ts';
 
 export const DEFAULT_DEVICE_SWITCH_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -34,6 +35,7 @@ export interface CompleteOtpVerificationInput {
   readonly passwordHash?: string | undefined;
   readonly signupEmail?: string | null | undefined;
   readonly emailVerifiedAt?: Date | null | undefined;
+  readonly requireVerifiedSignupEmail?: boolean | undefined;
   readonly transferDevice?: boolean | undefined;
   readonly deviceSwitchCooldownMs?: number | undefined;
 }
@@ -181,6 +183,32 @@ export function createPrismaAuthSessionRepository(
 
         if (consumed.count !== 1) {
           throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
+        }
+
+        if (input.requireVerifiedSignupEmail === true) {
+          if (input.signupEmail === undefined || input.signupEmail === null) {
+            throw new AppError('UNAUTHORIZED', 'A verified email address is required to sign up');
+          }
+          const emailProofs = await tx.otpChallenge.findMany({
+            where: {
+              e164Phone: input.e164Phone,
+              channel: 'EMAIL',
+              targetEmail: input.signupEmail,
+              purpose: 'signup',
+              consumedAt: { not: null },
+              createdAt: {
+                gte: new Date(input.now.getTime() - SIGNUP_EMAIL_PROOF_TTL_MS),
+              },
+            },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (!emailProofs.some((proof) => proof.attemptCount < proof.maxAttempts)) {
+            throw new AppError(
+              'UNAUTHORIZED',
+              'Verify your email address again before creating your account',
+              { reason: 'SIGNUP_EMAIL_NOT_VERIFIED' },
+            );
+          }
         }
 
         const existingIdentity = await tx.phoneIdentity.findUnique({

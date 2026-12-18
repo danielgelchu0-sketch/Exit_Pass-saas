@@ -15,25 +15,23 @@ const PROBLEMS_SOLVED = [
     icon: Clock,
     title: 'Exam-Day Confidence',
     detail:
-      'Practice under real timed exam rules with a clear 50% pass threshold and full post-exam review.',
+      'Timed mock exams help you practice pacing and finishing within the set time limit, followed by a full answer review.',
   },
   {
     icon: BookCheck,
-    title: 'Immediate Concept Mastery',
-    detail:
-      'Use Practice Mode to get instant Correct or Wrong feedback and step-by-step explanations.',
+    title: 'Practice with Explanations',
+    detail: 'Practice questions and see the answer and explanation after each one.',
   },
   {
     icon: TrendingUp,
-    title: 'Focused Revision on Weak Topics',
-    detail:
-      'See topic-level performance and readiness bands so you revise weak areas before exam day.',
+    title: 'Practice Topics You Find Difficult',
+    detail: 'See your scores by topic and choose what to practice next.',
   },
   {
     icon: WifiOff,
-    title: 'Reliable Offline Campus Study',
+    title: 'Study Without Internet',
     detail:
-      'Download department exams on Wi-Fi and keep studying even without mobile data; attempts sync when you reconnect.',
+      'Save exams on Wi-Fi. Study without mobile data, and upload your results when you reconnect.',
   },
 ] as const;
 

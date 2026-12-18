@@ -40,7 +40,7 @@ function ReviewQuestionCard(props: {
         {item.isFlagged && (
           <span className="inline-flex items-center gap-1 rounded-sm border border-accent bg-[var(--ep-color-warning-bg)] px-2 py-0.5 font-medium text-accent">
             <Flag className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-            <span>Flagged</span>
+            <span>Marked for review</span>
           </span>
         )}
       </div>
@@ -230,7 +230,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
           className="inline-flex min-h-[48px] items-center gap-2 rounded-md border border-border bg-surface px-4 text-[0.875rem] font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         >
           <ArrowLeft className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          <span>Back to Home</span>
+          <span>Back</span>
         </button>
       </div>
 
@@ -363,7 +363,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
             )}
           </section>
 
-          {/* Filter Tabs: All | Wrong Only | Flagged */}
+          {/* Filter Tabs: All | Wrong Only | Marked for review */}
           <section aria-label="Question review">
             <div
               role="tablist"
@@ -374,7 +374,7 @@ export function ExamReviewPage(props: ExamReviewPageProps): React.JSX.Element {
                 [
                   { id: 'all', label: `All (${tabCounts.all})` },
                   { id: 'wrong', label: `Wrong Only (${tabCounts.wrong})` },
-                  { id: 'flagged', label: `Flagged (${tabCounts.flagged})` },
+                  { id: 'flagged', label: `For review (${tabCounts.flagged})` },
                 ] as const
               ).map((tab) => {
                 const selected = activeFilter === tab.id;

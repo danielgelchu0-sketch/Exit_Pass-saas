@@ -85,7 +85,9 @@ test('enforces minimum sample threshold before issuing ON_TRACK (0 mocks and < 3
   assert.equal(result.totalAnsweredCount, 29);
   assert.equal(result.minimumSampleMet, false);
   assert.equal(result.band, 'NOT_YET');
-  assert.ok(result.methodSummary.includes('Minimum sample not yet reached'));
+  assert.ok(result.methodSummary.includes('Finish one mock exam'));
+  assert.equal(result.methodSummary.includes('blueprint-tagged'), false);
+  assert.equal(result.methodSummary.includes('qualitative'), false);
   assert.equal(Object.hasOwn(result, 'passProbability'), false);
   assert.equal(Object.hasOwn(result, 'probability'), false);
 });
@@ -167,7 +169,7 @@ test('ranks top 3 weak modules by weighted score gap below sitting passMarkPerce
   });
 
   assert.equal(result.includesOffline, true);
-  assert.ok(result.methodSummary.includes('Includes offline practice'));
+  assert.ok(result.methodSummary.includes('practice you completed offline'));
   assert.equal(result.topWeakModules.length, 3);
   assert.deepEqual(
     result.topWeakModules.map((m) => m.code),

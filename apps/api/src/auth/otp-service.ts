@@ -2,7 +2,7 @@ import { createHmac, randomInt, randomUUID } from 'node:crypto';
 import type { OtpChannel } from '@prisma/client';
 import type { Logger } from 'pino';
 import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
-import type { RecoveryOtpChannel, SignupOtpChannel } from '../config.ts';
+import type { RecoveryOtpChannel } from '../config.ts';
 import { maskEmail, type EmailGateway } from './email-gateway.ts';
 import type {
   OtpAccountLookupRepository,
@@ -10,6 +10,7 @@ import type {
   OtpChallengeRepository,
   OtpPurpose,
 } from './otp-repository.ts';
+import { SIGNUP_EMAIL_PROOF_TTL_MS } from './otp-repository.ts';
 import type { SmsGateway } from './sms-gateway.ts';
 
 const EMAIL_PATTERN = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
@@ -54,7 +55,6 @@ export interface OtpServiceDeps {
   readonly smsGateway: SmsGateway;
   readonly emailGateway?: EmailGateway | undefined;
   readonly accountLookup?: OtpAccountLookupRepository | undefined;
-  readonly authSignupOtpChannel?: SignupOtpChannel | undefined;
   readonly authRecoveryOtpChannel?: RecoveryOtpChannel | undefined;
   readonly otpHashPepper: string;
   readonly otpTtlSec?: number | undefined;
@@ -130,8 +130,6 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
   const maxPerIpWindow = deps.maxPerIpWindow ?? DEFAULT_OTP_MAX_PER_IP_WINDOW;
   const nowFn = deps.now ?? ((): Date => new Date());
   const generateCode = deps.generateCode ?? generateOtpCode;
-  const signupChannel: SignupOtpChannel =
-    deps.authSignupOtpChannel ?? (deps.emailGateway !== undefined ? 'email' : 'sms');
   const recoveryChannel: RecoveryOtpChannel =
     deps.authRecoveryOtpChannel ?? (deps.emailGateway !== undefined ? 'email' : 'sms');
 
@@ -146,7 +144,12 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
       }
 
       const purpose: OtpPurpose = input.purpose ?? 'signup';
-      if (purpose !== 'signup' && purpose !== 'recover' && purpose !== 'delete') {
+      if (
+        purpose !== 'signup' &&
+        purpose !== 'signup_phone' &&
+        purpose !== 'recover' &&
+        purpose !== 'delete'
+      ) {
         throw new AppError('VALIDATION_ERROR', 'Invalid verification purpose');
       }
 
@@ -174,10 +177,11 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
         throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
       }
 
+      const now = nowFn();
       let selectedChannel: OtpChannel;
       let targetEmail: string | null = null;
 
-      if (purpose === 'signup') {
+      if (purpose === 'signup' || purpose === 'signup_phone') {
         if (existingAccount !== null) {
           throw new AppError(
             'CONFLICT',
@@ -193,12 +197,24 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
           );
         }
 
-        if (signupChannel === 'email') {
-          selectedChannel = 'EMAIL';
-          targetEmail = normalizedInputEmail;
-        } else {
+        targetEmail = normalizedInputEmail;
+
+        if (purpose === 'signup_phone') {
+          const proof = await deps.repository.findRecentVerifiedSignupEmail(
+            e164Phone,
+            targetEmail,
+            new Date(now.getTime() - SIGNUP_EMAIL_PROOF_TTL_MS),
+          );
+          if (proof === null) {
+            throw new AppError(
+              'FORBIDDEN',
+              'Verify your email address before requesting a phone verification code.',
+              { reason: 'SIGNUP_EMAIL_NOT_VERIFIED' },
+            );
+          }
           selectedChannel = 'SMS';
-          targetEmail = normalizedInputEmail;
+        } else {
+          selectedChannel = 'EMAIL';
         }
 
         if (targetEmail !== null && deps.accountLookup !== undefined) {
@@ -255,8 +271,10 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
         throw new AppError('SERVICE_UNAVAILABLE', 'Email verification is not available right now.');
       }
 
-      const now = nowFn();
-      const latestCreatedAt = await deps.repository.findLatestCreatedAtByPhone(e164Phone);
+      const latestCreatedAt = await deps.repository.findLatestCreatedAtByPhone(
+        e164Phone,
+        selectedChannel,
+      );
       if (latestCreatedAt !== null) {
         const elapsedMs = now.getTime() - latestCreatedAt.getTime();
         const cooldownMs = resendCooldownSec * 1000;
@@ -321,7 +339,7 @@ export function createOtpChallengeService(deps: OtpServiceDeps): OtpChallengeSer
             toEmail: targetEmail,
             code,
             expiresInMinutes,
-            purpose,
+            purpose: purpose === 'signup_phone' ? 'signup' : purpose,
           });
         } catch (err: unknown) {
           deps.logger?.error(

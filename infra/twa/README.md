@@ -2,7 +2,7 @@
 
 Exit_Pass uses a **Trusted Web Activity (TWA)** wrapper in **Companion Mode** (`FR-029`, `OQ-15`) so the app can be published on the Google Play Store without violating Google Play's Payments Policy:
 
-- Inside the Play Store TWA (`?source=twa` or `android-app://` referrer), all in-app Chapa checkout buttons and external purchase links are hidden. Learners take free exams, refresh pass status (`visibilitychange` auto-refresh + **Refresh Pass Status** button), and study passes activated on the web.
+- Inside the Play Store TWA (`?source=twa` or `android-app://` referrer), all in-app Chapa checkout buttons and external purchase links are hidden. Learners can try one timed mock and one full mock in Practice Mode for free, refresh pass status (`visibilitychange` auto-refresh + **Refresh Pass Status** button), and study passes activated on the web.
 - On the standalone web app (`https://<your-domain>/checkout`), students can pay via Chapa—including via `checkoutOnly` password login so paying from a second browser never replaces their bound Android TWA device.
 - Account deletion is supported both in-app and via `https://<your-domain>/delete-account` (`FR-028`).
 

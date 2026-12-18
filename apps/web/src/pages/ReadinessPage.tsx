@@ -123,7 +123,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
             <div>
               <p className="text-[0.9375rem] font-semibold text-text">Practice your weak topics</p>
               <p className="text-[0.875rem] text-muted">
-                Full Access opens Practice Mode, instant answers, and offline study.
+                Paid access opens Practice Mode, answers after each question, and offline study.
               </p>
             </div>
             <button
@@ -182,8 +182,8 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
                 aria-hidden="true"
               />
               <span>
-                You are offline. Showing your last saved readiness check — connect to the internet
-                to refresh.
+                You are offline. Showing your saved study progress. Connect to the internet to
+                refresh it.
               </span>
             </div>
           )}
@@ -201,7 +201,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
               <span>
                 You have {props.pendingOfflineSyncCount} offline{' '}
                 {props.pendingOfflineSyncCount === 1 ? 'exam' : 'exams'} waiting to upload. Your
-                readiness score updates when you connect to the internet.
+                study progress updates when you connect to the internet.
               </span>
             </div>
           )}
@@ -215,8 +215,8 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
               <div className="min-w-0 flex-1">
                 <p className="text-[0.875rem] font-medium text-muted">
                   {props.disciplineName !== null
-                    ? `${props.disciplineName} · Pass Readiness`
-                    : 'Pass Readiness'}
+                    ? `${props.disciplineName} · Study Progress`
+                    : 'Study Progress'}
                 </p>
                 <h1
                   id="readiness-band-heading"
@@ -260,16 +260,16 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
             className="rounded-lg border border-border bg-surface p-5 sm:p-6"
           >
             <h2 id="weak-topics-heading" className="text-[1.25rem] font-semibold text-text">
-              Top Weakest Topics
+              Topics to Practice
             </h2>
             <p className="mt-1 text-[0.875rem] text-muted">
-              Focus your next study session on the topics with the biggest gap below the pass mark.
+              Start with topics where your score is below the pass mark.
             </p>
 
             {vm.weakTopics.length === 0 ? (
               <p className="mt-4 rounded-md border border-success bg-[var(--ep-color-success-bg)] p-4 text-[0.875rem] font-medium text-success">
-                All practiced topics are currently at or above the pass mark. Keep practicing or
-                take a full timed mock exam to stay sharp.
+                Your practiced topics are at or above the pass mark. Keep practicing or take another
+                timed mock exam.
               </p>
             ) : (
               <ul className="mt-4 space-y-3">
@@ -336,7 +336,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
               Progress by Topic
             </h2>
             <p className="mt-1 text-[0.875rem] text-muted">
-              Official exam topic weights and your accuracy so far.
+              Your scores so far. The percentage shows how much of the exam covers each topic.
             </p>
 
             <ul className="mt-4 space-y-4">
@@ -407,7 +407,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
               />
               <div className="min-w-0 flex-1 space-y-2">
                 <h2 id="readiness-method-heading" className="text-[1rem] font-semibold text-text">
-                  How Readiness Works &amp; Limits
+                  How This Result Works
                 </h2>
                 <p className="text-text">{vm.methodSummary}</p>
                 {vm.offlineNote !== null && (

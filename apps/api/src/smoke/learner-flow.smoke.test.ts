@@ -27,6 +27,7 @@ import type {
 } from '../auth/otp-repository.ts';
 import { createOtpChallengeService } from '../auth/otp-service.ts';
 import { createOtpVerifyService } from '../auth/otp-verify-service.ts';
+import { createMockEmailGateway } from '../auth/email-gateway.ts';
 import { createMockSmsGateway } from '../auth/sms-gateway.ts';
 import { createTokenService } from '../auth/token-service.ts';
 import type { CatalogRepository } from '../catalog/catalog-repository.ts';
@@ -37,6 +38,7 @@ import { createEntitlementService } from '../entitlements/entitlement-service.ts
 import {
   DEFAULT_PASS_MARK_PERCENT,
   FREE_LIFETIME_TIMED_MOCK_LIMIT,
+  FREE_LIFETIME_WHOLE_PRACTICE_LIMIT,
   type AttemptDeliveryItem,
   type AttemptReviewItem,
   type ExamRepository,
@@ -224,6 +226,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
       disciplineId: string | null;
       institutionId: string | null;
       freeMocksUsed: number;
+      freeTutorUsed: number;
       dataSaverPref: boolean;
     }
   >();
@@ -339,10 +342,12 @@ function createSmokeHarness(): SmokeSmokeHarness {
     );
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string) {
+    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string) {
       return (
         otpChallenges
-          .filter((c) => c.e164Phone === e164Phone)
+          .filter(
+            (c) => c.e164Phone === e164Phone && (channel === undefined || c.channel === channel),
+          )
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]?.createdAt ?? null
       );
     },
@@ -368,6 +373,34 @@ function createSmokeHarness(): SmokeSmokeHarness {
     },
     async findById(id: string) {
       return otpChallenges.find((c) => c.id === id) ?? null;
+    },
+    async findRecentVerifiedSignupEmail(e164Phone: string, email: string, since: Date) {
+      return (
+        otpChallenges.find(
+          (c) =>
+            c.e164Phone === e164Phone &&
+            c.channel === 'EMAIL' &&
+            c.targetEmail === email &&
+            c.purpose === 'signup' &&
+            c.consumedAt !== null &&
+            c.createdAt.getTime() >= since.getTime() &&
+            c.attemptCount < c.maxAttempts,
+        ) ?? null
+      );
+    },
+    async consumeChallenge(id: string, now: Date, maxAttempts: number) {
+      const idx = otpChallenges.findIndex((c) => c.id === id);
+      const current = otpChallenges[idx];
+      if (
+        current === undefined ||
+        current.consumedAt !== null ||
+        current.expiresAt.getTime() <= now.getTime() ||
+        current.attemptCount >= maxAttempts
+      ) {
+        return false;
+      }
+      otpChallenges[idx] = { ...current, consumedAt: now };
+      return true;
     },
     async incrementAttemptCount(id: string) {
       const idx = otpChallenges.findIndex((c) => c.id === id);
@@ -395,6 +428,21 @@ function createSmokeHarness(): SmokeSmokeHarness {
       if (challenge === undefined || challenge.consumedAt !== null) {
         throw new AppError('UNAUTHORIZED', 'Invalid challenge');
       }
+      if (
+        input.requireVerifiedSignupEmail === true &&
+        !otpChallenges.some(
+          (candidate) =>
+            candidate.e164Phone === input.e164Phone &&
+            candidate.channel === 'EMAIL' &&
+            candidate.targetEmail === input.signupEmail &&
+            candidate.purpose === 'signup' &&
+            candidate.consumedAt !== null &&
+            candidate.attemptCount < candidate.maxAttempts &&
+            candidate.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
+        )
+      ) {
+        throw new AppError('UNAUTHORIZED', 'Email verification required');
+      }
       otpChallenges[idx] = { ...challenge, consumedAt: input.now };
       let user = [...users.values()].find((u) => u.phone === input.e164Phone);
       if (user === undefined) {
@@ -407,6 +455,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
           disciplineId: null,
           institutionId: null,
           freeMocksUsed: 0,
+          freeTutorUsed: 0,
           dataSaverPref: false,
         };
         users.set(user.id, user);
@@ -582,7 +631,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
         active,
         expired: [],
         freeMocksRemaining: Math.max(0, FREE_LIFETIME_TIMED_MOCK_LIMIT - user.freeMocksUsed),
-        freeTutorRemaining: 0,
+        freeTutorRemaining: Math.max(0, FREE_LIFETIME_WHOLE_PRACTICE_LIMIT - user.freeTutorUsed),
       };
     },
   };
@@ -602,7 +651,15 @@ function createSmokeHarness(): SmokeSmokeHarness {
       if (user === undefined) throw new AppError('NOT_FOUND', 'User not found');
       const paid = hasActiveEntitlement(input.userId) !== undefined;
       if (input.mode === 'TUTOR' && !paid) {
-        throw new AppError('ENTITLEMENT_REQUIRED', 'Season Pass required');
+        const mock = mockExams.find((m) => m.id === input.mockExamId);
+        if (
+          mock === undefined ||
+          !mock.isFreeEligible ||
+          user.freeTutorUsed >= FREE_LIFETIME_WHOLE_PRACTICE_LIMIT
+        ) {
+          throw new AppError('ENTITLEMENT_REQUIRED', 'Season Pass required');
+        }
+        user.freeTutorUsed += 1;
       }
       if (input.mode === 'TIMED' && !paid) {
         const mock = mockExams.find((m) => m.id === input.mockExamId);
@@ -1376,6 +1433,11 @@ function createSmokeHarness(): SmokeSmokeHarness {
           latestOtpCode = msg.code;
         },
       }),
+      emailGateway: createMockEmailGateway({
+        onSend: (msg) => {
+          latestOtpCode = msg.code;
+        },
+      }),
       otpHashPepper: config.otpHashPepper,
     }),
     otpVerifyService: createOtpVerifyService({
@@ -1418,7 +1480,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
   };
 }
 
-test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -> paywall -> Chapa sandbox verify -> offline pack & sync -> readiness', async () => {
+test('P8-02 end-to-end learner flow: OTP login -> free timed mock and full-practice trial -> paywall -> Chapa sandbox verify -> offline pack & sync -> readiness', async () => {
   const harness = createSmokeHarness();
   const app = await harness.appPromise;
 
@@ -1434,7 +1496,32 @@ test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -
       payload: { phone: '0911234567', email: 'smoke.student@gmail.com', consentAccepted: true },
     });
     assert.equal(otpReqRes.statusCode, 202);
-    const { challengeId } = otpReqRes.json<{ challengeId: string }>();
+    const emailChallengeId = otpReqRes.json<{ challengeId: string }>().challengeId;
+    const emailCode = harness.getLatestOtpCode();
+    assert.ok(emailCode !== undefined && /^\d{6}$/.test(emailCode));
+
+    const emailVerifyRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify-email',
+      payload: {
+        challengeId: emailChallengeId,
+        code: emailCode,
+      },
+    });
+    assert.equal(emailVerifyRes.statusCode, 200);
+
+    const phoneReqRes = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: {
+        phone: '0911234567',
+        email: 'smoke.student@gmail.com',
+        purpose: 'signup_phone',
+        consentAccepted: true,
+      },
+    });
+    assert.equal(phoneReqRes.statusCode, 202);
+    const { challengeId } = phoneReqRes.json<{ challengeId: string }>();
     const otpCode = harness.getLatestOtpCode();
     assert.ok(otpCode !== undefined && /^\d{6}$/.test(otpCode));
 
@@ -1543,57 +1630,37 @@ test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -
     assert.equal(review1.statusCode, 200);
     assert.equal(review1.json<{ passed: boolean }>().passed, true);
 
-    // 5. Free Mock #2 (TIMED) -> Failed (0% < 50%)
-    const start2 = await app.inject({
+    // 5. One full mock is free in Practice Mode.
+    const practiceTrial = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: authHeaders,
+      payload: { mode: 'TUTOR', mockExamId: MOCK_2_ID },
+    });
+    assert.equal(practiceTrial.statusCode, 201);
+
+    // Topic practice and another full mock practice require a Season Pass.
+    const blockedPractice = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: authHeaders,
+      payload: { mode: 'TUTOR', mockExamId: MOCK_1_ID },
+    });
+    assert.equal(blockedPractice.statusCode, 403);
+    assert.equal(
+      blockedPractice.json<{ error: { code: string } }>().error.code,
+      'ENTITLEMENT_REQUIRED',
+    );
+
+    // 6. The second timed mock also requires a Season Pass.
+    const blocked2 = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
       headers: authHeaders,
       payload: { mode: 'TIMED', mockExamId: MOCK_2_ID },
     });
-    assert.equal(start2.statusCode, 201);
-    const attempt2Id = start2.json<{ attemptId: string }>().attemptId;
-
-    await app.inject({
-      method: 'PUT',
-      url: `/v1/exams/attempts/${attempt2Id}/responses`,
-      headers: authHeaders,
-      payload: {
-        responses: [
-          {
-            questionId: Q1_ID,
-            selectedOptionId: Q1_OPT_B_ID,
-            isFlagged: false,
-            timeSpentSeconds: 10,
-          },
-          {
-            questionId: Q2_ID,
-            selectedOptionId: Q2_OPT_A_ID,
-            isFlagged: false,
-            timeSpentSeconds: 10,
-          },
-        ],
-      },
-    });
-
-    const submit2 = await app.inject({
-      method: 'POST',
-      url: `/v1/exams/attempts/${attempt2Id}/submit`,
-      headers: authHeaders,
-    });
-    assert.equal(submit2.statusCode, 200);
-    const submit2Body = submit2.json<{ scorePercent: number; passed: boolean }>();
-    assert.equal(submit2Body.scorePercent, 0);
-    assert.equal(submit2Body.passed, false);
-
-    // 6. Paywall check on 3rd mock -> 403 ENTITLEMENT_REQUIRED
-    const blocked3 = await app.inject({
-      method: 'POST',
-      url: '/v1/exams/attempts',
-      headers: authHeaders,
-      payload: { mode: 'TIMED', mockExamId: MOCK_3_ID },
-    });
-    assert.equal(blocked3.statusCode, 403);
-    assert.equal(blocked3.json<{ error: { code: string } }>().error.code, 'ENTITLEMENT_REQUIRED');
+    assert.equal(blocked2.statusCode, 403);
+    assert.equal(blocked2.json<{ error: { code: string } }>().error.code, 'ENTITLEMENT_REQUIRED');
 
     // 7. Chapa Sandbox Checkout + Signed Webhook + Server-side Verify-Before-Activate
     const productsRes = await app.inject({ method: 'GET', url: '/v1/catalog/products' });
@@ -1758,7 +1825,7 @@ test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -
     assert.equal(syncRes2.statusCode, 200);
     assert.equal(syncRes2.json<{ ackedIds: string[] }>().ackedIds.length, 3);
 
-    // 10. Readiness reflects both online mocks and offline synced topic practice
+    // 10. Readiness reflects the completed timed mock and offline synced topic practice
     const readinessRes = await app.inject({
       method: 'GET',
       url: '/v1/readiness/me',
@@ -1772,8 +1839,8 @@ test('P8-02 end-to-end learner flow: OTP login -> 2 free mocks (Passed/Failed) -
       includesOffline: boolean;
       modules: Array<{ code: string; includesOffline: boolean }>;
     }>();
-    assert.equal(readiness.completedMocksCount, 2);
-    assert.equal(readiness.totalAnsweredCount, 5);
+    assert.equal(readiness.completedMocksCount, 1);
+    assert.equal(readiness.totalAnsweredCount, 3);
     assert.equal(readiness.includesOffline, true);
     assert.ok(['NOT_YET', 'BORDERLINE', 'ON_TRACK'].includes(readiness.band));
   } finally {

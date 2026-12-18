@@ -9,7 +9,7 @@ import { formatSittingValidityLabel } from './checkout-helpers.ts';
 export type ReadinessTone = 'danger' | 'warning' | 'success' | 'info';
 
 export interface ReadinessBandDisplay {
-  readonly label: 'Needs More Practice' | 'Almost Ready' | 'Ready to Pass';
+  readonly label: 'Needs More Practice' | 'Close to Pass Mark' | 'Above Pass Mark';
   readonly tone: ReadinessTone;
   readonly summary: string;
 }
@@ -90,19 +90,19 @@ export function formatReadinessBand(
 ): ReadinessBandDisplay {
   if (band === 'ON_TRACK') {
     return {
-      label: 'Ready to Pass',
+      label: 'Above Pass Mark',
       tone: 'success',
       summary:
-        'Your topic scores are well above the pass mark. Keep taking timed mocks and reviewing weak spots.',
+        'Your scores are above the pass mark. Keep practicing and review topics where your score is low.',
     };
   }
 
   if (band === 'BORDERLINE') {
     return {
-      label: 'Almost Ready',
+      label: 'Close to Pass Mark',
       tone: 'warning',
       summary:
-        'You are close to the pass mark. Practice your weakest topics below to feel confident before exam day.',
+        'Your scores are close to the pass mark. Practice the topics below to improve before exam day.',
     };
   }
 
@@ -111,7 +111,7 @@ export function formatReadinessBand(
       label: 'Needs More Practice',
       tone: 'info',
       summary:
-        'Complete at least 1 timed mock exam or 30 topic questions to unlock a full readiness check.',
+        'Finish one mock exam or answer 30 practice questions to get a clearer picture of your progress.',
     };
   }
 
@@ -119,7 +119,7 @@ export function formatReadinessBand(
     label: 'Needs More Practice',
     tone: 'danger',
     summary:
-      'Your current topic scores are below the pass mark. Practice your weakest topics below and try another mock exam.',
+      'Your current scores are below the pass mark. Practice the topics below and try another mock exam.',
   };
 }
 
@@ -199,14 +199,14 @@ export function buildReadinessViewModel(data: ReadinessMeResponse): ReadinessVie
   const questionWord = totalAnsweredCount === 1 ? 'question' : 'questions';
   const sampleSummary =
     totalAnsweredCount === 0
-      ? 'No scored exams or practice questions recorded yet.'
+      ? 'No exam results or practice answers yet.'
       : `Based on ${completedMocksCount} completed ${mockWord} and ${totalAnsweredCount} answered ${questionWord}.`;
 
   return {
     bandDisplay: formatReadinessBand(data.band, data.minimumSampleMet, totalAnsweredCount),
     sampleSummary,
-    passMarkLabel: `Target pass mark: ${passMarkPercent}%`,
-    offlineNote: data.includesOffline ? 'Includes offline practice' : null,
+    passMarkLabel: `Pass mark: ${passMarkPercent}%`,
+    offlineNote: data.includesOffline ? 'Includes practice done offline' : null,
     weakTopics,
     allTopics,
     methodSummary: data.methodSummary,

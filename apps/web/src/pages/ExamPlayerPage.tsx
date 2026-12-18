@@ -45,7 +45,7 @@ export interface ExamPlayerPageProps {
   readonly offlineAccess?: OfflineAccessContext | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onAttemptCompleted: (attemptId: string) => void;
-  readonly onExitToHome: () => void;
+  readonly onExitToPrevious: () => void;
 }
 
 interface QuestionLocalState {
@@ -483,8 +483,8 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
             {!isTimedMode && (
               <button
                 type="button"
-                onClick={props.onExitToHome}
-                aria-label="Back to home"
+                onClick={props.onExitToPrevious}
+                aria-label="Go back"
                 className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-md text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <ArrowLeft className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
@@ -549,7 +549,9 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
                 onClick={() => handleToggleFlag(currentItem.questionId)}
                 aria-pressed={currentLocal?.isFlagged === true}
                 aria-label={
-                  currentLocal?.isFlagged === true ? 'Remove flag' : 'Flag question for review'
+                  currentLocal?.isFlagged === true
+                    ? 'Remove from review list'
+                    : 'Mark question for review'
                 }
                 className={`inline-flex min-h-[48px] min-w-[48px] items-center justify-center gap-1.5 rounded-md border px-2.5 text-[0.875rem] font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary ${
                   currentLocal?.isFlagged === true
@@ -558,9 +560,7 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
                 }`}
               >
                 <Flag className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">
-                  {currentLocal?.isFlagged === true ? 'Flagged' : 'Flag'}
-                </span>
+                <span>{currentLocal?.isFlagged === true ? 'Marked' : 'Review'}</span>
               </button>
             )}
           </div>
@@ -596,10 +596,10 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
               </button>
               <button
                 type="button"
-                onClick={props.onExitToHome}
+                onClick={props.onExitToPrevious}
                 className="inline-flex min-h-[48px] items-center rounded-md border border-border bg-surface px-4 font-semibold text-text hover:bg-surface-alt focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
               >
-                Back to Home
+                Back
               </button>
             </div>
           </div>
@@ -610,10 +610,10 @@ export function ExamPlayerPage(props: ExamPlayerPageProps): React.JSX.Element {
             <p className="text-[1rem] text-text">No questions are available in this session yet.</p>
             <button
               type="button"
-              onClick={props.onExitToHome}
+              onClick={props.onExitToPrevious}
               className="inline-flex min-h-[48px] items-center justify-center rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
             >
-              Back to Home
+              Back
             </button>
           </div>
         )}

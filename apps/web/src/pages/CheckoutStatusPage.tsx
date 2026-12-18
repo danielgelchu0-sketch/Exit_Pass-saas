@@ -251,7 +251,7 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
               className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md bg-primary px-5 text-[1rem] font-semibold text-on-primary hover:bg-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
             >
               <RefreshCw className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>Refresh Status</span>
+              <span>Check Again</span>
             </button>
           )}
 
@@ -286,14 +286,14 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
           Need help with this payment?
         </h2>
         <p className="mt-1 text-[0.875rem] leading-[1.5] text-muted">
-          If your payment is still checking after 2 minutes, copy your Payment Reference and send it
-          directly to our support team on Telegram.
+          If your payment is not confirmed after 2 minutes, copy the payment reference number below
+          and send it to our support team on Telegram.
         </p>
 
         {paymentReference !== null && (
           <div className="mt-4 flex flex-col gap-2 rounded-md border border-border bg-surface-alt p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <div className="text-[0.75rem] font-medium text-muted">Payment Reference</div>
+              <div className="text-[0.75rem] font-medium text-muted">Payment reference number</div>
               <div className="break-all text-[0.875rem] font-semibold text-text">
                 {paymentReference}
               </div>
@@ -307,12 +307,12 @@ export function CheckoutStatusPage(props: CheckoutStatusPageProps): React.JSX.El
               {copied ? (
                 <>
                   <Check className="h-4 w-4 shrink-0 text-success" aria-hidden="true" />
-                  <span>Copied Reference</span>
+                  <span>Copied</span>
                 </>
               ) : (
                 <>
                   <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span>Copy Payment Reference</span>
+                  <span>Copy payment number</span>
                 </>
               )}
             </button>

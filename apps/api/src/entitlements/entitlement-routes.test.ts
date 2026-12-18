@@ -37,9 +37,15 @@ function createEntitlementTestSetup(options?: {
   readonly now?: () => Date;
   readonly rateLimitPerMin?: number;
 }) {
-  const users = new Map<string, { id: string; status: UserStatus; freeMocksUsed: number }>([
-    [USER_ID, { id: USER_ID, status: 'ACTIVE', freeMocksUsed: 1 }],
-    [SUSPENDED_USER_ID, { id: SUSPENDED_USER_ID, status: 'SUSPENDED', freeMocksUsed: 0 }],
+  const users = new Map<
+    string,
+    { id: string; status: UserStatus; freeMocksUsed: number; freeTutorUsed: number }
+  >([
+    [USER_ID, { id: USER_ID, status: 'ACTIVE', freeMocksUsed: 1, freeTutorUsed: 0 }],
+    [
+      SUSPENDED_USER_ID,
+      { id: SUSPENDED_USER_ID, status: 'SUSPENDED', freeMocksUsed: 0, freeTutorUsed: 0 },
+    ],
   ]);
 
   const sittings = new Map<
@@ -230,7 +236,7 @@ test('GET /v1/entitlements/me requires auth, evaluates server-UTC valid_until ex
     });
     assert.equal(suspended.statusCode, 403);
 
-    // Before validUntil: 1 active, 1 expired, 1 free mock remaining
+    // Before validUntil: 1 active, 1 expired, no timed mocks, and 1 full-practice trial remaining
     const beforeExpiry = await app.inject({
       method: 'GET',
       url: '/v1/entitlements/me',
@@ -249,8 +255,8 @@ test('GET /v1/entitlements/me requires auth, evaluates server-UTC valid_until ex
     assert.equal(beforeBody.active[0]?.examSittingCode, '2026-JUNE');
     assert.equal(beforeBody.expired.length, 1);
     assert.equal(beforeBody.expired[0]?.id, pastEntId);
-    assert.equal(beforeBody.freeMocksRemaining, 1);
-    assert.equal(beforeBody.freeTutorRemaining, 0);
+    assert.equal(beforeBody.freeMocksRemaining, 0);
+    assert.equal(beforeBody.freeTutorRemaining, 1);
 
     // Advance server UTC clock to exact validUntil boundary -> automatic ACTIVE -> EXPIRED transition
     now = new Date('2026-12-11T23:59:00.000Z');

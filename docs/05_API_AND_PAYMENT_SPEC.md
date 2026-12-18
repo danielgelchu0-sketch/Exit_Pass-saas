@@ -10,12 +10,13 @@
 ## 1. API Endpoint Specification
 
 ### 1.1 Auth & Profile
-> *Note for v1.0 MVP:* `GET /v1/me/export`, `POST /v1/me/erasure-request`, `/.well-known/assetlinks.json`, and `/delete-account` are **deferred to v2.0** (Play Store TWA launch). Implement the first 6 endpoints (`otp/request`, `otp/verify`, `login`, `refresh`, `logout`, `PATCH /v1/me/profile`) in v1.0 MVP.
+> *Note for v1.0 MVP:* `GET /v1/me/export`, `POST /v1/me/erasure-request`, `/.well-known/assetlinks.json`, and `/delete-account` are **deferred to v2.0** (Play Store TWA launch). Implement the auth, profile, and verification endpoints listed below in v1.0 MVP.
 
 | Method | Path | Auth | Request | Response | Error Codes | Idempotency | Rate Limit | DB Tables |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `POST` | `/v1/auth/otp/request` | Public | `{ phone: string, email?: string, purpose?: "signup"\|"recover"\|"delete", consentAccepted: boolean }` | `202 { challengeId, expiresAt, resendAfterSec, channel, destinationHint }` | `400`, `403`, `409`, `429` | Per-phone cooldown (60s); `recover` sends strictly to stored `User.email` | 3/15m per phone, 10/15m per IP | `otp_challenges`, `users`, `phone_identities` |
-| `POST` | `/v1/auth/otp/verify` | Public | `{ challengeId, code, deviceFingerprint, platformLabel, password?, transferDevice? }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `403`, `423`, `429` | Single-use challenge (`consumed_at`); learners enforce 1 active device + 30-day cooldown (`SUPER_ADMIN`/`OPS_ADMIN` exempt); persists `emailVerifiedAt` on email verification | 5 attempts/challenge | `otp_challenges`, `users`, `phone_identities`, `devices`, `sessions`, `offline_pack_leases` |
+| `POST` | `/v1/auth/otp/request` | Public | `{ phone: string, email?: string, purpose?: "signup"\|"signup_phone"\|"recover"\|"delete", consentAccepted: boolean }` | `202 { challengeId, expiresAt, resendAfterSec, channel, destinationHint }` | `400`, `403`, `409`, `429` | Signup first emails a code; `signup_phone` sends SMS only after email verification. `recover` sends strictly to stored `User.email`. Cooldown is per phone and channel | 3/15m per phone, 10/15m per IP | `otp_challenges`, `users`, `phone_identities` |
+| `POST` | `/v1/auth/otp/verify-email` | Public | `{ challengeId, code }` | `200 { verified: true }` | `400`, `401`, `423`, `429` | Single-use email signup challenge; does not create an account or session | 5 attempts/challenge | `otp_challenges` |
+| `POST` | `/v1/auth/otp/verify` | Public | `{ challengeId, code, deviceFingerprint, platformLabel, password?, transferDevice? }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `403`, `423`, `429` | Signup account is created only after verified email and SMS challenges; learners enforce 1 active device + 30-day cooldown (`SUPER_ADMIN`/`OPS_ADMIN` exempt) | 5 attempts/challenge | `otp_challenges`, `users`, `phone_identities`, `devices`, `sessions`, `offline_pack_leases` |
 | `POST` | `/v1/auth/login` | Public | `{ phone, password, deviceFingerprint, platformLabel }` | `200 { accessToken, refreshToken, user }` | `400`, `401`, `403`, `429` | Bound strictly to existing single active `Device` for `LEARNER` (`SUPER_ADMIN`/`OPS_ADMIN` exempt) | 5/15m per phone, 20/15m per IP | `users`, `phone_identities`, `devices`, `sessions` |
 | `POST` | `/v1/auth/refresh` | Refresh Token | `{ refreshToken, deviceFingerprint }` | `200 { accessToken, refreshToken }` | `401`, `403` | Token rotation; replay revokes family | 20/min per IP | `sessions`, `devices` |
 | `POST` | `/v1/auth/logout` | Bearer JWT | `{ refreshToken }` | `204` | `401` | Idempotent revoke | 20/min | `sessions` |
@@ -26,7 +27,7 @@
 *Public Web Routes Required for Google Play TWA (`FR-028`, `FR-029`):*
 - `GET /.well-known/assetlinks.json` (static CDN/web): Digital Asset Links JSON mapping Play App Signing SHA-256 fingerprint for full-screen TWA verification.
 - `GET /delete-account` (standalone web route in `apps/web`): Uninstalled-user account & data deletion flow backed by OTP auth + `POST /v1/me/erasure-request`.
-- *Play Store Companion Mode (`OQ-15` Option A):* When running inside the Play Store TWA, in-app digital pass checkout (`POST /v1/orders`, `POST /v1/payments/chapa/initialize`) and external purchase links are hidden/suppressed; TWA users take free mocks, redeem Seat Codes (`POST /v1/seats/redeem`), or use passes purchased via Chapa on the standalone mobile web browser.
+- *Play Store Companion Mode (`OQ-15` Option A):* When running inside the Play Store TWA, in-app digital pass checkout (`POST /v1/orders`, `POST /v1/payments/chapa/initialize`) and external purchase links are hidden/suppressed; TWA users can try one timed mock and one full mock in Practice Mode for free, redeem Seat Codes (`POST /v1/seats/redeem`), or use passes purchased via Chapa on the standalone mobile web browser.
 
 ### 1.2 Catalog
 | Method | Path | Auth | Request | Response | Error Codes | Idempotency | Rate Limit | DB Tables |
@@ -38,7 +39,7 @@
 ### 1.3 Orders & Payments
 | Method | Path | Auth | Request | Response | Error Codes | Idempotency | Rate Limit | DB Tables |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `POST` | `/v1/orders` | Bearer JWT | Header: `Idempotency-Key`; Body: `{ productId, quantity=1 }` | `201 { orderId, status: "PENDING", totalAmountMinor, currency: "ETB", expiresAt }` | `400`, `401`, `404`, `409` | Unique `idempotency_key` returns original order | 10/hr per user | `products`, `price_versions`, `orders` |
+| `POST` | `/v1/orders` | Bearer JWT | Header: `Idempotency-Key`; Body: `{ productId, quantity=1 }` | `201 { orderId, status: "PENDING", totalAmountMinor, currency: "ETB", expiresAt }` | `400`, `401`, `403` (`NO_EXAMS_AVAILABLE`), `404`, `409` | Unique `idempotency_key` returns original order; no order is created if the user's department has no published mock exams | 10/hr per user | `users`, `products`, `price_versions`, `orders`, `mock_exams` |
 | `GET` | `/v1/orders/:orderId` | Bearer JWT (Owner) | Path: `orderId` | `200 { orderId, status, totalAmountMinor, entitlementStatus?, paidAt? }` | `401`, `403`, `404` | Safe GET (used for polling) | 60/min per user | `orders`, `payments`, `entitlements` |
 | `GET` | `/v1/orders/me` | Bearer JWT | Query: `limit, cursor` | `200 { orders[] }` | `401` | Safe GET | 30/min | `orders`, `payments` |
 | `POST` | `/v1/payments/chapa/initialize` | Bearer JWT (Owner) | `{ orderId, returnUrl }` | `200 { txRef, checkoutUrl, paymentStatus }` | `400`, `401`, `403`, `409`, `504` | Reuses active `INITIATED` payment for same `orderId` if valid | 10/hr per user | `orders`, `payments`, `users`, `phone_identities` |

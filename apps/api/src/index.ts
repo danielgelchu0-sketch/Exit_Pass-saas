@@ -99,7 +99,6 @@ export async function startApiServer(): Promise<StartedApiServer> {
     smsGateway,
     emailGateway,
     accountLookup: otpAccountLookup,
-    authSignupOtpChannel: config.authSignupOtpChannel,
     authRecoveryOtpChannel: config.authRecoveryOtpChannel,
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,

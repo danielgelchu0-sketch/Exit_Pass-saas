@@ -40,6 +40,7 @@ interface StoredAttempt {
   mode: AttemptMode;
   status: AttemptStatus;
   verificationStatus: string;
+  isFreeQuotaCounted: boolean;
   startedAt: Date;
   expiresAt: Date | null;
   submittedAt: Date | null;
@@ -98,6 +99,7 @@ function createExamTestSetup(options?: {
     status: 'ACTIVE' as UserStatus,
     disciplineId: DISCIPLINE_ID as string | null,
     freeMocksUsed: 0,
+    freeTutorUsed: 0,
   };
 
   const disciplines = new Map<string, { id: string; isLaunched: boolean }>([
@@ -370,14 +372,34 @@ function createExamTestSetup(options?: {
         return args.where.id === user.id ? { ...user } : null;
       },
       async updateMany(args: {
-        where: { id: string; status: UserStatus; freeMocksUsed: { lt: number } };
+        where: {
+          id: string;
+          status: UserStatus;
+          freeMocksUsed?: { lt: number };
+          freeTutorUsed?: { lt: number };
+        };
+        data: {
+          freeMocksUsed?: { increment: number };
+          freeTutorUsed?: { increment: number };
+        };
       }) {
+        if (args.where.id !== user.id || user.status !== args.where.status) {
+          return { count: 0 };
+        }
         if (
-          args.where.id === user.id &&
-          user.status === args.where.status &&
+          args.where.freeMocksUsed !== undefined &&
+          args.data.freeMocksUsed !== undefined &&
           user.freeMocksUsed < args.where.freeMocksUsed.lt
         ) {
-          user.freeMocksUsed += 1;
+          user.freeMocksUsed += args.data.freeMocksUsed.increment;
+          return { count: 1 };
+        }
+        if (
+          args.where.freeTutorUsed !== undefined &&
+          args.data.freeTutorUsed !== undefined &&
+          user.freeTutorUsed < args.where.freeTutorUsed.lt
+        ) {
+          user.freeTutorUsed += args.data.freeTutorUsed.increment;
           return { count: 1 };
         }
         return { count: 0 };
@@ -612,6 +634,7 @@ function createExamTestSetup(options?: {
           mockExamId: string | null;
           mode: AttemptMode;
           status: AttemptStatus;
+          isFreeQuotaCounted: boolean;
           startedAt: Date;
           expiresAt: Date | null;
         };
@@ -1011,7 +1034,7 @@ test('GET /v1/exams/mocks enforces auth, returns published mocks and freeMocksRe
       body.mocks.some((m) => m.id === DRAFT_MOCK_ID),
       false,
     );
-    assert.equal(body.freeMocksRemaining, 2);
+    assert.equal(body.freeMocksRemaining, 1);
     assert.equal(body.hasActivePass, false);
 
     const missingDisc = await app.inject({
@@ -1025,22 +1048,77 @@ test('GET /v1/exams/mocks enforces auth, returns published mocks and freeMocksRe
   }
 });
 
-test('POST /v1/exams/attempts enforces BR-004 2-free-mock lifetime quota and blocks unpaid Practice Mode with 403 ENTITLEMENT_REQUIRED', async () => {
+test('POST /v1/exams/attempts grants one free timed mock and one full mock practice, then requires a Season Pass', async () => {
   const now = new Date('2026-12-11T10:00:00Z');
-  const { appPromise, accessToken, attempts } = createExamTestSetup({ now: () => now });
+  const { appPromise, accessToken, questions, q1Id } = createExamTestSetup({ now: () => now });
   const app = await appPromise;
 
   try {
-    // Unpaid Practice Mode (mock or topic practice) -> 403 ENTITLEMENT_REQUIRED
+    // One whole mock can be practiced for free, and resuming it does not consume another trial.
     const unpaidTutorMock = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
       headers: { authorization: `Bearer ${accessToken}` },
       payload: { mode: 'TUTOR', mockExamId: FREE_MOCK_1_ID },
     });
-    assert.equal(unpaidTutorMock.statusCode, 403);
+    assert.equal(unpaidTutorMock.statusCode, 201);
+    const practiceAttemptId = unpaidTutorMock.json<{ attemptId: string }>().attemptId;
+    const practiceItemsRes = await app.inject({
+      method: 'GET',
+      url: `/v1/exams/attempts/${practiceAttemptId}/items?offset=0&limit=10`,
+      headers: { authorization: `Bearer ${accessToken}` },
+    });
+    assert.equal(practiceItemsRes.statusCode, 200);
+    const practiceItems = practiceItemsRes.json<{
+      items: Array<{
+        options: Array<{ isCorrect?: boolean }>;
+        explanation?: { rationaleMarkdown: string } | null;
+      }>;
+    }>().items;
+    assert.ok(practiceItems.length > 0);
+    assert.ok(
+      practiceItems.every((item) => item.options.some((option) => option.isCorrect === true)),
+    );
+    assert.ok(practiceItems.every((item) => item.explanation?.rationaleMarkdown !== undefined));
+
+    const q1CorrectOptionId = questions
+      .find((question) => question.id === q1Id)
+      ?.options.find((option) => option.isCorrect)?.id;
+    assert.ok(q1CorrectOptionId !== undefined);
+    const practiceResponse = await app.inject({
+      method: 'PUT',
+      url: `/v1/exams/attempts/${practiceAttemptId}/responses`,
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: {
+        responses: [{ questionId: q1Id, selectedOptionId: q1CorrectOptionId }],
+      },
+    });
+    assert.equal(practiceResponse.statusCode, 200);
     assert.equal(
-      unpaidTutorMock.json<{ error: { code: string } }>().error.code,
+      practiceResponse.json<{ feedback?: Array<{ isCorrect: boolean | null }> }>().feedback?.[0]
+        ?.isCorrect,
+      true,
+    );
+
+    const resumePractice = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TUTOR', mockExamId: FREE_MOCK_1_ID },
+    });
+    assert.equal(resumePractice.statusCode, 201);
+    assert.equal(resumePractice.json<{ attemptId: string }>().attemptId, practiceAttemptId);
+
+    // A second whole practice exam and topic practice require a Season Pass.
+    const secondTutorMock = await app.inject({
+      method: 'POST',
+      url: '/v1/exams/attempts',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { mode: 'TUTOR', mockExamId: FREE_MOCK_2_ID },
+    });
+    assert.equal(secondTutorMock.statusCode, 403);
+    assert.equal(
+      secondTutorMock.json<{ error: { code: string } }>().error.code,
       'ENTITLEMENT_REQUIRED',
     );
 
@@ -1056,7 +1134,7 @@ test('POST /v1/exams/attempts enforces BR-004 2-free-mock lifetime quota and blo
       'ENTITLEMENT_REQUIRED',
     );
 
-    // Unpaid user cannot take a paid-only mock even with 2 free mocks left
+    // Unpaid user cannot take a paid-only mock even with a free timed mock remaining.
     const paidOnlyRes = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
@@ -1081,7 +1159,7 @@ test('POST /v1/exams/attempts enforces BR-004 2-free-mock lifetime quota and blo
     assert.equal(attempt1.mode, 'TIMED');
     assert.ok(Date.parse(attempt1.expiresAt) > now.getTime());
 
-    // Re-calling while in progress resumes attempt1 without consuming 2nd free mock
+    // Re-calling while in progress resumes attempt1 without consuming another free mock
     const resume1Res = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
@@ -1091,26 +1169,15 @@ test('POST /v1/exams/attempts enforces BR-004 2-free-mock lifetime quota and blo
     assert.equal(resume1Res.statusCode, 201);
     assert.equal(resume1Res.json<{ attemptId: string }>().attemptId, attempt1.attemptId);
 
-    // Mark attempt1 submitted, then start free timed mock #2 -> 201
-    if (attempts[0] !== undefined) attempts[0].status = 'SUBMITTED';
+    // A second free timed mock is blocked.
     const mock2Res = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
       headers: { authorization: `Bearer ${accessToken}` },
       payload: { mode: 'TIMED', mockExamId: FREE_MOCK_2_ID },
     });
-    assert.equal(mock2Res.statusCode, 201);
-
-    // Mark attempt2 submitted, then 3rd free timed mock -> 403 ENTITLEMENT_REQUIRED
-    if (attempts[1] !== undefined) attempts[1].status = 'SUBMITTED';
-    const mock3Res = await app.inject({
-      method: 'POST',
-      url: '/v1/exams/attempts',
-      headers: { authorization: `Bearer ${accessToken}` },
-      payload: { mode: 'TIMED', mockExamId: FREE_MOCK_3_ID },
-    });
-    assert.equal(mock3Res.statusCode, 403);
-    assert.equal(mock3Res.json<{ error: { code: string } }>().error.code, 'ENTITLEMENT_REQUIRED');
+    assert.equal(mock2Res.statusCode, 403);
+    assert.equal(mock2Res.json<{ error: { code: string } }>().error.code, 'ENTITLEMENT_REQUIRED');
 
     const mocksAfterQuota = await app.inject({
       method: 'GET',
@@ -1123,7 +1190,7 @@ test('POST /v1/exams/attempts enforces BR-004 2-free-mock lifetime quota and blo
   }
 });
 
-test('Active Season Pass unlocks 3rd+ timed mock and Topic Practice while expired pass blocks access', async () => {
+test('Active Season Pass unlocks additional timed mocks and Topic Practice while expired pass blocks access', async () => {
   const now = new Date('2026-12-11T10:00:00Z');
   const { appPromise, accessToken, entitlements, attemptResponses } = createExamTestSetup({
     now: () => now,

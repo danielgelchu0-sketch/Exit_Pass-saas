@@ -5,7 +5,10 @@ import type {
   PrismaClient,
 } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
-import { FREE_LIFETIME_TIMED_MOCK_LIMIT } from '../exams/exam-repository.ts';
+import {
+  FREE_LIFETIME_TIMED_MOCK_LIMIT,
+  FREE_LIFETIME_WHOLE_PRACTICE_LIMIT,
+} from '../exams/exam-repository.ts';
 
 export interface EntitlementItemView {
   readonly id: string;
@@ -44,6 +47,7 @@ async function getMyEntitlementsInTx(
       id: true,
       status: true,
       freeMocksUsed: true,
+      freeTutorUsed: true,
     },
   });
   if (user === null || user.status !== 'ACTIVE') {
@@ -111,8 +115,7 @@ async function getMyEntitlementsInTx(
     active,
     expired,
     freeMocksRemaining: Math.max(0, FREE_LIFETIME_TIMED_MOCK_LIMIT - user.freeMocksUsed),
-    // v1.0 Practice Mode (TUTOR) strictly requires an ACTIVE Season Pass (BR-004).
-    freeTutorRemaining: 0,
+    freeTutorRemaining: Math.max(0, FREE_LIFETIME_WHOLE_PRACTICE_LIMIT - user.freeTutorUsed),
   };
 }
 

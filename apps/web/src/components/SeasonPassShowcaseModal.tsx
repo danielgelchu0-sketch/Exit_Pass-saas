@@ -18,6 +18,7 @@ export interface SeasonPassShowcaseModalProps {
   readonly isAuthenticated?: boolean | undefined;
   readonly apiClient: ExitPassApiClient;
   readonly disciplineId: string | null;
+  readonly publishedExamSetCount?: number | undefined;
   readonly onSubscribeNow: () => void;
   readonly onClose: () => void;
 }
@@ -29,13 +30,15 @@ interface PassOfferSummary {
 const PAID_BENEFITS = [
   {
     icon: Clock,
-    title: 'All Timed Exams',
-    detail: 'Open every mock exam for your department—not just 2.',
+    title: 'Exit Exam + University Model Exams',
+    detail:
+      'Practice real past-year exit exam questions and model exams from different Ethiopian universities. Timed mocks help you practice answering within the exam time limit.',
   },
   {
     icon: BookCheck,
-    title: 'Practice Mode + Explanations',
-    detail: 'See Correct or Wrong right away with simple step-by-step answers.',
+    title: 'Answers That Explain',
+    detail:
+      'In Practice Mode, see the correct answer and a clear explanation after each question. One full mock is free to try.',
   },
   {
     icon: WifiOff,
@@ -49,12 +52,6 @@ const PAID_BENEFITS = [
   },
 ] as const;
 
-const SUBSCRIBE_STEPS = [
-  { step: '1', label: 'Create account & tap Pay & Unlock' },
-  { step: '2', label: 'Pay with Telebirr or CBE Birr' },
-  { step: '3', label: 'Full Access opens right away' },
-] as const;
-
 /**
  * High-clarity Season Pass value showcase modal shown ONLY on regular web/PWA (`!isPlayTwa`).
  * Contrasts Free vs Season Pass in concise micro-cards and removes payment friction with 3 steps.
@@ -66,6 +63,19 @@ export function SeasonPassShowcaseModal(
   const [loadingOffer, setLoadingOffer] = useState<boolean>(false);
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const noAvailableExams = props.publishedExamSetCount === 0;
+  const paymentSteps =
+    props.isAuthenticated === false
+      ? [
+          { step: '1', label: 'Create your account and choose your department' },
+          { step: '2', label: 'Pay with Telebirr, CBE Birr, or a bank card' },
+          { step: '3', label: 'Your access starts right away' },
+        ]
+      : [
+          { step: '1', label: 'Tap Pay to open the payment page' },
+          { step: '2', label: 'Pay with Telebirr, CBE Birr, or a bank card' },
+          { step: '3', label: 'Your access starts right away' },
+        ];
 
   useEffect(() => {
     if (!props.isOpen) return undefined;
@@ -142,21 +152,32 @@ export function SeasonPassShowcaseModal(
           id="showcase-modal-heading"
           className="mt-3 text-[1.375rem] font-bold leading-[1.3] text-text"
         >
-          Prepare Better and Pass Your Exit Exam
+          More Practice for Your Exit Exam
         </h2>
         <p className="mt-1.5 text-[0.9375rem] leading-[1.5] text-muted">
-          Free gives you 2 timed exams. Full Access unlocks everything you need to prepare well and
-          pass.
+          Exit_Pass is made for students across 98 departments. Practice real past-year exit exam
+          questions and model exams from different Ethiopian universities. Timed mocks help you
+          practice answering within the exam time limit. Try one timed mock and one full mock in
+          Practice Mode for free. Full Access opens other available exams, more topic practice, and
+          offline study.
         </p>
 
-        {offer !== null ? (
+        <p className="mt-3 rounded-lg border border-border bg-surface-alt px-3.5 py-3 text-[0.875rem] leading-[1.45] text-text">
+          {noAvailableExams
+            ? 'There are no practice exams available for your department yet. Full Access payments will open when exams are added.'
+            : props.publishedExamSetCount !== undefined
+              ? `Your department currently has ${props.publishedExamSetCount} practice ${props.publishedExamSetCount === 1 ? 'exam' : 'exams'} available.`
+              : 'Available exams differ by department, and more are added over time. You can check the exam titles before you pay.'}
+        </p>
+
+        {!noAvailableExams && offer !== null ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-text">Pay once • No monthly fees</p>
             <span className="text-[1.25rem] font-bold text-primary">
               {formatEtb(offer.amountMinor)}
             </span>
           </div>
-        ) : loadingOffer ? (
+        ) : !noAvailableExams && loadingOffer ? (
           <div
             role="status"
             className="mt-4 rounded-lg border border-border bg-surface-alt px-4 py-3 text-[0.875rem] text-muted"
@@ -165,73 +186,91 @@ export function SeasonPassShowcaseModal(
           </div>
         ) : null}
 
-        <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
-          {PAID_BENEFITS.map((item) => {
-            const Icon = item.icon;
-            return (
-              <li
-                key={item.title}
-                className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-alt p-3"
-              >
-                <Icon
-                  className="mt-0.5 h-5 w-5 shrink-0 text-primary"
+        {!noAvailableExams && (
+          <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
+            {PAID_BENEFITS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <li
+                  key={item.title}
+                  className="flex items-start gap-2.5 rounded-lg border border-border bg-surface-alt p-3"
+                >
+                  <Icon
+                    className="mt-0.5 h-5 w-5 shrink-0 text-primary"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[0.875rem] font-semibold leading-[1.35] text-text">
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 text-[0.8125rem] leading-[1.4] text-muted">
+                      {item.detail}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {!noAvailableExams && (
+          <div className="mt-4 rounded-lg border border-border bg-surface-alt p-3.5">
+            <p className="text-[0.8125rem] font-bold uppercase tracking-wide text-text">
+              How to Pay &amp; Unlock (3 Easy Steps)
+            </p>
+            <ol className="mt-2 grid gap-2 sm:grid-cols-3">
+              {paymentSteps.map((s) => (
+                <li key={s.step} className="flex items-center gap-2 text-[0.8125rem] text-text">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[0.75rem] font-bold text-on-primary">
+                    {s.step}
+                  </span>
+                  <span className="leading-[1.35]">{s.label}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-col gap-2.5">
+          {noAvailableExams ? (
+            <p
+              role="status"
+              className="rounded-lg border border-warning bg-[var(--ep-color-warning-bg)] p-3.5 text-[0.875rem] text-text"
+            >
+              Please do not pay yet. We will open Full Access after practice exams are available for
+              your department.
+            </p>
+          ) : (
+            <button
+              type="button"
+              onClick={props.onSubscribeNow}
+              className="ep-btn-primary w-full text-[1rem]"
+            >
+              <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {props.isAuthenticated === false
+                  ? offer !== null
+                    ? `Create Account, Then Pay — ${formatEtb(offer.amountMinor)}`
+                    : 'Create Account, Then Pay'
+                  : offer !== null
+                    ? `Pay & Unlock — ${formatEtb(offer.amountMinor)}`
+                    : 'Pay & Unlock'}
+              </span>
+            </button>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted">
+            {!noAvailableExams && (
+              <span className="inline-flex items-center gap-1">
+                <CheckCircle2
+                  className="h-4 w-4 text-success"
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <div className="min-w-0">
-                  <p className="text-[0.875rem] font-semibold leading-[1.35] text-text">
-                    {item.title}
-                  </p>
-                  <p className="mt-0.5 text-[0.8125rem] leading-[1.4] text-muted">{item.detail}</p>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-
-        <div className="mt-4 rounded-lg border border-border bg-surface-alt p-3.5">
-          <p className="text-[0.8125rem] font-bold uppercase tracking-wide text-text">
-            How to Pay &amp; Unlock (3 Easy Steps)
-          </p>
-          <ol className="mt-2 grid gap-2 sm:grid-cols-3">
-            {SUBSCRIBE_STEPS.map((s) => (
-              <li key={s.step} className="flex items-center gap-2 text-[0.8125rem] text-text">
-                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-[0.75rem] font-bold text-on-primary">
-                  {s.step}
-                </span>
-                <span className="leading-[1.35]">{s.label}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-
-        <div className="mt-5 flex flex-col gap-2.5">
-          <button
-            type="button"
-            onClick={props.onSubscribeNow}
-            className="ep-btn-primary w-full text-[1rem]"
-          >
-            <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span>
-              {props.isAuthenticated === false
-                ? offer !== null
-                  ? `Create Account to Unlock — ${formatEtb(offer.amountMinor)}`
-                  : 'Create Account to Unlock'
-                : offer !== null
-                  ? `Pay & Unlock — ${formatEtb(offer.amountMinor)}`
-                  : 'Pay & Unlock'}
-            </span>
-          </button>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[0.8125rem] text-muted">
-            <span className="inline-flex items-center gap-1">
-              <CheckCircle2
-                className="h-4 w-4 text-success"
-                strokeWidth={1.75}
-                aria-hidden="true"
-              />
-              <span>Telebirr &amp; CBE Birr accepted</span>
-            </span>
+                <span>Telebirr, CBE Birr, and bank cards accepted</span>
+              </span>
+            )}
             <a
               href={telegramUrl}
               target="_blank"

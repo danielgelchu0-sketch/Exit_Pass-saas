@@ -371,8 +371,8 @@ test('GET /v1/readiness/me enforces auth, validation, not-found, and persists Re
     assert.equal(readyBody.topWeakModules.length, 1);
     assert.equal(readyBody.topWeakModules[0]?.code, 'MOD_4');
     assert.equal(readyBody.topWeakModules[0]?.weightedGapPoints, 2);
-    assert.ok(readyBody.methodSummary.includes('Includes offline practice'));
-    assert.ok(readyBody.methodSummary.includes('not a numeric pass probability'));
+    assert.ok(readyBody.methodSummary.includes('practice you completed offline'));
+    assert.ok(readyBody.methodSummary.includes('not a promise that you will pass'));
     assert.equal(setup.readinessReports.length, 2);
   } finally {
     await app.close();

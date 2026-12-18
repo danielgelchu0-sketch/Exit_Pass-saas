@@ -53,21 +53,29 @@ test('P8-02 /help FAQ and @Exit_pass Telegram DM links are present across login,
   assert.ok(loginPage.includes('Phone number or password is incorrect.'));
   assert.ok(loginPage.includes('autoComplete="one-time-code"'));
   assert.ok(loginPage.includes('Change number'));
+  assert.ok(loginPage.includes('one timed mock and one full Practice mock for free.'));
 
   const helpPage = readWebFile('src/pages/HelpPage.tsx');
   assert.ok(helpPage.includes('4 Steps to Get Started'));
+  assert.ok(
+    helpPage.includes(
+      'We email you a code to verify your email, then text a code to verify your phone.',
+    ),
+  );
+  assert.ok(helpPage.includes('reset your password'));
+  assert.ok(helpPage.includes('bank card'));
   assert.ok(helpPage.includes('Exam Mode'));
   assert.ok(helpPage.includes('Practice Mode'));
   assert.ok(helpPage.includes('50%'));
   assert.ok(helpPage.includes('Passed'));
   assert.ok(helpPage.includes('Failed'));
-  assert.ok(helpPage.includes('Payment Reference'));
+  assert.ok(helpPage.includes('payment reference number'));
   assert.ok(helpPage.includes('Message @{telegramHandle} on Telegram'));
   assert.ok(helpPage.includes('getTelegramSupportUrl()'));
 
   const checkoutStatusPage = readWebFile('src/pages/CheckoutStatusPage.tsx');
-  assert.ok(checkoutStatusPage.includes('Payment Reference'));
-  assert.ok(checkoutStatusPage.includes('Copy Payment Reference'));
+  assert.ok(checkoutStatusPage.includes('payment reference number'));
+  assert.ok(checkoutStatusPage.includes('Copy payment number'));
   assert.ok(checkoutStatusPage.includes('Contact Support on Telegram (@{telegramHandle})'));
   assert.ok(checkoutStatusPage.includes('getTelegramSupportUrl()'));
 
@@ -77,7 +85,7 @@ test('P8-02 /help FAQ and @Exit_pass Telegram DM links are present across login,
   assert.ok(appShell.includes("props.onNavigate('help')"));
   assert.ok(appShell.includes("props.onNavigate('terms')"));
   assert.ok(appShell.includes("props.onNavigate('privacy')"));
-  assert.ok(appShell.includes('View plans'));
+  assert.ok(appShell.includes('Get All Exams'));
   assert.ok(appShell.includes('Telegram Support (@{telegramHandle})'));
 
   const appTsx = readWebFile('src/App.tsx');
@@ -161,18 +169,21 @@ test('P9-01/P9-02/P9-05 Play Store TWA Companion Mode, assetlinks, and /delete-a
   assert.ok(appTsx.includes('resolvePlayTwaMode'));
   assert.ok(appTsx.includes('isOpen={!isPlayTwa && !hasActivePass && showcaseOpen}'));
   assert.ok(
-    appTsx.includes('showUnlockPassCta={session !== null && !isPlayTwa && !hasActivePass}'),
+    appTsx.includes('showUnlockPassCta={!isPlayTwa && (session === null || !hasActivePass)}'),
   );
 });
 
-test('P10-05 plain-English Email OTP signup and Gmail/Spam hint invariants hold', () => {
+test('P10-05 account signup requires phone and email and recovery uses the saved email', () => {
   const loginPage = readWebFile('src/pages/LoginPage.tsx');
   assert.ok(loginPage.includes('Email Address'));
   assert.ok(loginPage.includes('0911234567 or 0711234567'));
   assert.ok(loginPage.includes('<AnimatedLogo'));
-  assert.ok(loginPage.includes('Check your Gmail app (and Spam folder)'));
+  assert.ok(loginPage.includes('Check your email inbox and Spam folder'));
+  assert.ok(
+    loginPage.includes('We will verify this email and use it if you need to reset your password.'),
+  );
   assert.ok(loginPage.includes("{mode === 'signup' && ("));
-  assert.ok(loginPage.includes("purpose = mode === 'recover' ? 'recover' : 'signup'"));
+  assert.ok(loginPage.includes('purposeOverride ??'));
 
   const animatedLogo = readWebFile('src/components/AnimatedLogo.tsx');
   assert.ok(animatedLogo.includes('ep-logo-badge'));

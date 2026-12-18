@@ -769,7 +769,7 @@ export function toPlainEnglishErrorMessage(
   context: ErrorContext = 'general',
 ): string {
   if (code === 'ENTITLEMENT_REQUIRED') {
-    return 'Your 2 free exams are finished. Unlock Full Access to get all exams, practice mode, and offline study.';
+    return 'This exam or practice needs paid access. If you still have a free try, use it. Otherwise, pay once to unlock all exams, Practice Mode, and offline study.';
   }
   if (code === 'ATTEMPT_LOCKED') {
     return 'Your exam time has ended. Loading your results now.';
@@ -812,7 +812,7 @@ export function toPlainEnglishErrorMessage(
       return 'Enter a valid Ethiopian mobile number (like 0911234567) and accept the terms to continue.';
     }
     if (context === 'otp-verify') {
-      return 'Enter the 6-digit SMS code and a password with at least 8 characters.';
+      return 'Enter the 6-digit code you received and a password with at least 8 characters.';
     }
     if (context === 'password-login') {
       return 'Enter your Ethiopian mobile number and password.';
@@ -829,8 +829,11 @@ export function toPlainEnglishErrorMessage(
     return 'This action could not be completed right now. Please refresh and try again.';
   }
   if (code === 'SERVICE_UNAVAILABLE' || status === 503) {
-    if (context === 'otp-request' || context === 'otp-verify') {
-      return 'Unable to send your SMS verification code right now. Please try again in a moment.';
+    if (context === 'otp-request') {
+      return 'We could not send your verification code right now. Please try again in a moment.';
+    }
+    if (context === 'otp-verify') {
+      return 'We could not check your code right now. Please try again in a moment.';
     }
     if (context === 'checkout') {
       return 'Payment service is temporarily busy. Please try again in a moment.';
@@ -853,8 +856,12 @@ export interface ExitPassApiClient {
     readonly phone: string;
     readonly consentAccepted: boolean;
     readonly email?: string | undefined;
-    readonly purpose?: 'signup' | 'recover' | 'delete' | undefined;
+    readonly purpose?: 'signup' | 'signup_phone' | 'recover' | 'delete' | undefined;
   }): Promise<OtpRequestResponse>;
+  verifySignupEmailOtp(input: {
+    readonly challengeId: string;
+    readonly code: string;
+  }): Promise<{ readonly verified: true }>;
   verifyOtp(input: {
     readonly challengeId: string;
     readonly code: string;
@@ -1150,6 +1157,9 @@ interface RawErrorEnvelope {
 }
 
 function mapDetailedAuthReasonMessage(reason: string | undefined): string | null {
+  if (reason === 'NO_EXAMS_AVAILABLE') {
+    return 'There are no practice exams for your department yet. Full Access will be available when exams are added.';
+  }
   if (reason === 'DEVICE_LIMIT_REACHED') {
     return 'This account is already registered on another phone. Only 1 phone is allowed per account. Tick "Switch my account to this phone" below if you changed phones (allowed once every 30 days).';
   }
@@ -1167,6 +1177,9 @@ function mapDetailedAuthReasonMessage(reason: string | undefined): string | null
   }
   if (reason === 'EMAIL_ALREADY_REGISTERED') {
     return 'This email address is already linked to another Exit_Pass account. Use a different email address.';
+  }
+  if (reason === 'SIGNUP_EMAIL_NOT_VERIFIED') {
+    return 'Your email check expired. Verify your email again, then request a new phone code.';
   }
   if (reason === 'ACCOUNT_NOT_FOUND') {
     return 'No account was found for this phone number. Tap "Create Account" to sign up.';
@@ -1275,6 +1288,18 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
           body: JSON.stringify(input),
         },
         'otp-request',
+      );
+    },
+
+    async verifySignupEmailOtp(input): Promise<{ readonly verified: true }> {
+      return requestJson<{ readonly verified: true }>(
+        '/v1/auth/otp/verify-email',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        },
+        'otp-verify',
       );
     },
 

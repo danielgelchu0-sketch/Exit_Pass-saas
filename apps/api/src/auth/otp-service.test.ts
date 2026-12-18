@@ -24,9 +24,11 @@ interface InMemoryRepoHandle {
 function createInMemoryOtpRepo(nowFn: () => Date): InMemoryRepoHandle {
   const records: OtpChallengeRecord[] = [];
   const repo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string): Promise<Date | null> {
+    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
       const matching = records
-        .filter((r) => r.e164Phone === e164Phone)
+        .filter(
+          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
+        )
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
@@ -60,6 +62,38 @@ function createInMemoryOtpRepo(nowFn: () => Date): InMemoryRepoHandle {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return records.find((r) => r.id === id) ?? null;
+    },
+    async findRecentVerifiedSignupEmail(
+      e164Phone: string,
+      email: string,
+      since: Date,
+    ): Promise<OtpChallengeRecord | null> {
+      return (
+        records.find(
+          (r) =>
+            r.e164Phone === e164Phone &&
+            r.channel === 'EMAIL' &&
+            r.targetEmail === email &&
+            r.purpose === 'signup' &&
+            r.consumedAt !== null &&
+            r.createdAt.getTime() >= since.getTime() &&
+            r.attemptCount < r.maxAttempts,
+        ) ?? null
+      );
+    },
+    async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
+      const idx = records.findIndex((r) => r.id === id);
+      const current = records[idx];
+      if (
+        current === undefined ||
+        current.consumedAt !== null ||
+        current.expiresAt.getTime() <= now.getTime() ||
+        current.attemptCount >= maxAttempts
+      ) {
+        return false;
+      }
+      records[idx] = { ...current, consumedAt: now };
+      return true;
     },
     async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {
       const idx = records.findIndex((r) => r.id === id);
@@ -123,6 +157,7 @@ test('requestOtp hashes OTP before DB insert, dispatches SMS, and never logs raw
     email: 'dawit@gmail.com',
     consentAccepted: true,
     clientIp: '196.188.10.20',
+    purpose: 'recover',
   });
 
   assert.equal(result.resendAfterSec, 60);
@@ -239,6 +274,7 @@ test('requestOtp enforces 60s per-phone cooldown and 3/15m per-phone limit', asy
     email: 'dawit@gmail.com',
     consentAccepted: true,
     clientIp: '10.0.0.1',
+    purpose: 'recover',
   });
 
   currentTime = new Date('2026-12-11T10:00:45.000Z');
@@ -249,6 +285,7 @@ test('requestOtp enforces 60s per-phone cooldown and 3/15m per-phone limit', asy
         email: 'dawit@gmail.com',
         consentAccepted: true,
         clientIp: '10.0.0.2',
+        purpose: 'recover',
       }),
     (err: unknown) =>
       err instanceof AppError &&
@@ -263,6 +300,7 @@ test('requestOtp enforces 60s per-phone cooldown and 3/15m per-phone limit', asy
     email: 'dawit@gmail.com',
     consentAccepted: true,
     clientIp: '10.0.0.1',
+    purpose: 'recover',
   });
 
   currentTime = new Date('2026-12-11T10:02:05.000Z');
@@ -271,6 +309,7 @@ test('requestOtp enforces 60s per-phone cooldown and 3/15m per-phone limit', asy
     email: 'dawit@gmail.com',
     consentAccepted: true,
     clientIp: '10.0.0.1',
+    purpose: 'recover',
   });
 
   // 4th request within 15 minutes fails even after 60s cooldown elapsed.
@@ -282,6 +321,7 @@ test('requestOtp enforces 60s per-phone cooldown and 3/15m per-phone limit', asy
         email: 'dawit@gmail.com',
         consentAccepted: true,
         clientIp: '10.0.0.1',
+        purpose: 'recover',
       }),
     (err: unknown) =>
       err instanceof AppError && err.statusCode === 429 && err.code === 'RATE_LIMITED',
@@ -304,6 +344,7 @@ test('requestOtp enforces 10/15m per-IP limit across distinct phone numbers', as
       email: `student${i}@gmail.com`,
       consentAccepted: true,
       clientIp: '196.188.99.99',
+      purpose: 'recover',
     });
   }
 
@@ -314,6 +355,7 @@ test('requestOtp enforces 10/15m per-IP limit across distinct phone numbers', as
         email: 'student99@gmail.com',
         consentAccepted: true,
         clientIp: '196.188.99.99',
+        purpose: 'recover',
       }),
     (err: unknown) =>
       err instanceof AppError && err.statusCode === 429 && err.code === 'RATE_LIMITED',
@@ -354,6 +396,33 @@ test('requestOtp returns 503 SERVICE_UNAVAILABLE without leaking OTP when SMS ga
   const logs = output();
   assert.ok(!logs.includes('991122'));
   assert.ok(!logs.includes('+251711234567'));
+});
+
+test('signup starts with an email verification code when both gateways are available', async () => {
+  const currentTime = new Date('2026-12-15T10:00:00.000Z');
+  const { repo } = createInMemoryOtpRepo(() => currentTime);
+  const smsSent: SendOtpSmsInput[] = [];
+  const emailsSent: SendOtpEmailInput[] = [];
+  const service = createOtpChallengeService({
+    repository: repo,
+    smsGateway: createMockSmsGateway({ onSend: (message) => smsSent.push(message) }),
+    emailGateway: createMockEmailGateway({ onSend: (message) => emailsSent.push(message) }),
+    otpHashPepper: TEST_PEPPER,
+    now: () => currentTime,
+    generateCode: () => '314159',
+  });
+
+  const result = await service.requestOtp({
+    phone: '0911998877',
+    email: 'student@example.com',
+    consentAccepted: true,
+    purpose: 'signup',
+    clientIp: '196.188.1.1',
+  });
+
+  assert.equal(result.channel, 'EMAIL');
+  assert.equal(smsSent.length, 0);
+  assert.equal(emailsSent.length, 1);
 });
 
 test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on recover, and toggles to SMS', async () => {
@@ -402,14 +471,13 @@ test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on r
     smsGateway: createMockSmsGateway({ onSend: (msg) => smsSent.push(msg) }),
     emailGateway: createMockEmailGateway({ onSend: (msg) => emailsSent.push(msg) }),
     accountLookup,
-    authSignupOtpChannel: 'email',
     authRecoveryOtpChannel: 'email',
     otpHashPepper: TEST_PEPPER,
     now: () => currentTime,
     generateCode: () => '314159',
   });
 
-  // 1. Signup requires email when AUTH_SIGNUP_OTP_CHANNEL=email
+  // 1. Signup always requires an email address.
   await assert.rejects(
     () =>
       service.requestOtp({
@@ -434,7 +502,7 @@ test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on r
     (err: unknown) => err instanceof AppError && err.statusCode === 409,
   );
 
-  // 3. New signup sends Email OTP cleanly without touching SMS gateway
+  // 3. New signup verifies email before issuing the phone code.
   const signupRes = await service.requestOtp({
     phone: '0911998877',
     email: 'Dawit.Student@Gmail.com',
@@ -449,6 +517,38 @@ test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on r
   assert.equal(smsSent.length, 0);
   assert.equal(records.at(-1)?.channel, 'EMAIL');
   assert.equal(records.at(-1)?.targetEmail, 'dawit.student@gmail.com');
+
+  const verifiedEmailChallenge = records.at(-1);
+  assert.ok(verifiedEmailChallenge !== undefined);
+  assert.equal(
+    await repo.consumeChallenge(
+      verifiedEmailChallenge.id,
+      currentTime,
+      verifiedEmailChallenge.maxAttempts,
+    ),
+    true,
+  );
+  await assert.rejects(
+    () =>
+      service.requestOtp({
+        phone: '0911998877',
+        email: 'different.student@gmail.com',
+        consentAccepted: true,
+        purpose: 'signup_phone',
+        clientIp: '196.188.1.1',
+      }),
+    (err: unknown) =>
+      err instanceof AppError && err.details?.['reason'] === 'SIGNUP_EMAIL_NOT_VERIFIED',
+  );
+  const phoneCode = await service.requestOtp({
+    phone: '0911998877',
+    email: 'dawit.student@gmail.com',
+    consentAccepted: true,
+    purpose: 'signup_phone',
+    clientIp: '196.188.1.1',
+  });
+  assert.equal(phoneCode.channel, 'SMS');
+  assert.equal(smsSent.length, 1);
 
   // 4. Recover sends STRICTLY to Alice's registered email, ignoring attacker-supplied email
   const recoverRes = await service.requestOtp({
@@ -482,7 +582,6 @@ test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on r
     smsGateway: createMockSmsGateway({ onSend: (msg) => smsSent.push(msg) }),
     emailGateway: createMockEmailGateway({ onSend: (msg) => emailsSent.push(msg) }),
     accountLookup,
-    authSignupOtpChannel: 'sms',
     authRecoveryOtpChannel: 'auto',
     otpHashPepper: TEST_PEPPER,
     now: () => currentTime,
@@ -496,6 +595,6 @@ test('requestOtp hybrid Option C: signup uses EMAIL, ignores attacker email on r
     clientIp: '196.188.1.4',
   });
   assert.equal(legacyRecover.channel, 'SMS');
-  assert.equal(smsSent.length, 1);
-  assert.equal(smsSent[0]?.toE164, '+251911223355');
+  assert.equal(smsSent.length, 2);
+  assert.equal(smsSent[1]?.toE164, '+251911223355');
 });

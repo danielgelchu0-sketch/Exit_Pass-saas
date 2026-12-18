@@ -2,7 +2,6 @@ export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
 export type SmsProvider = 'mock' | 'smsethiopia';
 export type EmailProvider = 'mock' | 'smtp';
-export type SignupOtpChannel = 'email' | 'sms';
 export type RecoveryOtpChannel = 'email' | 'sms' | 'auto';
 export type OfflinePackStorageMode = 'local' | 's3';
 
@@ -41,7 +40,6 @@ export interface ApiConfig {
   readonly smtpPass: string | undefined;
   readonly smtpFrom: string | undefined;
   readonly smtpSecure: boolean;
-  readonly authSignupOtpChannel: SignupOtpChannel;
   readonly authRecoveryOtpChannel: RecoveryOtpChannel;
   readonly jwtSecret: string;
   readonly accessTokenTtlSec: number;
@@ -194,16 +192,6 @@ function parseEmailProvider(raw: string | undefined): EmailProvider {
   return value;
 }
 
-function parseSignupOtpChannel(raw: string | undefined): SignupOtpChannel {
-  const value = raw?.trim().toLowerCase() || 'email';
-  if (value !== 'email' && value !== 'sms') {
-    throw new Error(
-      `Unsupported AUTH_SIGNUP_OTP_CHANNEL "${raw}": supported channels are "email" and "sms"`,
-    );
-  }
-  return value;
-}
-
 function parseRecoveryOtpChannel(raw: string | undefined): RecoveryOtpChannel {
   const value = raw?.trim().toLowerCase() || 'email';
   if (value !== 'email' && value !== 'sms' && value !== 'auto') {
@@ -334,7 +322,6 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     );
   }
 
-  const authSignupOtpChannel = parseSignupOtpChannel(env['AUTH_SIGNUP_OTP_CHANNEL']);
   const authRecoveryOtpChannel = parseRecoveryOtpChannel(env['AUTH_RECOVERY_OTP_CHANNEL']);
 
   return {
@@ -365,7 +352,6 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     smtpPass,
     smtpFrom,
     smtpSecure,
-    authSignupOtpChannel,
     authRecoveryOtpChannel,
     jwtSecret: parseJwtSecret(env['JWT_SECRET'], nodeEnv),
     accessTokenTtlSec: parsePositiveInt(

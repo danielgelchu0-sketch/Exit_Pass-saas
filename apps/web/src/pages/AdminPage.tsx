@@ -1875,7 +1875,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
                   onChange={(e) => setMockFreeEligible(e.target.checked)}
                   className="h-5 w-5"
                 />
-                <span>Free-tier eligible (2 free mocks quota)</span>
+                <span>Free-trial eligible (timed mock + full mock practice)</span>
               </label>
 
               {editingMockId === null && (

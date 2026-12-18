@@ -28,7 +28,7 @@ const OTP_REQUEST_BODY_SCHEMA = {
     phone: { type: 'string', minLength: 1, maxLength: 32 },
     consentAccepted: { type: 'boolean' },
     email: { type: 'string', maxLength: 254 },
-    purpose: { type: 'string', enum: ['signup', 'recover', 'delete'] },
+    purpose: { type: 'string', enum: ['signup', 'signup_phone', 'recover', 'delete'] },
   },
 } as const;
 
@@ -55,6 +55,16 @@ const OTP_VERIFY_BODY_SCHEMA = {
     platformLabel: { type: 'string', minLength: 1, maxLength: 80 },
     password: { type: 'string', minLength: 1, maxLength: 128 },
     transferDevice: { type: 'boolean' },
+  },
+} as const;
+
+const OTP_EMAIL_VERIFY_BODY_SCHEMA = {
+  type: 'object',
+  required: ['challengeId', 'code'],
+  additionalProperties: false,
+  properties: {
+    challengeId: { type: 'string', minLength: 1, maxLength: 64 },
+    code: { type: 'string', minLength: 1, maxLength: 16 },
   },
 } as const;
 
@@ -128,6 +138,34 @@ export function registerOtpRoutes(
   );
 
   if (otpVerifyService !== undefined) {
+    app.post<{ Body: Pick<OtpVerifyBody, 'challengeId' | 'code'> }>(
+      '/v1/auth/otp/verify-email',
+      {
+        schema: {
+          body: OTP_EMAIL_VERIFY_BODY_SCHEMA,
+          response: {
+            200: {
+              type: 'object',
+              required: ['verified'],
+              properties: { verified: { type: 'boolean', const: true } },
+            },
+          },
+        },
+      },
+      async (
+        request: FastifyRequest<{ Body: Pick<OtpVerifyBody, 'challengeId' | 'code'> }>,
+        reply: FastifyReply,
+      ): Promise<{ readonly verified: true }> => {
+        const result = await otpVerifyService.verifySignupEmailOtp({
+          challengeId: request.body.challengeId,
+          code: request.body.code,
+          clientIp: request.ip,
+        });
+        void reply.code(200);
+        return result;
+      },
+    );
+
     app.post<{ Body: OtpVerifyBody }>(
       '/v1/auth/otp/verify',
       {

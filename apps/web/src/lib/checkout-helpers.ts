@@ -114,8 +114,7 @@ export function getCheckoutStatusViewModel(
     return {
       phase: 'checking',
       headline: 'Checking your payment...',
-      description:
-        'Confirming your payment with Telebirr or CBE Birr. This usually takes a few seconds to 2 minutes.',
+      description: 'This usually takes a few seconds to 2 minutes.',
       shouldPoll: true,
     };
   }
@@ -153,7 +152,7 @@ export function getCheckoutStatusViewModel(
       phase: 'checking',
       headline: 'Checking your payment...',
       description:
-        'Your payment is being checked. Tap Check Again if this takes longer than 1 minute.',
+        'We are still checking your payment. Tap Check Again if this takes longer than 1 minute.',
       shouldPoll: true,
     };
   }
@@ -183,7 +182,7 @@ export function getCheckoutStatusViewModel(
       phase: 'needs_review',
       headline: 'Payment Needs a Quick Check',
       description:
-        'Your payment needs a quick check by our team. Copy your Payment Reference below and send it to @Exit_pass on Telegram.',
+        'Our team needs to check your payment. Copy the payment reference number below and send it to @Exit_pass on Telegram.',
       shouldPoll: false,
     };
   }
@@ -197,7 +196,7 @@ export function getCheckoutStatusViewModel(
   };
 }
 
-/** Resolve the user-facing Payment Reference value to show and copy. */
+/** Resolve the payment reference number to show and copy. */
 export function formatPaymentReference(
   order: Pick<OrderStatusDetail, 'orderId' | 'txRef'> | null,
   fallback?: StoredCheckoutOrder | null,

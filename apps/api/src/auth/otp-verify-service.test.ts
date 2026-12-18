@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Writable } from 'node:stream';
-import type { UserRole, UserStatus } from '@prisma/client';
+import type { OtpChannel, UserRole, UserStatus } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
 import { createLogger } from '../observability/logger.ts';
 import type {
@@ -33,6 +33,8 @@ interface StoredUser {
   freeMocksUsed: number;
   dataSaverPref: boolean;
   e164Phone: string;
+  email: string | null;
+  emailVerified: boolean;
   passwordHash: string | null;
   lastDeviceSwitchAt: Date | null;
 }
@@ -66,6 +68,9 @@ interface InMemoryAuthHarness {
     id?: string;
     e164Phone?: string;
     code?: string;
+    channel?: OtpChannel;
+    targetEmail?: string | null;
+    purpose?: string;
     attemptCount?: number;
     maxAttempts?: number;
     expiresAt?: Date;
@@ -80,9 +85,11 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
   const sessions: StoredSession[] = [];
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string): Promise<Date | null> {
+    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
       const matching = challenges
-        .filter((r) => r.e164Phone === e164Phone)
+        .filter(
+          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
+        )
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
@@ -108,6 +115,38 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return challenges.find((r) => r.id === id) ?? null;
+    },
+    async findRecentVerifiedSignupEmail(
+      e164Phone: string,
+      email: string,
+      since: Date,
+    ): Promise<OtpChallengeRecord | null> {
+      return (
+        challenges.find(
+          (r) =>
+            r.e164Phone === e164Phone &&
+            r.channel === 'EMAIL' &&
+            r.targetEmail === email &&
+            r.purpose === 'signup' &&
+            r.consumedAt !== null &&
+            r.createdAt.getTime() >= since.getTime() &&
+            r.attemptCount < r.maxAttempts,
+        ) ?? null
+      );
+    },
+    async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
+      const idx = challenges.findIndex((r) => r.id === id);
+      const current = challenges[idx];
+      if (
+        current === undefined ||
+        current.consumedAt !== null ||
+        current.expiresAt.getTime() <= now.getTime() ||
+        current.attemptCount >= maxAttempts
+      ) {
+        return false;
+      }
+      challenges[idx] = { ...current, consumedAt: now };
+      return true;
     },
     async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {
       const idx = challenges.findIndex((r) => r.id === id);
@@ -140,6 +179,21 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
       ) {
         throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
       }
+      if (
+        input.requireVerifiedSignupEmail === true &&
+        !challenges.some(
+          (candidate) =>
+            candidate.e164Phone === input.e164Phone &&
+            candidate.channel === 'EMAIL' &&
+            candidate.targetEmail === input.signupEmail &&
+            candidate.purpose === 'signup' &&
+            candidate.consumedAt !== null &&
+            candidate.attemptCount < candidate.maxAttempts &&
+            candidate.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
+        )
+      ) {
+        throw new AppError('UNAUTHORIZED', 'Email verification required');
+      }
 
       let user = users.find((u) => u.e164Phone === input.e164Phone);
       if (user !== undefined) {
@@ -160,6 +214,8 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           freeMocksUsed: 0,
           dataSaverPref: false,
           e164Phone: input.e164Phone,
+          email: input.signupEmail ?? null,
+          emailVerified: input.emailVerifiedAt !== undefined && input.emailVerifiedAt !== null,
           passwordHash: input.passwordHash ?? null,
           lastDeviceSwitchAt: null,
         };
@@ -254,6 +310,8 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           freeMocksUsed: user.freeMocksUsed,
           dataSaverPref: user.dataSaverPref,
           phone: user.e164Phone,
+          email: user.email,
+          emailVerified: user.emailVerified,
         },
         deviceId,
         sessionId: session.id,
@@ -275,6 +333,9 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
       const record: OtpChallengeRecord = {
         id,
         e164Phone,
+        channel: opts.channel,
+        targetEmail: opts.targetEmail,
+        purpose: opts.purpose,
         codeHash: hashOtpCode({ challengeId: id, e164Phone, code, pepper: TEST_PEPPER }),
         attemptCount: opts.attemptCount ?? 0,
         maxAttempts: opts.maxAttempts ?? 5,
@@ -361,6 +422,103 @@ test('verifyOtp upserts user/device, issues 15m JWT + hashed refresh token, and 
   assert.ok(!logs.includes(result.refreshToken));
   assert.ok(!logs.includes('+251911234567'));
   assert.ok(logs.includes('+2519****4567'));
+});
+
+test('signup requires a verified email OTP before the phone OTP can create an account', async () => {
+  const now = new Date('2026-12-11T10:00:00.000Z');
+  const harness = createHarness(() => now);
+  const emailChallenge = harness.seedChallenge({
+    code: '483921',
+    channel: 'EMAIL',
+    targetEmail: 'student@example.com',
+    purpose: 'signup',
+  });
+  const tokenService = createTokenService({ jwtSecret: TEST_JWT_SECRET });
+  const service = createOtpVerifyService({
+    otpRepository: harness.otpRepo,
+    authSessionRepository: harness.authRepo,
+    tokenService,
+    otpHashPepper: TEST_PEPPER,
+    now: () => now,
+  });
+
+  await assert.rejects(
+    () =>
+      service.verifyOtp({
+        challengeId: emailChallenge.id,
+        code: '483921',
+        deviceFingerprint: 'fp-android-1',
+        platformLabel: 'Android Chrome',
+        clientIp: '196.188.10.20',
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+  assert.equal(harness.users.length, 0);
+
+  const emailResult = await service.verifySignupEmailOtp({
+    challengeId: emailChallenge.id,
+    code: '483921',
+    clientIp: '196.188.10.20',
+  });
+  assert.deepEqual(emailResult, { verified: true });
+  assert.equal(harness.users.length, 0);
+  assert.equal(harness.sessions.length, 0);
+
+  const phoneChallenge = harness.seedChallenge({
+    code: '112233',
+    channel: 'SMS',
+    targetEmail: 'student@example.com',
+    purpose: 'signup_phone',
+  });
+  const session = await service.verifyOtp({
+    challengeId: phoneChallenge.id,
+    code: '112233',
+    deviceFingerprint: 'fp-android-1',
+    platformLabel: 'Android Chrome',
+    clientIp: '196.188.10.20',
+    password: 'ValidPassword123!',
+  });
+  assert.equal(session.user.email, 'student@example.com');
+  assert.equal(session.user.emailVerified, true);
+  assert.equal(harness.users.length, 1);
+  assert.equal(harness.sessions.length, 1);
+});
+
+test('signup phone OTP cannot create an account without a recent verified email challenge', async () => {
+  const now = new Date('2026-12-11T10:00:00.000Z');
+  const harness = createHarness(() => now);
+  const phoneChallenge = harness.seedChallenge({
+    code: '112233',
+    channel: 'SMS',
+    targetEmail: 'student@example.com',
+    purpose: 'signup_phone',
+  });
+  const service = createOtpVerifyService({
+    otpRepository: harness.otpRepo,
+    authSessionRepository: harness.authRepo,
+    tokenService: createTokenService({ jwtSecret: TEST_JWT_SECRET }),
+    otpHashPepper: TEST_PEPPER,
+    now: () => now,
+  });
+
+  await assert.rejects(
+    () =>
+      service.verifyOtp({
+        challengeId: phoneChallenge.id,
+        code: '112233',
+        deviceFingerprint: 'fp-android-1',
+        platformLabel: 'Android Chrome',
+        clientIp: '196.188.10.20',
+        password: 'ValidPassword123!',
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 401,
+  );
+  assert.equal(harness.users.length, 0);
+  assert.equal(harness.sessions.length, 0);
+  assert.equal(
+    harness.challenges.find((entry) => entry.id === phoneChallenge.id)?.consumedAt,
+    null,
+  );
 });
 
 test('verifyOtp locks and invalidates challenge on 6th attempt after 5 wrong OTPs', async () => {
@@ -661,6 +819,8 @@ test('verifyOtp rejects expired challenges, suspended accounts, and malformed in
     freeMocksUsed: 0,
     dataSaverPref: false,
     e164Phone: '+251911999999',
+    email: null,
+    emailVerified: false,
     passwordHash: null,
     lastDeviceSwitchAt: null,
   });

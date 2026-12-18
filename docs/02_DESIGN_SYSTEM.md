@@ -145,7 +145,7 @@ Every primary screen implements explicit visual & interactive specifications for
 | `empty` | Monochrome stroke icon + clear 1-sentence explanation + single primary action button. | E.g., "No completed mock exams yet. Start your first free mock." |
 | `error` | `--ep-color-danger-bg` bordered banner with concise cause + `Retry` action + support reference ID if API error. | Never raw stack traces or HTTP codes without user-friendly guidance. |
 | `offline` | Persistent non-blocking top status pill (`--ep-color-info-bg` / `--ep-color-warning-bg`): "Offline — Dorm Mode active" or "Offline — answers queued locally". | Never interrupts an active exam attempt with a blocking modal. |
-| `pending-payment` | `--ep-color-warning-bg` status card with spinner/static progress indicator and "Verifying payment with Chapa..." + manual "Refresh status" button. | Never shows "Success" until server confirms `Order.status === PAID`. |
+| `pending-payment` | `--ep-color-warning-bg` status card with spinner/static progress indicator and "Checking your payment..." + manual "Check Again" button. | Never shows "Success" until server confirms `Order.status === PAID`. |
 | `syncing` | Compact inline bar: "Syncing offline attempts (X remaining)...". | Runs silently in background; non-blocking. |
 | `sync-failed` | `--ep-color-danger-bg` alert bar: "Some offline responses could not sync yet. Saved safely on this device." + `Retry sync` button. | Preserves local Dexie outbox untouched. |
 | `pass-expired` | `--ep-color-surface-alt` banner showing expired sitting date in `Africa/Addis_Ababa` + "Renew for upcoming sitting" CTA. | Allows reading past score summaries if online; blocks new paid mocks/offline packs. |
@@ -260,13 +260,13 @@ Most learners speak English as an academic second language. Internal HTTP/API co
 
 | Internal / API Term | Learner-Facing UI Wording |
 | --- | --- |
-| `403 ENTITLEMENT_REQUIRED` | `"Your 2 free exams are finished. Get a Season Pass to unlock all exams, practice mode, and offline study."` |
+| `403 ENTITLEMENT_REQUIRED` | `"This exam or practice needs paid access. If you still have a free try, use it. Otherwise, pay once to unlock all exams, Practice Mode, and offline study."` |
 | `Dorm Mode` / `Offline Pack` | `"Study Offline"` / `"Download for Offline Use"` |
 | `Entitlement ACTIVE / EXPIRED` | `"Pass Active (Valid until …)"` / `"Pass Ended"` |
 | `PENDING / pending-payment` | `"Checking your payment…"` |
-| `tx_ref` | `"Payment Reference"` |
+| `tx_ref` | `"Payment reference number"` |
 | `Blueprint Module` | `"Topic"` |
-| `Readiness: Not yet / Borderline / On track` | `"Needs More Practice"` / `"Almost Ready"` / `"Ready to Pass"` |
+| `Readiness: Not yet / Borderline / On track` | `"Needs More Practice"` / `"Close to Pass Mark"` / `"Above Pass Mark"` |
 | `UNVERIFIED_OFFLINE` | `"Taken offline"` |
 | `401 Unauthorized` | `"Please sign in again."` |
 | `429 Rate Limit` | `"Too many tries. Please wait 1 minute and try again."` |
@@ -274,18 +274,21 @@ Most learners speak English as an academic second language. Internal HTTP/API co
 
 ### 8.2 Exam Mode vs. Practice Mode & Post-Exam Review
 - **Exam Mode (`TIMED`):** Countdown timer, zero hints/answers until submit or timeout.
-- **Practice Mode (`TUTOR`, Paid Pass):** Untimed (optionally filtered by a single **Topic**); picking/checking an answer immediately displays **`Correct`** or **`Wrong`** + the written **Explanation** right below the question.
+- **Practice Mode (`TUTOR`):** One full mock can be practiced free for each account; other full mocks and extra practice questions need paid access. Practice is untimed; answers and explanations appear as the student works.
+- **Full Access value message:** Explain that Exit_Pass serves students across 98 departments with past-year exit exam questions and model exams from different Ethiopian universities. Timed mock exams help students practice answering within the exam time limit; Practice Mode shows correct answers and explanations. Exam availability varies by department and grows as content is added; do not imply every department has the same exams or that a university endorses the service. Avoid fixed question totals because the database is updated regularly. A live count of available exams for the selected department may be shown before payment.
+- **First-study action:** When a learner has a free eligible mock available and no attempt in progress, promote one clear action to start it from Home instead of requiring them to expand an exam list first. Offer the free Practice mock when that is the remaining trial.
+- **Checkout decision:** Before payment, show the selected pass price, one-time/no-renewal terms, access start and end dates in `Africa/Addis_Ababa`, and the actual available exam titles for the selected department. Do not rely on a department-wide total or marketing summary alone.
 - **Post-Exam Result Screen (after Submit or Timer `00:00` auto-submit):**
   - Top Summary Card: exact score out of total (e.g., `58 / 100 (58%)`) and clear badge: **`Passed`** (`>= 50%` / `passMarkPercent`, `--ep-color-success`) or **`Failed`** (`< 50%`, `--ep-color-danger`).
-  - Filter tabs above the question list: **`All` | `Wrong Only` | `Flagged`**.
+  - Filter tabs above the question list: **`All` | `Wrong Only` | `For review`**.
   - Below each question: clear **`Correct`** (green) or **`Wrong`** (red, showing `"Your answer"` and `"Right answer"`, or `"Not answered"` if blank) + the written **Explanation**.
 
 ### 8.3 Readiness & Topic Progress Bars
-- Show simple horizontal progress bars per **Topic**, the Top 3 weakest topics with a **"Practice This Topic"** button, and the plain-English readiness label (`Needs More Practice`, `Almost Ready`, `Ready to Pass`) with the method/limitation note.
+- Show simple horizontal progress bars per **Topic**, the top topics to practice with a **"Practice This Topic"** button, and the plain-English progress label (`Needs More Practice`, `Close to Pass Mark`, `Above Pass Mark`) with a short explanation.
 
 ### 8.4 Concise "How to Use / FAQ" Screen (`/help`)
 - Static, offline-cached page linked from the login screen and app navigation/footer (never shown inside active `TIMED` exams).
 - Keeps copy concise and scannable:
-  1. **4-Step Quick Guide:** Sign in with phone → Pick department & take 2 free timed exams → Buy Season Pass via Telebirr/CBE Birr → Download study pack on Wi-Fi to study offline.
+  1. **4-Step Quick Guide:** Create an account with a phone number and email → Verify the email with a code, then verify the phone by SMS → Choose a department and try one timed mock and one full mock in Practice Mode for free → Pay once with Telebirr, CBE Birr, or a bank card for other exams and practice → Download exams on Wi-Fi to study offline. Send password reset codes to the saved email after the student enters their phone number.
   2. **Exam Mode vs. Practice Mode** + **50% Pass Rule**.
-  3. **Short FAQ (4–5 items):** Offline study & sync, what to do if payment takes longer than 1–2 minutes (copy Payment Reference and message `@Exit_pass` on Telegram), and a direct **"Message @Exit_pass on Telegram"** button at the bottom.
+  3. **Short FAQ (4–5 items):** Offline study, what to do if payment takes longer than 1–2 minutes (copy the payment reference number and message `@Exit_pass` on Telegram), and a direct **"Message @Exit_pass on Telegram"** button at the bottom.

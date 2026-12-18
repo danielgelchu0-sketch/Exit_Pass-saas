@@ -1,6 +1,7 @@
 import type { OtpChannel, PrismaClient } from '@prisma/client';
 
-export type OtpPurpose = 'signup' | 'recover' | 'delete';
+export type OtpPurpose = 'signup' | 'signup_phone' | 'recover' | 'delete';
+export const SIGNUP_EMAIL_PROOF_TTL_MS = 15 * 60 * 1000;
 
 export interface CreateOtpChallengeInput {
   readonly id: string;
@@ -42,11 +43,17 @@ export interface OtpAccountLookupRepository {
 }
 
 export interface OtpChallengeRepository {
-  findLatestCreatedAtByPhone(e164Phone: string): Promise<Date | null>;
+  findLatestCreatedAtByPhone(e164Phone: string, channel?: OtpChannel): Promise<Date | null>;
   countRecentByPhone(e164Phone: string, since: Date): Promise<number>;
   countRecentByIpHash(requestIpHash: string, since: Date): Promise<number>;
   create(input: CreateOtpChallengeInput): Promise<OtpChallengeRecord>;
   findById(id: string): Promise<OtpChallengeRecord | null>;
+  findRecentVerifiedSignupEmail(
+    e164Phone: string,
+    email: string,
+    since: Date,
+  ): Promise<OtpChallengeRecord | null>;
+  consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean>;
   incrementAttemptCount(id: string): Promise<OtpChallengeRecord>;
   lockChallenge(id: string, lockedAt: Date): Promise<void>;
 }
@@ -56,9 +63,12 @@ export function createPrismaOtpChallengeRepository(
   prisma: Pick<PrismaClient, 'otpChallenge'>,
 ): OtpChallengeRepository {
   return {
-    async findLatestCreatedAtByPhone(e164Phone: string): Promise<Date | null> {
+    async findLatestCreatedAtByPhone(
+      e164Phone: string,
+      channel?: OtpChannel,
+    ): Promise<Date | null> {
       const latest = await prisma.otpChallenge.findFirst({
-        where: { e164Phone },
+        where: { e164Phone, ...(channel !== undefined ? { channel } : {}) },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       });
@@ -103,6 +113,38 @@ export function createPrismaOtpChallengeRepository(
       return prisma.otpChallenge.findUnique({
         where: { id },
       });
+    },
+
+    async findRecentVerifiedSignupEmail(
+      e164Phone: string,
+      email: string,
+      since: Date,
+    ): Promise<OtpChallengeRecord | null> {
+      const candidates = await prisma.otpChallenge.findMany({
+        where: {
+          e164Phone,
+          channel: 'EMAIL',
+          targetEmail: email,
+          purpose: 'signup',
+          consumedAt: { not: null },
+          createdAt: { gte: since },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      return candidates.find((candidate) => candidate.attemptCount < candidate.maxAttempts) ?? null;
+    },
+
+    async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
+      const consumed = await prisma.otpChallenge.updateMany({
+        where: {
+          id,
+          consumedAt: null,
+          expiresAt: { gt: now },
+          attemptCount: { lt: maxAttempts },
+        },
+        data: { consumedAt: now },
+      });
+      return consumed.count === 1;
     },
 
     async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {

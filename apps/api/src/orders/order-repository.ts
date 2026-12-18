@@ -87,7 +87,7 @@ export interface OrderRepository {
 
 type OrderTx = Pick<
   Prisma.TransactionClient,
-  'user' | 'product' | 'priceVersion' | 'order' | 'entitlement'
+  'user' | 'product' | 'priceVersion' | 'order' | 'entitlement' | 'mockExam'
 >;
 
 function mapOrderToSummary(order: {
@@ -156,12 +156,11 @@ async function createOrderInTx(
 ): Promise<OrderSummaryResult> {
   const user = await tx.user.findUnique({
     where: { id: input.userId },
-    select: { id: true, status: true },
+    select: { id: true, status: true, disciplineId: true },
   });
   if (user === null || user.status !== 'ACTIVE') {
     throw new AppError('FORBIDDEN', 'Account is not active');
   }
-
   const existing = await tx.order.findUnique({
     where: { idempotencyKey: input.idempotencyKey },
   });
@@ -186,6 +185,18 @@ async function createOrderInTx(
     product.examSitting.passValidUntil.getTime() <= input.now.getTime()
   ) {
     throw new AppError('CONFLICT', 'This exam sitting is no longer open for orders');
+  }
+  if (
+    user.disciplineId === null ||
+    (await tx.mockExam.count({
+      where: { disciplineId: user.disciplineId, reviewStatus: 'PUBLISHED' },
+    })) === 0
+  ) {
+    throw new AppError(
+      'FORBIDDEN',
+      'Full Access cannot be purchased until practice exams are available for this department',
+      { reason: 'NO_EXAMS_AVAILABLE' },
+    );
   }
 
   const priceVersion = await tx.priceVersion.findFirst({

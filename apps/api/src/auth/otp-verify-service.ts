@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Logger } from 'pino';
 import { AppError } from '@exit-pass/shared';
 import type { AuthenticatedUserView, AuthSessionRepository } from './auth-repository.ts';
-import type { OtpChallengeRepository } from './otp-repository.ts';
+import type { OtpChallengeRecord, OtpChallengeRepository } from './otp-repository.ts';
 import { hashOtpCode, hashRequestIp } from './otp-service.ts';
 import { hashPassword, validatePasswordInput } from './password-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from './rate-limiter.ts';
@@ -34,6 +34,11 @@ export interface VerifyOtpResult {
 
 export interface OtpVerifyService {
   verifyOtp(input: VerifyOtpInput): Promise<VerifyOtpResult>;
+  verifySignupEmailOtp(input: {
+    readonly challengeId: string;
+    readonly code: string;
+    readonly clientIp: string;
+  }): Promise<{ readonly verified: true }>;
 }
 
 export interface OtpVerifyServiceDeps {
@@ -78,7 +83,132 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
       windowSec: DEFAULT_VERIFY_RATE_WINDOW_SEC,
     });
 
+  async function checkChallengeCode(input: {
+    readonly challengeId: string;
+    readonly code: string;
+    readonly clientIp: string;
+  }): Promise<{ readonly challenge: OtpChallengeRecord; readonly now: Date }> {
+    const challengeId = input.challengeId.trim();
+    const code = input.code.trim();
+    if (!UUID_PATTERN.test(challengeId)) {
+      throw new AppError('VALIDATION_ERROR', 'Invalid challengeId format');
+    }
+    if (!SIX_DIGIT_CODE_PATTERN.test(code)) {
+      throw new AppError('VALIDATION_ERROR', 'Verification code must be 6 digits');
+    }
+
+    const now = nowFn();
+    const ipHash = hashRequestIp(input.clientIp, deps.otpHashPepper);
+    const ipLimit = ipRateLimiter.consume(ipHash, now);
+    if (!ipLimit.allowed) {
+      deps.logger?.warn(
+        {
+          event: 'otp_verify_ip_throttled',
+          challengeId,
+          retryAfterSec: ipLimit.retryAfterSec,
+        },
+        'otp_verify_ip_throttled',
+      );
+      throw new AppError('RATE_LIMITED', 'Too many verification attempts from this network', {
+        retryAfterSec: ipLimit.retryAfterSec,
+      });
+    }
+
+    const challenge = await deps.otpRepository.findById(challengeId);
+    if (challenge === null) {
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
+    }
+
+    const phoneLimit = phoneRateLimiter.consume(challenge.e164Phone, now);
+    if (!phoneLimit.allowed) {
+      deps.logger?.warn(
+        {
+          event: 'otp_verify_phone_throttled',
+          challengeId,
+          phone: challenge.e164Phone,
+          retryAfterSec: phoneLimit.retryAfterSec,
+        },
+        'otp_verify_phone_throttled',
+      );
+      throw new AppError('RATE_LIMITED', 'Too many verification attempts for this phone number', {
+        retryAfterSec: phoneLimit.retryAfterSec,
+      });
+    }
+
+    if (challenge.consumedAt !== null) {
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
+    }
+    if (now.getTime() >= challenge.expiresAt.getTime()) {
+      throw new AppError('UNAUTHORIZED', 'Verification code has expired');
+    }
+    if (challenge.attemptCount >= challenge.maxAttempts) {
+      await deps.otpRepository.lockChallenge(challenge.id, now);
+      deps.logger?.warn(
+        {
+          event: 'otp_challenge_locked',
+          challengeId,
+          phone: challenge.e164Phone,
+          attemptCount: challenge.attemptCount,
+        },
+        'otp_challenge_locked',
+      );
+      throw new AppError('LOCKED', 'Too many failed verification attempts; request a new code');
+    }
+
+    const expectedHash = hashOtpCode({
+      challengeId: challenge.id,
+      e164Phone: challenge.e164Phone,
+      code,
+      pepper: deps.otpHashPepper,
+    });
+    if (!constantTimeHexEquals(challenge.codeHash, expectedHash)) {
+      const updated = await deps.otpRepository.incrementAttemptCount(challenge.id);
+      deps.logger?.warn(
+        {
+          event: 'otp_verify_failed',
+          challengeId,
+          phone: challenge.e164Phone,
+          attemptCount: updated.attemptCount,
+        },
+        'otp_verify_failed',
+      );
+      throw new AppError('UNAUTHORIZED', 'Invalid verification code');
+    }
+
+    return { challenge, now };
+  }
+
   return {
+    async verifySignupEmailOtp(input): Promise<{ readonly verified: true }> {
+      const { challenge, now } = await checkChallengeCode(input);
+      if (
+        challenge.purpose !== 'signup' ||
+        challenge.channel !== 'EMAIL' ||
+        challenge.targetEmail === null ||
+        challenge.targetEmail === undefined
+      ) {
+        throw new AppError('UNAUTHORIZED', 'Invalid or expired email verification code');
+      }
+
+      const consumed = await deps.otpRepository.consumeChallenge(
+        challenge.id,
+        now,
+        challenge.maxAttempts,
+      );
+      if (!consumed) {
+        throw new AppError('UNAUTHORIZED', 'Invalid or expired email verification code');
+      }
+      deps.logger?.info(
+        {
+          event: 'signup_email_verified',
+          challengeId: challenge.id,
+          phone: challenge.e164Phone,
+        },
+        'signup_email_verified',
+      );
+      return { verified: true };
+    },
+
     async verifyOtp(input: VerifyOtpInput): Promise<VerifyOtpResult> {
       const challengeId = input.challengeId.trim();
       const code = input.code.trim();
@@ -182,6 +312,19 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         throw new AppError('UNAUTHORIZED', 'Invalid verification code');
       }
 
+      if (challenge.purpose === 'signup') {
+        throw new AppError(
+          'VALIDATION_ERROR',
+          'Verify the email code before requesting a phone verification code.',
+        );
+      }
+      if (
+        challenge.purpose === 'signup_phone' &&
+        (challenge.channel !== 'SMS' || challenge.targetEmail === null)
+      ) {
+        throw new AppError('UNAUTHORIZED', 'Invalid or expired phone verification code');
+      }
+
       const passwordHash =
         input.password !== undefined ? await hashPassword(input.password) : undefined;
 
@@ -196,11 +339,12 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         challenge.targetEmail !== undefined &&
         challenge.targetEmail !== null &&
         (challenge.purpose === undefined ||
-          challenge.purpose === 'signup' ||
+          challenge.purpose === 'signup_phone' ||
           challenge.channel === 'EMAIL')
           ? challenge.targetEmail
           : undefined;
-      const emailVerifiedAt = challenge.channel === 'EMAIL' ? now : undefined;
+      const emailVerifiedAt =
+        challenge.channel === 'EMAIL' || challenge.purpose === 'signup_phone' ? now : undefined;
 
       const sessionResult = await deps.authSessionRepository.completeOtpVerification({
         challengeId: challenge.id,
@@ -215,6 +359,7 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         maxActiveDevices,
         ...(signupEmail !== undefined ? { signupEmail } : {}),
         ...(emailVerifiedAt !== undefined ? { emailVerifiedAt } : {}),
+        ...(challenge.purpose === 'signup_phone' ? { requireVerifiedSignupEmail: true } : {}),
         ...(passwordHash !== undefined ? { passwordHash } : {}),
         ...(input.transferDevice !== undefined ? { transferDevice: input.transferDevice } : {}),
         ...(deps.deviceSwitchCooldownMs !== undefined

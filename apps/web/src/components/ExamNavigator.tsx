@@ -37,7 +37,7 @@ function tileAriaState(state: NavigatorTileState): string {
     case 'current':
       return 'current question';
     case 'flagged':
-      return 'flagged for review';
+      return 'marked for review';
     case 'answered':
       return 'answered';
     case 'unvisited':
@@ -64,7 +64,7 @@ function NavigatorContent(props: {
           <h2 className="text-[1.125rem] font-semibold text-text">Questions</h2>
           <p className="text-[0.875rem] text-muted">
             {answeredCount} of {props.items.length} answered
-            {flaggedCount > 0 ? ` · ${flaggedCount} flagged` : ''}
+            {flaggedCount > 0 ? ` · ${flaggedCount} for review` : ''}
           </p>
         </div>
 
@@ -91,7 +91,7 @@ function NavigatorContent(props: {
         </span>
         <span className="inline-flex items-center gap-1.5">
           <Flag className="h-4 w-4 text-accent" strokeWidth={1.75} aria-hidden="true" />
-          <span>Flagged</span>
+          <span>For review</span>
         </span>
       </div>
 

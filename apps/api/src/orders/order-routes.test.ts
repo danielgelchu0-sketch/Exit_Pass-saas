@@ -19,6 +19,7 @@ import { createOrderService } from './order-service.ts';
 const USER_ID = '11111111-1111-4111-8111-111111111111';
 const OTHER_USER_ID = '99999999-9999-4999-8999-999999999999';
 const DEVICE_ID = '22222222-2222-4222-8222-222222222222';
+const DISCIPLINE_ID = '66666666-6666-4666-8666-666666666666';
 const SITTING_ID = '33333333-3333-4333-8333-333333333333';
 const CLOSED_SITTING_ID = '33333333-3333-4333-8333-333333333334';
 const PRODUCT_ID = '44444444-4444-4444-8444-444444444441';
@@ -88,13 +89,15 @@ interface StoredPriceVersion {
 function createOrderTestSetup(options?: {
   readonly rateLimitPerHour?: number;
   readonly now?: () => Date;
+  readonly availableMockCount?: number;
 }) {
   const fixedNow = new Date('2026-12-11T10:00:00.000Z');
   const nowFn = options?.now ?? ((): Date => fixedNow);
-  const users = new Map<string, { id: string; status: UserStatus }>([
-    [USER_ID, { id: USER_ID, status: 'ACTIVE' }],
-    [OTHER_USER_ID, { id: OTHER_USER_ID, status: 'ACTIVE' }],
+  const users = new Map<string, { id: string; status: UserStatus; disciplineId: string | null }>([
+    [USER_ID, { id: USER_ID, status: 'ACTIVE', disciplineId: DISCIPLINE_ID }],
+    [OTHER_USER_ID, { id: OTHER_USER_ID, status: 'ACTIVE', disciplineId: DISCIPLINE_ID }],
   ]);
+  const availableMockCount = options?.availableMockCount ?? 1;
 
   const products = new Map<string, StoredProduct>([
     [
@@ -214,6 +217,11 @@ function createOrderTestSetup(options?: {
     user: {
       async findUnique(args: { where: { id: string } }) {
         return users.get(args.where.id) ?? null;
+      },
+    },
+    mockExam: {
+      async count() {
+        return availableMockCount;
       },
     },
     product: {
@@ -454,6 +462,37 @@ test('POST /v1/orders ignores client-supplied price fields and creates PENDING o
     assert.equal(body.currency, 'ETB');
     assert.equal(body.expiresAt, '2026-12-12T10:00:00.000Z');
     assert.equal(setup.orders.length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /v1/orders rejects payment when the user department has no published practice exams', async () => {
+  const setup = createOrderTestSetup({ availableMockCount: 0 });
+  const app = await buildApp({
+    config: setup.config,
+    checkDbHealth: async () => true,
+    orderService: setup.orderService,
+    tokenService: setup.tokenService,
+  });
+
+  try {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/orders',
+      headers: {
+        authorization: `Bearer ${setup.userToken}`,
+        'idempotency-key': 'idem-no-exams',
+      },
+      payload: { productId: PRODUCT_ID },
+    });
+
+    assert.equal(res.statusCode, 403);
+    assert.equal(
+      res.json<{ error: { details: { reason: string } } }>().error.details.reason,
+      'NO_EXAMS_AVAILABLE',
+    );
+    assert.equal(setup.orders.length, 0);
   } finally {
     await app.close();
   }

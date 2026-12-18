@@ -89,7 +89,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
       setChallengeId(challenge.challengeId);
       setInfoMessage(
         challenge.channel === 'EMAIL'
-          ? `We sent a 6-digit code to ${challenge.destinationHint ?? 'your saved email'}. Check Gmail and Spam.`
+          ? `We sent a 6-digit code to ${challenge.destinationHint ?? 'your saved email'}. Check your email inbox and Spam folder.`
           : 'We sent a 6-digit verification code to your phone.',
       );
     } catch (err: unknown) {
@@ -201,10 +201,11 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
           <div>
             <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Account Deleted</h1>
             <p className="mt-2 text-[1rem] leading-[1.5] text-text">
-              Your phone number, name, and active sessions are deleted forever from Exit_Pass. Only
-              payment numbers without your name or phone are kept for Ethiopian tax rules.
+              Your phone number, name, and active sessions are deleted from Exit_Pass. We keep only
+              limited payment records without your name or phone number when Ethiopian tax rules
+              require it.
             </p>
-            <p className="mt-2 text-[0.875rem] text-muted">Reference: {deletedTicketId}</p>
+            <p className="mt-2 text-[0.875rem] text-muted">Request number: {deletedTicketId}</p>
           </div>
         </div>
         <button
@@ -250,8 +251,9 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             aria-hidden="true"
           />
           <p className="leading-[1.5]">
-            Deleting your account removes your phone number, name, and active phones forever. Only
-            payment numbers without your name or phone are kept for Ethiopian tax rules.
+            Deleting your account removes your phone number, name, and active phones. We keep only
+            limited payment records without your name or phone number when Ethiopian tax rules
+            require it.
           </p>
         </div>
       </section>

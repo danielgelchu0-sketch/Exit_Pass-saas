@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  ArrowLeft,
   BookOpen,
   Download,
   HelpCircle,
@@ -39,6 +40,7 @@ export type AppRoute =
 
 export interface AppShellProps {
   readonly route: AppRoute;
+  readonly canGoBack?: boolean | undefined;
   readonly isAuthenticated: boolean;
   readonly isAdmin?: boolean | undefined;
   readonly isTimedExamActive?: boolean | undefined;
@@ -52,6 +54,7 @@ export interface AppShellProps {
   readonly theme?: ThemeMode | undefined;
   readonly onToggleTheme?: (() => void) | undefined;
   readonly onNavigate: (route: AppRoute) => void;
+  readonly onBack?: (() => void) | undefined;
   readonly onSignOut?: (() => void) | undefined;
   readonly children: ReactNode;
 }
@@ -126,13 +129,30 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
       <header className="border-b border-border bg-surface">
         <div className="mx-auto flex min-h-[56px] w-full max-w-5xl items-center justify-between gap-2 px-3 py-1 sm:px-4">
           <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            {props.onBack !== undefined &&
+              (props.canGoBack === true ||
+                (props.route !== 'home' &&
+                  props.route !== 'login' &&
+                  props.route !== 'onboarding')) && (
+                <button
+                  type="button"
+                  onClick={props.onBack}
+                  aria-label="Go back"
+                  title="Go back"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-md px-1 text-[0.875rem] font-semibold text-text transition-colors hover:bg-surface-alt hover:text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:px-2"
+                >
+                  <ArrowLeft className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="hidden sm:inline">Back</span>
+                </button>
+              )}
             <button
               type="button"
               onClick={() => props.onNavigate(props.isAuthenticated ? 'home' : 'login')}
+              aria-label="Exit_Pass home"
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-md px-0.5 text-left text-[1.0625rem] font-bold tracking-tight text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:gap-2"
             >
               <BookOpen className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>Exit_Pass</span>
+              <span className="max-[380px]:hidden">Exit_Pass</span>
             </button>
             {props.isOffline === true && (
               <span
@@ -167,22 +187,26 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                     aria-hidden="true"
                   />
                   <span className="hidden sm:inline">How to Use</span>
-                  <span className="sm:hidden">Help</span>
+                  <span className="max-[380px]:hidden sm:hidden">Help</span>
                 </button>
               )}
 
-              {(props.showUnlockPassCta === true || !props.isAuthenticated) &&
-                props.onOpenShowcase !== undefined && (
-                  <button
-                    type="button"
-                    onClick={props.onOpenShowcase}
-                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-1.5 py-1 text-[0.8125rem] font-semibold text-primary underline underline-offset-4 whitespace-nowrap transition-colors hover:text-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary sm:px-2 ${
-                      props.isAuthenticated ? 'hidden sm:inline-flex' : ''
-                    }`}
-                  >
-                    View plans
-                  </button>
-                )}
+              {props.showUnlockPassCta === true && props.onOpenShowcase !== undefined && (
+                <button
+                  type="button"
+                  aria-label="View Full Access plans"
+                  onClick={props.onOpenShowcase}
+                  className="ep-btn-primary min-h-[44px] shrink-0 gap-1 px-2.5 text-[0.8125rem] sm:px-3"
+                >
+                  <Sparkles
+                    className="hidden h-4 w-4 shrink-0 sm:block"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                  <span className="max-[380px]:hidden">Get All Exams</span>
+                  <span className="hidden max-[380px]:inline">Access</span>
+                </button>
+              )}
 
               {props.canInstallApp === true && props.onInstallApp !== undefined && (
                 <button
@@ -285,7 +309,7 @@ export function AppShell(props: AppShellProps): React.JSX.Element {
                           strokeWidth={1.75}
                           aria-hidden="true"
                         />
-                        <span>Pass Readiness</span>
+                        <span>Study Progress</span>
                       </button>
 
                       <button

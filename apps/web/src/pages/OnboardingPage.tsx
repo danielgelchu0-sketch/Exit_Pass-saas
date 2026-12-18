@@ -109,10 +109,11 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
 
       <section className="ep-card">
         <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">
-          {props.isFirstSetup ? 'Choose your department' : 'Change department'}
+          {props.isFirstSetup ? 'Choose your exit-exam department' : 'Change department'}
         </h1>
         <p className="mt-1.5 text-[1rem] leading-[1.5] text-muted">
-          Search and select your department to load your exit exams.
+          Choose the department on your exit-exam registration. We will show exams for that
+          department.
         </p>
 
         {!props.isFirstSetup && (

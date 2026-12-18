@@ -34,6 +34,7 @@ flowchart TB
   subgraph External["External Providers"]
     CHAPA["Chapa Gateway\nCheckout, Verify, Webhook, Refund (OQ-08)"]
     SMS["SMS OTP Provider\nEthiopian E.164 Delivery (OQ-05)"]
+    SMTP["SMTP Email Provider\nSignup & Recovery OTP"]
     LLM["LLM Gateway\nAI Tutor + Amharic Glosses (OQ-06)"]
   end
 
@@ -55,6 +56,7 @@ flowchart TB
   CHAPA -->|Signed Webhook POST| CDN
   WORKER -->|Pending Order Reconcile| CHAPA
   API -->|OTP Dispatch| SMS
+  API -->|Email OTP Dispatch| SMTP
   API -->|Server-Side Grounded Stream| LLM
   API --> OBS
   WORKER --> OBS
@@ -65,7 +67,7 @@ flowchart TB
 
 ## 2. Technology Stack Justification
 
-1. **Client (`React + TypeScript + Vite + vite-plugin-pwa / Workbox + Tailwind CSS + KaTeX`):** Chosen for deterministic bundle splitting, minimal runtime overhead (<250 KB gzipped shell target), and mature Workbox service-worker lifecycle hooks so updates never reload mid-exam. *Rejected:* Next.js SSR (adds server/hydration weight unneeded for an offline-first exam PWA on 3G) and MathJax (significantly heavier runtime and layout-shift risk compared to pre-rendered KaTeX).
+1. **Client (`React + TypeScript + Vite + vite-plugin-pwa / Workbox + Tailwind CSS + KaTeX`):** Chosen for deterministic bundle splitting, minimal runtime overhead (<250 KB gzipped initial-route target), and mature Workbox service-worker lifecycle hooks so updates never reload mid-exam. Public, payment, account, readiness, and admin routes load on demand; the timed-exam and review code stays in the offline shell. Workbox precaches the shell and caches deferred route chunks and fonts on first use, avoiding unused downloads while retaining offline access to already visited routes. *Rejected:* Next.js SSR (adds server/hydration weight unneeded for an offline-first exam PWA on 3G) and MathJax (significantly heavier runtime and layout-shift risk compared to pre-rendered KaTeX).
 2. **Offline Storage (`IndexedDB via Dexie.js`):** Provides structured, transactional client persistence for encrypted study packs, attempt-event sync outboxes, and lease metadata across ~15 MB per discipline without hitting the 5–10 MB `localStorage` limit. *Rejected:* Raw `localStorage` (synchronous, tiny quota, blocks main thread) and SQLite WASM/OPFS (heavier initial WASM download on 3G and inconsistent support on older Android WebViews).
 3. **API (`Node.js + TypeScript + Fastify`):** Fastify provides high throughput, low memory footprint, first-class JSON Schema validation, and clean raw-body plugin hooks for Chapa HMAC signature verification while sharing TypeScript schemas with `apps/web`. *Rejected:* Express (slower, unopinionated validation) and NestJS (excessive boilerplate and DI runtime overhead for a small team).
 4. **Database & Job Queue (`PostgreSQL 16 + Prisma + pg-boss`):** PostgreSQL 16 provides ACID transactions for atomic `Order`/`Payment`/`Entitlement` updates, `SELECT ... FOR UPDATE` seat redemption locking, and reliable `pg-boss` durable queues—eliminating Redis operational overhead in v1. *Rejected:* Adding Redis/BullMQ in v1 (extra stateful service, memory cost, and backup complexity without a demonstrated throughput bottleneck; can be revisited later only for distributed rate-limit counters if multi-region scales).
@@ -82,7 +84,7 @@ flowchart TB
 | **Personal Data** | Phone number (E.164), institution, discipline, device ID, support notes | PostgreSQL 16 (`users`, `phone_identities`, `devices`, `support_tickets`) | Encrypted at rest (disk/volume AES-256) + TLS 1.2+ in transit; never logged raw; RBAC restricted to Auth/Support scopes. |
 | **Payment & Fiscal Data** | `Order`, `Payment` (`tx_ref`), `PaymentEvent` (raw webhook), `Refund`, `PriceVersion` | PostgreSQL 16 | Append-only auditability; no card/PIN secrets stored; admin-only write on refunds with mandatory `AuditLog`. |
 | **Learning Activity** | `Attempt`, `AttemptResponse`, `AttemptEvent`, `MasterySnapshot`, `ReadinessReport`, `TutorSession` | PostgreSQL 16 + temporary local Dexie outbox | Scoped strictly by `user_id`; anonymized/aggregated only after removing PII; offline attempts flagged `UNVERIFIED_OFFLINE`. |
-| **Exam Content & Media** | `Blueprint`, `Question`, `QuestionOption`, `Explanation`, pre-rendered KaTeX, diagrams, encrypted packs | PostgreSQL 16 + S3-compatible bucket | Public/free gets 2 timed mocks online per-session only; paid gets time-bounded encrypted packs; drafts restricted to SME/Reviewer RBAC. |
+| **Exam Content & Media** | `Blueprint`, `Question`, `QuestionOption`, `Explanation`, pre-rendered KaTeX, diagrams, encrypted packs | PostgreSQL 16 + S3-compatible bucket | Free accounts get one trial-eligible timed mock and one full mock in Practice Mode; other exams, Topic Practice, and encrypted packs require a pass; drafts restricted to SME/Reviewer RBAC. |
 
 ### 3.2 Data Residency Options (Pending `OQ-01`)
 
@@ -144,9 +146,9 @@ flowchart TB
 
 | Environment | Purpose | Data & Integrations |
 | --- | --- | --- |
-| `local` | Developer workstation (Docker Postgres 16 + MinIO S3) | Synthetic seed fixtures; Chapa/SMS/LLM mocked locally |
+| `local` | Developer workstation (Docker Postgres 16 + MinIO S3) | Synthetic seed fixtures; Chapa/Email/SMS/LLM mocked locally |
 | `staging` | Pre-release QA, throttled 3G E2E, Chapa sandbox | Chapa test keys (`CHASECK_TEST-*`), sandbox test numbers, synthetic content only |
-| `production` | Live Ethiopian learners & Ops | Live Chapa keys, approved SMS & LLM providers (`OQ-05`, `OQ-06`), PITR WAL backups |
+| `production` | Live Ethiopian learners & Ops | Live Chapa keys, configured SMTP and approved SMS & LLM providers (`OQ-05`, `OQ-06`), PITR WAL backups |
 
 **CI/CD Pipeline Gates (Spec Only):**
 1. Static checks: `eslint`, `prettier --check`, `tsc --noEmit`, `prisma validate`.

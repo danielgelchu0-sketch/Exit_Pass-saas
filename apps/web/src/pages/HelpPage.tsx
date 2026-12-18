@@ -10,29 +10,37 @@ export interface HelpPageProps {
 
 const FOUR_STEPS = [
   {
-    title: '1. Sign in with your phone',
-    detail: 'Enter your Ethiopian mobile number and confirm the 6-digit SMS code.',
+    title: '1. Create your account',
+    detail:
+      'Enter your Ethiopian phone number and email. We email you a code to verify your email, then text a code to verify your phone. After both codes are confirmed, make a password. We use your saved email if you need to reset your password.',
   },
   {
     title: '2. Pick your department',
-    detail: 'Choose your department and take 2 free timed exams.',
+    detail:
+      'Choose your department and try one timed mock for free. Practice answering within the exam time limit, then try one full mock in Practice Mode.',
   },
   {
-    title: '3. Unlock full access',
+    title: '3. Get more exams and practice',
     detail:
-      'Pay once with Telebirr or CBE Birr to unlock all exams, Practice Mode, and offline study.',
+      'Pay once with Telebirr, CBE Birr, or a bank card to unlock available past-year exit exam questions and model exams from different Ethiopian universities, more topic practice, and offline study. Exit_Pass supports students across 98 departments. Available exams differ by department, and more are added over time. There are no monthly fees.',
   },
   {
     title: '4. Save for offline study',
-    detail: 'Download on Wi-Fi to practice without mobile data. Results sync automatically later.',
+    detail:
+      'With paid access, download your department exams on Wi-Fi to study without mobile data. Results upload when you reconnect.',
   },
 ] as const;
 
 const FAQ_ITEMS = [
   {
-    question: 'What is the difference between Exam Mode and Practice Mode?',
+    question: 'How do I sign in or get my code?',
     answer:
-      'Exam Mode is timed and hides answers until you finish. Practice Mode is untimed, lets you pick topics, and shows the answer after each question.',
+      'To sign in, use your phone number and password; you do not need a code. When you create an account, first use the code sent to your email, then the code texted to your phone. To reset your password, enter your registered phone number and use the code sent to your saved email. Check your email inbox and Spam folder.',
+  },
+  {
+    question: 'What do I get with Full Access and Practice Mode?',
+    answer:
+      'Full Access opens available past-year exit exam questions and model exams from different Ethiopian universities, more topic practice, and offline study. Timed mock exams help you practice answering within the exam time limit, like exam day. In Practice Mode, see the correct answer and explanation after each question. Exam Mode is timed and shows answers after you finish. Try one timed mock and one full Practice mock for free. Exit_Pass supports students across 98 departments, but available exams differ by department and more are added over time.',
   },
   {
     question: 'How does the 50% pass mark work?',
@@ -42,12 +50,12 @@ const FAQ_ITEMS = [
   {
     question: 'How does offline study work?',
     answer:
-      'With Full Access, save your department exams on Wi-Fi to study without internet. Your results save and upload when you connect again.',
+      'With paid access, save your department exams on Wi-Fi to study without internet. Your results save and upload when you connect again.',
   },
   {
     question: 'What if my payment takes longer than 1–2 minutes?',
     answer:
-      'Stay on the status page and tap Refresh status. If it still takes time, copy your Payment Reference and send it to us on Telegram.',
+      'Stay on the payment page and tap Check Again. If your payment is not confirmed after 2 minutes, copy the payment reference number and send it to us on Telegram.',
   },
 ] as const;
 
@@ -128,7 +136,7 @@ export function HelpPage(props: HelpPageProps): React.JSX.Element {
         </h2>
         <p className="mt-1 text-[1rem] leading-[1.5] text-muted">
           If you have trouble signing in or checking a payment, send us a direct message on Telegram
-          with your phone number or Payment Reference.
+          with your phone number or payment reference number.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <a

@@ -49,17 +49,34 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,svg}'],
+        globIgnores: ['**/*Page-*.js', '**/*Page-*.css'],
         cleanupOutdatedCaches: true,
         skipWaiting: false,
         clientsClaim: false,
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/v1\//, /^\/health$/, /^\/\.well-known\//],
-        runtimeCaching: [],
+        runtimeCaching: [
+          {
+            urlPattern: /\.(?:js|css|woff2?)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'exit-pass-deferred-assets-v1',
+              expiration: {
+                maxEntries: 48,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
       },
     }),
   ],
   build: {
+    manifest: true,
     chunkSizeWarningLimit: 250,
   },
 });

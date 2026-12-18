@@ -6,6 +6,7 @@ export type UpgradePromptReason = 'free_limit' | 'practice_mode' | 'pass_ended';
 export interface SeasonPassUpgradeCardProps {
   readonly reason: UpgradePromptReason;
   readonly customMessage?: string | undefined;
+  readonly publishedExamSetCount?: number | undefined;
   readonly isCompanionMode?: boolean | undefined;
   readonly refreshingStatus?: boolean | undefined;
   readonly onStartCheckout: () => void;
@@ -24,20 +25,22 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
   const telegramUrl = getTelegramSupportUrl();
 
   const companionMode = props.isCompanionMode === true;
+  const noAvailableExams = props.publishedExamSetCount === 0;
 
-  const description =
-    props.customMessage ??
-    (companionMode
-      ? props.reason === 'practice_mode'
-        ? 'This account does not have Full Access yet. If you already paid on your Exit_Pass account, tap Check Account Status.'
-        : props.reason === 'pass_ended'
-          ? 'Your Full Access has ended. If you paid again on your Exit_Pass account, tap Check Account Status.'
-          : 'Your 2 free exams are finished. If you already have Full Access on your account, tap Check Account Status.'
-      : props.reason === 'practice_mode'
-        ? 'Unlock Practice Mode with instant answers and offline study.'
-        : props.reason === 'pass_ended'
-          ? 'Your Full Access has ended. Pay again to unlock all exams, Practice Mode, and offline study.'
-          : 'Your 2 free exams are finished. Unlock Full Access to open all exams and practice.');
+  const description = noAvailableExams
+    ? 'There are no practice exams available for your department yet. Full Access checkout will open when exams are added.'
+    : (props.customMessage ??
+      (companionMode
+        ? props.reason === 'practice_mode'
+          ? 'This account does not have Full Access yet. If you already paid on your Exit_Pass account, tap Check Account Status.'
+          : props.reason === 'pass_ended'
+            ? 'Your Full Access has ended. If you paid again on your Exit_Pass account, tap Check Account Status.'
+            : 'Your free timed mock and full-practice trial are used. If you already have Full Access on your account, tap Check Account Status.'
+        : props.reason === 'practice_mode'
+          ? 'Unlock Practice Mode with instant answers and offline study.'
+          : props.reason === 'pass_ended'
+            ? 'Your Full Access has ended. Pay again to unlock all available practice exams, Practice Mode, and offline study.'
+            : 'Your free timed mock and full-practice trial are used. Pay once to unlock the other available practice exams for your department, more topic practice, and offline study.'));
 
   return (
     <section
@@ -55,41 +58,70 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
             id="season-pass-upgrade-heading"
             className="text-[1.25rem] font-semibold leading-[1.35] text-text"
           >
-            {companionMode ? 'Full Access Required' : 'Unlock All Exams & Practice'}
+            {noAvailableExams
+              ? 'No Practice Exams Yet'
+              : companionMode
+                ? 'Full Access Required'
+                : 'Unlock All Exams & Practice'}
           </h2>
           <p className="mt-1.5 text-[1rem] leading-[1.5] text-text">{description}</p>
+          {props.publishedExamSetCount !== undefined && props.publishedExamSetCount > 0 && (
+            <p className="mt-2 text-[0.875rem] font-semibold text-text">
+              {props.publishedExamSetCount} practice{' '}
+              {props.publishedExamSetCount === 1 ? 'exam is' : 'exams are'} available for your
+              department.
+            </p>
+          )}
         </div>
       </div>
 
-      <ul className="mt-4 space-y-2 text-[0.875rem] leading-[1.5] text-text">
-        <li className="flex items-start gap-2">
-          <CheckCircle2
-            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span>All timed exams for your department</span>
-        </li>
-        <li className="flex items-start gap-2">
-          <CheckCircle2
-            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span>Practice Mode with instant answers</span>
-        </li>
-        <li className="flex items-start gap-2">
-          <CheckCircle2
-            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <span>Study offline without mobile data</span>
-        </li>
-      </ul>
+      {!noAvailableExams && (
+        <ul className="mt-4 space-y-2 text-[0.875rem] leading-[1.5] text-text">
+          <li className="flex items-start gap-2">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Timed mocks to practice answering within the exam time limit</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Past-year exit exam questions and university model exams</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Practice Mode with correct answers and explanations</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Study offline without mobile data</span>
+          </li>
+          <li className="flex items-start gap-2">
+            <CheckCircle2
+              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span>Practice more questions by topic</span>
+          </li>
+        </ul>
+      )}
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-        {!companionMode ? (
+        {!companionMode && !noAvailableExams ? (
           <>
             <button
               type="button"
@@ -108,6 +140,14 @@ export function SeasonPassUpgradeCard(props: SeasonPassUpgradeCardProps): React.
               </button>
             )}
           </>
+        ) : !companionMode && props.onLearnMore !== undefined ? (
+          <button
+            type="button"
+            onClick={props.onLearnMore}
+            className="ep-btn-secondary text-[0.875rem]"
+          >
+            See What You Get
+          </button>
         ) : (
           props.onRefreshStatus !== undefined && (
             <button

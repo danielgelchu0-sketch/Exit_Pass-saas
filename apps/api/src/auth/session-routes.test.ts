@@ -22,6 +22,7 @@ import type {
 } from './otp-repository.ts';
 import { createOtpChallengeService } from './otp-service.ts';
 import { createOtpVerifyService } from './otp-verify-service.ts';
+import { createMockEmailGateway } from './email-gateway.ts';
 import { createAuthSessionService } from './session-service.ts';
 import { createMockSmsGateway } from './sms-gateway.ts';
 import { createTokenService } from './token-service.ts';
@@ -64,9 +65,11 @@ function createTestRepos() {
   const sessions: StoredSession[] = [];
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string): Promise<Date | null> {
+    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
       const matching = challenges
-        .filter((r) => r.e164Phone === e164Phone)
+        .filter(
+          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
+        )
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
@@ -92,6 +95,38 @@ function createTestRepos() {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return challenges.find((r) => r.id === id) ?? null;
+    },
+    async findRecentVerifiedSignupEmail(
+      e164Phone: string,
+      email: string,
+      since: Date,
+    ): Promise<OtpChallengeRecord | null> {
+      return (
+        challenges.find(
+          (r) =>
+            r.e164Phone === e164Phone &&
+            r.channel === 'EMAIL' &&
+            r.targetEmail === email &&
+            r.purpose === 'signup' &&
+            r.consumedAt !== null &&
+            r.createdAt.getTime() >= since.getTime() &&
+            r.attemptCount < r.maxAttempts,
+        ) ?? null
+      );
+    },
+    async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
+      const idx = challenges.findIndex((r) => r.id === id);
+      const current = challenges[idx];
+      if (
+        current === undefined ||
+        current.consumedAt !== null ||
+        current.expiresAt.getTime() <= now.getTime() ||
+        current.attemptCount >= maxAttempts
+      ) {
+        return false;
+      }
+      challenges[idx] = { ...current, consumedAt: now };
+      return true;
     },
     async incrementAttemptCount(id: string): Promise<OtpChallengeRecord> {
       const idx = challenges.findIndex((r) => r.id === id);
@@ -127,6 +162,21 @@ function createTestRepos() {
         challenge.attemptCount >= input.maxAttempts
       ) {
         throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
+      }
+      if (
+        input.requireVerifiedSignupEmail === true &&
+        !challenges.some(
+          (r) =>
+            r.e164Phone === input.e164Phone &&
+            r.channel === 'EMAIL' &&
+            r.targetEmail === input.signupEmail &&
+            r.purpose === 'signup' &&
+            r.consumedAt !== null &&
+            r.attemptCount < r.maxAttempts &&
+            r.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
+        )
+      ) {
+        throw new AppError('UNAUTHORIZED', 'Email verification required');
       }
 
       let user = users.get(input.e164Phone);
@@ -306,6 +356,7 @@ function createTestApp(fixedCode = '483921') {
   const otpService = createOtpChallengeService({
     repository: otpRepo,
     smsGateway: createMockSmsGateway(),
+    emailGateway: createMockEmailGateway(),
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,
     resendCooldownSec: config.otpCooldownSec,
@@ -348,7 +399,27 @@ async function signInTestUser(
     payload: { phone, email: 'session.test@gmail.com', consentAccepted: true },
   });
   assert.equal(reqRes.statusCode, 202);
-  const { challengeId } = reqRes.json<{ challengeId: string }>();
+  const emailChallengeId = reqRes.json<{ challengeId: string }>().challengeId;
+
+  const emailVerifyRes = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/otp/verify-email',
+    payload: { challengeId: emailChallengeId, code: '483921' },
+  });
+  assert.equal(emailVerifyRes.statusCode, 200);
+
+  const phoneReq = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/otp/request',
+    payload: {
+      phone,
+      email: 'session.test@gmail.com',
+      consentAccepted: true,
+      purpose: 'signup_phone',
+    },
+  });
+  assert.equal(phoneReq.statusCode, 202);
+  const { challengeId } = phoneReq.json<{ challengeId: string }>();
 
   const verifyRes = await app.inject({
     method: 'POST',

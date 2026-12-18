@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookCheck,
@@ -40,6 +40,8 @@ import {
   saveTransientCheckoutToken,
 } from './lib/checkout-helpers.ts';
 import { isAdminRole } from './lib/admin-helpers.ts';
+import { resolvePostAuthRoute } from './lib/auth-navigation.ts';
+import { groupDepartmentExams } from './lib/exam-catalog.ts';
 import {
   buildReadinessViewModel,
   loadStoredReadinessSnapshot,
@@ -69,18 +71,53 @@ import {
 import { resolvePlayTwaMode } from './lib/twa.ts';
 import { useSwUpdate } from './lib/use-sw-update.ts';
 import { useIsDesktopLayout } from './lib/viewport.ts';
-import { AboutPage } from './pages/AboutPage.tsx';
-import { AdminPage } from './pages/AdminPage.tsx';
-import { CheckoutPage } from './pages/CheckoutPage.tsx';
-import { CheckoutStatusPage } from './pages/CheckoutStatusPage.tsx';
-import { DeleteAccountPage } from './pages/DeleteAccountPage.tsx';
+import { LoginPage } from './pages/LoginPage.tsx';
 import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
 import { ExamReviewPage } from './pages/ExamReviewPage.tsx';
-import { HelpPage } from './pages/HelpPage.tsx';
-import { LegalPage } from './pages/LegalPage.tsx';
-import { LoginPage } from './pages/LoginPage.tsx';
-import { OnboardingPage } from './pages/OnboardingPage.tsx';
-import { ReadinessPage } from './pages/ReadinessPage.tsx';
+
+const AboutPage = lazy(() =>
+  import('./pages/AboutPage.tsx').then((module) => ({ default: module.AboutPage })),
+);
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage.tsx').then((module) => ({ default: module.AdminPage })),
+);
+const CheckoutPage = lazy(() =>
+  import('./pages/CheckoutPage.tsx').then((module) => ({ default: module.CheckoutPage })),
+);
+const CheckoutStatusPage = lazy(() =>
+  import('./pages/CheckoutStatusPage.tsx').then((module) => ({
+    default: module.CheckoutStatusPage,
+  })),
+);
+const DeleteAccountPage = lazy(() =>
+  import('./pages/DeleteAccountPage.tsx').then((module) => ({ default: module.DeleteAccountPage })),
+);
+const HelpPage = lazy(() =>
+  import('./pages/HelpPage.tsx').then((module) => ({ default: module.HelpPage })),
+);
+const LegalPage = lazy(() =>
+  import('./pages/LegalPage.tsx').then((module) => ({ default: module.LegalPage })),
+);
+const OnboardingPage = lazy(() =>
+  import('./pages/OnboardingPage.tsx').then((module) => ({ default: module.OnboardingPage })),
+);
+const ReadinessPage = lazy(() =>
+  import('./pages/ReadinessPage.tsx').then((module) => ({ default: module.ReadinessPage })),
+);
+
+function LazyPage(props: { readonly children: React.ReactNode }): React.JSX.Element {
+  return (
+    <Suspense
+      fallback={
+        <div role="status" className="ep-card text-[0.9375rem] text-muted">
+          Loading page...
+        </div>
+      }
+    >
+      {props.children}
+    </Suspense>
+  );
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -110,14 +147,6 @@ function pathnameForRoute(route: AppRoute): string {
   return `/${route}`;
 }
 
-function resolveMockExamYear(mock: MockExamItem): number | null {
-  if (typeof mock.examYear === 'number') {
-    return mock.examYear;
-  }
-  const match = /\b(20[23]\d)\b/.exec(mock.title);
-  return match?.[1] !== undefined ? Number.parseInt(match[1], 10) : null;
-}
-
 export function App(): React.JSX.Element {
   const apiClient = useMemo(() => createApiClient(), []);
   const offlineStudy = useMemo(
@@ -133,6 +162,9 @@ export function App(): React.JSX.Element {
   const [requestedRoute, setRequestedRoute] = useState<AppRoute>(() =>
     typeof window !== 'undefined' ? routeFromPathname(window.location.pathname) : 'home',
   );
+  const currentRouteRef = useRef<AppRoute>(requestedRoute);
+  const routeHistoryRef = useRef<AppRoute[]>([]);
+  const [canGoBack, setCanGoBack] = useState<boolean>(false);
   const [loginPreferredMode, setLoginPreferredMode] = useState<'signin' | 'signup'>('signin');
   const isPlayTwa = useMemo(() => resolvePlayTwaMode(), []);
   const isDesktop = useIsDesktopLayout();
@@ -144,12 +176,16 @@ export function App(): React.JSX.Element {
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineItem | null>(null);
 
   const [mocks, setMocks] = useState<readonly MockExamItem[]>([]);
-  const [selectedExamYear, setSelectedExamYear] = useState<'ALL' | number>('ALL');
-  const [freeMocksRemaining, setFreeMocksRemaining] = useState<number>(2);
+  const [expandedExamGroups, setExpandedExamGroups] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [freeMocksRemaining, setFreeMocksRemaining] = useState<number>(1);
+  const [freeTutorRemaining, setFreeTutorRemaining] = useState<number>(1);
   const [hasActivePass, setHasActivePass] = useState<boolean>(false);
   const [activeEntitlement, setActiveEntitlement] = useState<EntitlementItem | null>(null);
   const [hasExpiredPass, setHasExpiredPass] = useState<boolean>(false);
   const [checkoutOrderId, setCheckoutOrderId] = useState<string | null>(null);
+  const checkoutAfterAuthRef = useRef(false);
   const [transientCheckoutAuth, setTransientCheckoutAuth] = useState<{
     readonly accessToken: string;
     readonly disciplineId: string | null;
@@ -158,6 +194,7 @@ export function App(): React.JSX.Element {
     return token !== null ? { accessToken: token, disciplineId: null } : null;
   });
   const [mocksLoading, setMocksLoading] = useState<boolean>(false);
+  const [mocksLoaded, setMocksLoaded] = useState<boolean>(false);
   const [mocksError, setMocksError] = useState<string | null>(null);
   const [startingAttempt, setStartingAttempt] = useState<boolean>(false);
   const [attemptError, setAttemptError] = useState<string | null>(null);
@@ -204,37 +241,42 @@ export function App(): React.JSX.Element {
     };
   }, []);
 
+  const examCatalog = useMemo(() => groupDepartmentExams(mocks), [mocks]);
+
   useEffect(() => {
-    setSelectedExamYear('ALL');
+    setExpandedExamGroups(new Set());
   }, [session?.user.disciplineId]);
 
-  const availableExamYears = useMemo(() => {
-    const years = new Set<number>();
-    for (const mock of mocks) {
-      const year = resolveMockExamYear(mock);
-      if (year !== null) {
-        years.add(year);
-      }
+  const navigate = useCallback((nextRoute: AppRoute, replaceCurrent = false): void => {
+    const currentRoute = currentRouteRef.current;
+    if (currentRoute !== nextRoute && !replaceCurrent) {
+      routeHistoryRef.current.push(currentRoute);
+      setCanGoBack(true);
     }
-    return [...years].sort((a, b) => b - a);
-  }, [mocks]);
-
-  const visibleMocks = useMemo(() => {
-    if (selectedExamYear === 'ALL') {
-      return mocks;
-    }
-    return mocks.filter((mock) => resolveMockExamYear(mock) === selectedExamYear);
-  }, [mocks, selectedExamYear]);
-
-  const navigate = useCallback((nextRoute: AppRoute): void => {
+    currentRouteRef.current = nextRoute;
     setRequestedRoute(nextRoute);
     if (typeof window !== 'undefined') {
       const targetPath = pathnameForRoute(nextRoute);
       if (window.location.pathname !== targetPath) {
-        window.history.pushState(null, '', targetPath);
+        if (replaceCurrent) {
+          window.history.replaceState(null, '', targetPath);
+        } else {
+          window.history.pushState(null, '', targetPath);
+        }
       }
     }
   }, []);
+
+  const navigateBack = useCallback((): void => {
+    if (routeHistoryRef.current.length > 0 && typeof window !== 'undefined') {
+      window.history.back();
+      return;
+    }
+
+    routeHistoryRef.current = [];
+    setCanGoBack(false);
+    navigate(session !== null ? 'home' : 'login', true);
+  }, [navigate, session]);
 
   useEffect(() => {
     void syncDeviceFingerprintBackup();
@@ -243,7 +285,19 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const onPopState = (): void => {
-      setRequestedRoute(routeFromPathname(window.location.pathname));
+      const nextRoute = routeFromPathname(window.location.pathname);
+      const currentRoute = currentRouteRef.current;
+      if (currentRoute !== nextRoute) {
+        const previousRoute = routeHistoryRef.current.at(-1);
+        if (previousRoute === nextRoute) {
+          routeHistoryRef.current.pop();
+        } else {
+          routeHistoryRef.current.push(currentRoute);
+        }
+        setCanGoBack(routeHistoryRef.current.length > 0);
+      }
+      currentRouteRef.current = nextRoute;
+      setRequestedRoute(nextRoute);
     };
     window.addEventListener('popstate', onPopState);
     return () => {
@@ -342,7 +396,9 @@ export function App(): React.JSX.Element {
             sessionRef.current = null;
             saveStoredSession(null);
             setSession(null);
-            navigate('login');
+            routeHistoryRef.current = [];
+            setCanGoBack(false);
+            navigate('login', true);
           },
           refreshSession: async (failedSession) => {
             const refreshed = await apiClient.refreshTokens({
@@ -377,12 +433,15 @@ export function App(): React.JSX.Element {
   const loadMocks = useCallback(async (): Promise<void> => {
     if (session === null || session.user.disciplineId === null) {
       setMocks([]);
+      setMocksLoaded(false);
+      setMocksError(null);
       setActiveEntitlement(null);
       setHasExpiredPass(false);
       return;
     }
 
     setMocksLoading(true);
+    setMocksLoaded(false);
     setMocksError(null);
     try {
       const [mocksResponse, entitlementsResponse] = await withTokenRefresh((token) =>
@@ -392,12 +451,15 @@ export function App(): React.JSX.Element {
         ]),
       );
       setMocks(mocksResponse.mocks);
+      setMocksLoaded(true);
       setFreeMocksRemaining(entitlementsResponse.freeMocksRemaining);
+      setFreeTutorRemaining(entitlementsResponse.freeTutorRemaining);
       const currentActive = entitlementsResponse.active[0] ?? null;
       setActiveEntitlement(currentActive);
       setHasActivePass(currentActive !== null || mocksResponse.hasActivePass);
       setHasExpiredPass(currentActive === null && entitlementsResponse.expired.length > 0);
     } catch (err: unknown) {
+      setMocksLoaded(false);
       if (err instanceof ClientRequestError) {
         setMocksError(err.userMessage);
       } else {
@@ -426,7 +488,7 @@ export function App(): React.JSX.Element {
       } else {
         setReadiness(null);
         setReadinessIsCached(false);
-        setReadinessError('Connect to the internet to view your pass readiness.');
+        setReadinessError('Connect to the internet to view your study progress.');
       }
       return;
     }
@@ -640,17 +702,21 @@ export function App(): React.JSX.Element {
       setActiveAttempt(null);
       setReviewAttemptId(null);
       setUpgradePrompt(null);
-      if (nextSession.user.disciplineId === null) {
-        navigate('onboarding');
-      } else {
-        navigate('home');
+      const postAuthRoute = resolvePostAuthRoute({
+        hasDiscipline: nextSession.user.disciplineId !== null,
+        returnToCheckout: checkoutAfterAuthRef.current,
+      });
+      if (postAuthRoute !== 'onboarding') {
+        checkoutAfterAuthRef.current = false;
       }
+      navigate(postAuthRoute);
     },
     [navigate],
   );
 
   const handleSignOut = useCallback((): void => {
     const current = session;
+    checkoutAfterAuthRef.current = false;
     refreshCoordinator.reset();
     sessionRef.current = null;
     offlineStudy.clearMemoryCache();
@@ -669,7 +735,9 @@ export function App(): React.JSX.Element {
     setReadiness(null);
     setReadinessError(null);
     setReadinessIsCached(false);
-    navigate('login');
+    routeHistoryRef.current = [];
+    setCanGoBack(false);
+    navigate('login', true);
     if (current !== null) {
       void apiClient.logout(current.accessToken, current.refreshToken).catch(() => {
         // Local session already cleared.
@@ -692,7 +760,14 @@ export function App(): React.JSX.Element {
       setActiveAttempt(null);
       setReviewAttemptId(null);
       setUpgradePrompt(null);
-      navigate('home');
+      const postAuthRoute = resolvePostAuthRoute({
+        hasDiscipline: updatedUser.disciplineId !== null,
+        returnToCheckout: checkoutAfterAuthRef.current,
+      });
+      if (postAuthRoute !== 'onboarding') {
+        checkoutAfterAuthRef.current = false;
+      }
+      navigate(postAuthRoute);
     },
     [apiClient, navigate, withTokenRefresh],
   );
@@ -866,7 +941,7 @@ export function App(): React.JSX.Element {
       saveActiveAttemptSession(null);
       setActiveAttempt(null);
       setReviewAttemptId(completedAttemptId);
-      navigate('review');
+      navigate('review', true);
       void loadMocks();
       void loadOfflineState();
       void loadReadiness();
@@ -1001,6 +1076,18 @@ export function App(): React.JSX.Element {
       }),
     [session?.user.dataSaverPref],
   );
+  const freeTrialSummary =
+    freeMocksRemaining === 0 && freeTutorRemaining === 0
+      ? 'No free trials remaining'
+      : `${freeMocksRemaining} free timed mock${freeMocksRemaining === 1 ? '' : 's'} · ${freeTutorRemaining} free Practice mock${freeTutorRemaining === 1 ? '' : 's'}`;
+  const publishedExamSetCount =
+    !mocksLoading && mocksLoaded && mocksError === null ? mocks.length : undefined;
+  const firstFreeMock = mocks.find((mock) => mock.isFreeEligible);
+  const firstStudyMode: ExamAttemptMode = freeMocksRemaining > 0 ? 'TIMED' : 'TUTOR';
+  const canStartFreeStudy =
+    !hasActivePass &&
+    firstFreeMock !== undefined &&
+    (firstStudyMode === 'TIMED' ? freeMocksRemaining > 0 : freeTutorRemaining > 0);
 
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
   const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
@@ -1028,9 +1115,66 @@ export function App(): React.JSX.Element {
         }
       : undefined;
 
+  const renderMockCard = (mock: MockExamItem): React.JSX.Element => {
+    const canTryTimedFree = !hasActivePass && freeMocksRemaining > 0 && mock.isFreeEligible;
+    const canTryPracticeFree = !hasActivePass && freeTutorRemaining > 0 && mock.isFreeEligible;
+
+    return (
+      <li key={mock.id} className="rounded-md border border-border bg-surface-alt p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h4 className="text-[1rem] font-semibold text-text">{mock.title}</h4>
+            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.875rem] text-muted">
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                <span>{mock.durationMinutes} min</span>
+              </span>
+              <span>{mock.questionCount} questions</span>
+              <span>
+                {hasActivePass
+                  ? 'Full Access'
+                  : mock.isFreeEligible
+                    ? 'Free try available'
+                    : 'Paid access needed'}
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              disabled={startingAttempt}
+              onClick={() => void handleStartAttempt('TIMED', mock.id, mock.title)}
+              className="ep-btn-primary px-4 text-[0.875rem]"
+            >
+              <Play className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                {hasActivePass ? 'Start Exam' : canTryTimedFree ? 'Try Free Mock' : 'Unlock Exam'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={startingAttempt}
+              onClick={() => void handleStartAttempt('TUTOR', mock.id, mock.title)}
+              className="ep-btn-secondary text-[0.875rem]"
+            >
+              {hasActivePass
+                ? 'Practice'
+                : canTryPracticeFree
+                  ? 'Try Practice Free'
+                  : 'Unlock Practice'}
+            </button>
+          </div>
+        </div>
+      </li>
+    );
+  };
+
   return (
     <AppShell
       route={activeRoute}
+      canGoBack={canGoBack}
       isAuthenticated={session !== null}
       isAdmin={isAdminRole(session?.user.role)}
       isTimedExamActive={isTimedExamActive}
@@ -1039,11 +1183,12 @@ export function App(): React.JSX.Element {
       hideChrome={activeRoute === 'exam'}
       canInstallApp={!isPlayTwa && installPromptEvent !== null}
       onInstallApp={() => void handleInstallApp()}
-      showUnlockPassCta={session !== null && !isPlayTwa && !hasActivePass}
+      showUnlockPassCta={!isPlayTwa && (session === null || !hasActivePass)}
       onOpenShowcase={() => setShowcaseOpen(true)}
       theme={theme}
       onToggleTheme={handleToggleTheme}
       onNavigate={navigate}
+      onBack={navigateBack}
       onSignOut={session !== null ? handleSignOut : undefined}
     >
       {swUpdate.showPrompt && !isAttemptInProgress && (
@@ -1054,37 +1199,45 @@ export function App(): React.JSX.Element {
         />
       )}
       {activeRoute === 'about' && (
-        <AboutPage
-          isAuthenticated={session !== null}
-          onBack={() => navigate(session !== null ? 'home' : 'login')}
-          onOpenHelp={() => navigate('help')}
-        />
+        <LazyPage>
+          <AboutPage
+            isAuthenticated={session !== null}
+            onBack={() => navigate(session !== null ? 'home' : 'login')}
+            onOpenHelp={() => navigate('help')}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'help' && (
-        <HelpPage
-          isAuthenticated={session !== null}
-          onBack={() => navigate(session !== null ? 'home' : 'login')}
-          onOpenDeleteAccount={() => navigate('delete-account')}
-        />
+        <LazyPage>
+          <HelpPage
+            isAuthenticated={session !== null}
+            onBack={() => navigate(session !== null ? 'home' : 'login')}
+            onOpenDeleteAccount={() => navigate('delete-account')}
+          />
+        </LazyPage>
       )}
 
       {(activeRoute === 'terms' || activeRoute === 'privacy') && (
-        <LegalPage
-          kind={activeRoute}
-          isAuthenticated={session !== null}
-          onBack={() => navigate(session !== null ? 'home' : 'login')}
-        />
+        <LazyPage>
+          <LegalPage
+            kind={activeRoute}
+            isAuthenticated={session !== null}
+            onBack={() => navigate(session !== null ? 'home' : 'login')}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'delete-account' && (
-        <DeleteAccountPage
-          apiClient={apiClient}
-          session={session}
-          withTokenRefresh={withTokenRefresh}
-          onAccountDeleted={handleSignOut}
-          onBack={() => navigate(session !== null ? 'home' : 'login')}
-        />
+        <LazyPage>
+          <DeleteAccountPage
+            apiClient={apiClient}
+            session={session}
+            withTokenRefresh={withTokenRefresh}
+            onAccountDeleted={handleSignOut}
+            onBack={() => navigate(session !== null ? 'home' : 'login')}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'login' && (
@@ -1098,13 +1251,15 @@ export function App(): React.JSX.Element {
       )}
 
       {activeRoute === 'onboarding' && session !== null && (
-        <OnboardingPage
-          apiClient={apiClient}
-          user={session.user}
-          isFirstSetup={needsOnboarding}
-          onSaveProfile={handleSaveProfile}
-          onCancel={!needsOnboarding ? () => navigate('home') : undefined}
-        />
+        <LazyPage>
+          <OnboardingPage
+            apiClient={apiClient}
+            user={session.user}
+            isFirstSetup={needsOnboarding}
+            onSaveProfile={handleSaveProfile}
+            onCancel={!needsOnboarding ? () => navigate('home') : undefined}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'exam' && session !== null && activeAttempt !== null && (
@@ -1115,10 +1270,10 @@ export function App(): React.JSX.Element {
           offlineAccess={offlineAccess}
           withTokenRefresh={withTokenRefresh}
           onAttemptCompleted={handleAttemptCompleted}
-          onExitToHome={() => {
+          onExitToPrevious={() => {
             saveActiveAttemptSession(null);
             setActiveAttempt(null);
-            navigate('home');
+            navigateBack();
           }}
         />
       )}
@@ -1134,7 +1289,7 @@ export function App(): React.JSX.Element {
           withTokenRefresh={withTokenRefresh}
           onBackHome={() => {
             setReviewAttemptId(null);
-            navigate('home');
+            navigateBack();
           }}
         />
       )}
@@ -1167,22 +1322,26 @@ export function App(): React.JSX.Element {
             </div>
           </section>
         ) : (
-          <CheckoutPage
-            apiClient={apiClient}
-            isAuthenticated={session !== null || transientCheckoutAuth !== null}
-            disciplineId={session?.user.disciplineId ?? transientCheckoutAuth?.disciplineId ?? null}
-            hasActivePass={hasActivePass}
-            withTokenRefresh={withCheckoutToken}
-            onCheckoutAuthenticated={(accessToken, disciplineId) => {
-              saveTransientCheckoutToken(accessToken);
-              setTransientCheckoutAuth({ accessToken, disciplineId });
-            }}
-            onOrderStarted={(orderId) => {
-              setCheckoutOrderId(orderId);
-              navigate('checkout-status');
-            }}
-            onBackHome={() => navigate(session !== null ? 'home' : 'login')}
-          />
+          <LazyPage>
+            <CheckoutPage
+              apiClient={apiClient}
+              isAuthenticated={session !== null || transientCheckoutAuth !== null}
+              disciplineId={
+                session?.user.disciplineId ?? transientCheckoutAuth?.disciplineId ?? null
+              }
+              hasActivePass={hasActivePass}
+              withTokenRefresh={withCheckoutToken}
+              onCheckoutAuthenticated={(accessToken, disciplineId) => {
+                saveTransientCheckoutToken(accessToken);
+                setTransientCheckoutAuth({ accessToken, disciplineId });
+              }}
+              onOrderStarted={(orderId) => {
+                setCheckoutOrderId(orderId);
+                navigate('checkout-status');
+              }}
+              onBackHome={() => navigate(session !== null ? 'home' : 'login')}
+            />
+          </LazyPage>
         ))}
 
       {activeRoute === 'checkout-status' &&
@@ -1214,63 +1373,69 @@ export function App(): React.JSX.Element {
             </div>
           </section>
         ) : (
-          <CheckoutStatusPage
-            apiClient={apiClient}
-            initialOrderId={checkoutOrderId}
-            withTokenRefresh={withCheckoutToken}
-            onPassActivated={() => {
-              if (session !== null) {
-                void loadMocks();
-              }
-            }}
-            onRetryCheckout={() => navigate('checkout')}
-            onBackHome={() => {
-              setCheckoutOrderId(null);
-              if (session !== null) {
-                navigate('home');
-                void loadMocks();
-              } else {
-                saveTransientCheckoutToken(null);
-                setTransientCheckoutAuth(null);
-                navigate('login');
-              }
-            }}
-          />
+          <LazyPage>
+            <CheckoutStatusPage
+              apiClient={apiClient}
+              initialOrderId={checkoutOrderId}
+              withTokenRefresh={withCheckoutToken}
+              onPassActivated={() => {
+                if (session !== null) {
+                  void loadMocks();
+                }
+              }}
+              onRetryCheckout={() => navigate('checkout')}
+              onBackHome={() => {
+                setCheckoutOrderId(null);
+                if (session !== null) {
+                  navigate('home');
+                  void loadMocks();
+                } else {
+                  saveTransientCheckoutToken(null);
+                  setTransientCheckoutAuth(null);
+                  navigate('login');
+                }
+              }}
+            />
+          </LazyPage>
         ))}
 
       {activeRoute === 'readiness' && session !== null && (
-        <ReadinessPage
-          readiness={readiness}
-          disciplineName={selectedDiscipline?.name ?? null}
-          loading={readinessLoading}
-          error={readinessError}
-          isOnline={isOnline}
-          isCachedFallback={readinessIsCached}
-          pendingOfflineSyncCount={pendingOfflineSyncCount}
-          startingAttempt={startingAttempt}
-          attemptError={attemptError}
-          upgradePrompt={upgradePrompt}
-          isCompanionMode={isPlayTwa}
-          refreshingStatus={mocksLoading}
-          showUpgradeCta={!isPlayTwa && !hasActivePass}
-          onRefresh={() => void loadReadiness()}
-          onPracticeTopic={handlePracticeTopic}
-          onStartCheckout={() => navigate('checkout')}
-          onOpenShowcase={() => setShowcaseOpen(true)}
-          onRefreshStatus={() => void loadMocks()}
-          onDismissUpgrade={() => setUpgradePrompt(null)}
-          onBackHome={() => navigate('home')}
-        />
+        <LazyPage>
+          <ReadinessPage
+            readiness={readiness}
+            disciplineName={selectedDiscipline?.name ?? null}
+            loading={readinessLoading}
+            error={readinessError}
+            isOnline={isOnline}
+            isCachedFallback={readinessIsCached}
+            pendingOfflineSyncCount={pendingOfflineSyncCount}
+            startingAttempt={startingAttempt}
+            attemptError={attemptError}
+            upgradePrompt={upgradePrompt}
+            isCompanionMode={isPlayTwa}
+            refreshingStatus={mocksLoading}
+            showUpgradeCta={!isPlayTwa && !hasActivePass}
+            onRefresh={() => void loadReadiness()}
+            onPracticeTopic={handlePracticeTopic}
+            onStartCheckout={() => navigate('checkout')}
+            onOpenShowcase={() => setShowcaseOpen(true)}
+            onRefreshStatus={() => void loadMocks()}
+            onDismissUpgrade={() => setUpgradePrompt(null)}
+            onBackHome={() => navigate('home')}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'admin' && session !== null && (
-        <AdminPage
-          apiClient={apiClient}
-          userRole={session.user.role}
-          withTokenRefresh={withTokenRefresh}
-          onCatalogChanged={() => void loadMocks()}
-          onBackHome={() => navigate('home')}
-        />
+        <LazyPage>
+          <AdminPage
+            apiClient={apiClient}
+            userRole={session.user.role}
+            withTokenRefresh={withTokenRefresh}
+            onCatalogChanged={() => void loadMocks()}
+            onBackHome={() => navigate('home')}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'home' && session !== null && (
@@ -1285,15 +1450,12 @@ export function App(): React.JSX.Element {
                 ) : hasExpiredPass ? (
                   <>
                     <span className="font-semibold text-warning">Full Access Ended</span> —{' '}
-                    {freeMocksRemaining > 0
-                      ? `${freeMocksRemaining} of 2 free exams left`
-                      : 'unlock Full Access for all exams & Practice'}
+                    {freeMocksRemaining > 0 || freeTutorRemaining > 0
+                      ? `${freeTrialSummary} still available`
+                      : 'Pay once to unlock all exams & Practice'}
                   </>
                 ) : (
-                  <span className="font-semibold text-text">
-                    {freeMocksRemaining} of 2 free {freeMocksRemaining === 1 ? 'exam' : 'exams'}{' '}
-                    left
-                  </span>
+                  <span className="font-semibold text-text">Free trials: {freeTrialSummary}</span>
                 )}
               </p>
               <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-muted">
@@ -1319,7 +1481,9 @@ export function App(): React.JSX.Element {
                   className="ep-btn-primary w-full shrink-0 px-4 text-[0.9375rem] sm:w-auto"
                 >
                   <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>Unlock Full Access</span>
+                  <span>
+                    {publishedExamSetCount === 0 ? 'Check Exam Availability' : 'Unlock Full Access'}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1348,11 +1512,61 @@ export function App(): React.JSX.Element {
             )}
           </section>
 
+          {mocksLoaded &&
+            mocksError === null &&
+            canStartFreeStudy &&
+            firstFreeMock !== undefined &&
+            activeAttempt === null && (
+              <section
+                aria-labelledby="start-studying-heading"
+                className="flex flex-col gap-4 rounded-xl border border-primary bg-[var(--ep-color-info-bg)] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
+              >
+                <div className="min-w-0">
+                  <p className="text-[0.8125rem] font-bold uppercase tracking-wide text-primary">
+                    Start here · Free
+                  </p>
+                  <h2
+                    id="start-studying-heading"
+                    className="mt-1 text-[1.125rem] font-semibold text-text"
+                  >
+                    {firstStudyMode === 'TIMED' ? 'Try a timed mock' : 'Try Practice mode'}
+                  </h2>
+                  <p className="mt-1 text-[0.9375rem] text-text">
+                    {firstFreeMock.title} · {firstFreeMock.questionCount} questions ·{' '}
+                    {firstFreeMock.durationMinutes} minutes
+                  </p>
+                  <p className="mt-1 text-[0.875rem] text-muted">
+                    {firstStudyMode === 'TIMED'
+                      ? 'Your first timed mock is free. Review your answers when you finish.'
+                      : 'Your free Practice mock shows answers and explanations as you go.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={startingAttempt}
+                  onClick={() =>
+                    void handleStartAttempt(firstStudyMode, firstFreeMock.id, firstFreeMock.title)
+                  }
+                  className="ep-btn-primary w-full shrink-0 sm:w-auto"
+                >
+                  <Play className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>
+                    {startingAttempt
+                      ? 'Starting...'
+                      : firstStudyMode === 'TIMED'
+                        ? 'Start free timed mock'
+                        : 'Start free Practice mock'}
+                  </span>
+                </button>
+              </section>
+            )}
+
           {upgradePrompt !== null && (
             <div ref={upgradeCardRef}>
               <SeasonPassUpgradeCard
                 reason={upgradePrompt.reason}
                 customMessage={upgradePrompt.message}
+                publishedExamSetCount={publishedExamSetCount}
                 isCompanionMode={isPlayTwa}
                 refreshingStatus={mocksLoading}
                 onStartCheckout={() => navigate('checkout')}
@@ -1365,9 +1579,10 @@ export function App(): React.JSX.Element {
 
           {upgradePrompt === null &&
             !hasActivePass &&
-            (freeMocksRemaining === 0 || hasExpiredPass) && (
+            ((freeMocksRemaining === 0 && freeTutorRemaining === 0) || hasExpiredPass) && (
               <SeasonPassUpgradeCard
                 reason={hasExpiredPass ? 'pass_ended' : 'free_limit'}
+                publishedExamSetCount={publishedExamSetCount}
                 isCompanionMode={isPlayTwa}
                 refreshingStatus={mocksLoading}
                 onStartCheckout={() => navigate('checkout')}
@@ -1419,7 +1634,10 @@ export function App(): React.JSX.Element {
                     Exams &amp; Practice
                   </h2>
                   <p className="mt-1 text-[0.875rem] text-muted">
-                    Exams are timed (50% pass mark). Practice shows answers right away.
+                    Try one timed mock and one full mock in Practice for free. Timed mocks help you
+                    practice answering within the exam time limit. In timed exams, see answers after
+                    you finish. In Practice, see each answer as you go. Other exams and topic
+                    practice need paid access.
                   </p>
                 </div>
 
@@ -1434,7 +1652,7 @@ export function App(): React.JSX.Element {
                     strokeWidth={1.75}
                     aria-hidden="true"
                   />
-                  <span>Quick Practice</span>
+                  <span>Practice Questions</span>
                 </button>
               </div>
 
@@ -1464,101 +1682,77 @@ export function App(): React.JSX.Element {
 
               {!mocksLoading && mocksError === null && mocks.length === 0 && (
                 <p className="mt-4 rounded-md border border-border bg-surface-alt p-4 text-[0.875rem] text-muted">
-                  No published mock exams are available for this department yet. Please check back
-                  soon.
+                  No practice exams are available for this department yet. Please check back soon.
+                  Full Access checkout will open when exams are added.
                 </p>
               )}
 
-              {!mocksLoading && mocksError === null && availableExamYears.length >= 2 && (
-                <div
-                  className="mt-4 flex flex-wrap border-b border-border"
-                  role="tablist"
-                  aria-label="Filter exams by year"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={selectedExamYear === 'ALL'}
-                    onClick={() => setSelectedExamYear('ALL')}
-                    className={`ep-tab ${selectedExamYear === 'ALL' ? 'ep-tab-active' : ''}`}
-                  >
-                    All Years
-                  </button>
-                  {availableExamYears.map((year) => (
-                    <button
-                      key={year}
-                      type="button"
-                      role="tab"
-                      aria-selected={selectedExamYear === year}
-                      onClick={() => setSelectedExamYear(year)}
-                      className={`ep-tab ${selectedExamYear === year ? 'ep-tab-active' : ''}`}
-                    >
-                      {year}
-                    </button>
+              {!mocksLoading && mocksError === null && mocks.length > 0 && (
+                <div className="mt-5 space-y-6">
+                  {[
+                    { id: 'exit-exams', title: 'Exit Exams', groups: examCatalog.exitExams },
+                    { id: 'model-exams', title: 'Model Exams', groups: examCatalog.modelExams },
+                  ].map((section) => (
+                    <section key={section.id} aria-labelledby={`${section.id}-heading`}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3
+                          id={`${section.id}-heading`}
+                          className="text-[1.125rem] font-semibold text-text"
+                        >
+                          {section.title}
+                        </h3>
+                        <span className="text-[0.8125rem] text-muted">
+                          {section.groups.reduce((count, group) => count + group.mocks.length, 0)}{' '}
+                          exams
+                        </span>
+                      </div>
+                      {section.groups.length === 0 ? (
+                        <p className="mt-2 text-[0.875rem] text-muted">
+                          No {section.title.toLowerCase()} are available for this department yet.
+                        </p>
+                      ) : (
+                        <div className="mt-2 space-y-2">
+                          {section.groups.map((group) => {
+                            const yearLabel =
+                              group.year === null ? 'Year not specified' : group.year;
+                            const groupKey = `${section.id}:${group.year ?? 'unspecified'}`;
+                            return (
+                              <details
+                                key={groupKey}
+                                open={expandedExamGroups.has(groupKey)}
+                                onToggle={(event) => {
+                                  const isOpen = event.currentTarget.open;
+                                  setExpandedExamGroups((previous) => {
+                                    if (previous.has(groupKey) === isOpen) return previous;
+                                    const next = new Set(previous);
+                                    if (isOpen) {
+                                      next.add(groupKey);
+                                    } else {
+                                      next.delete(groupKey);
+                                    }
+                                    return next;
+                                  });
+                                }}
+                                className="rounded-md border border-border bg-surface-alt"
+                              >
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md p-3 font-semibold text-text hover:bg-surface">
+                                  <span>{yearLabel}</span>
+                                  <span className="text-[0.8125rem] font-normal text-muted">
+                                    {group.mocks.length}{' '}
+                                    {group.mocks.length === 1 ? 'exam' : 'exams'} · View exams
+                                  </span>
+                                </summary>
+                                <ul className="space-y-3 px-3 pb-3">
+                                  {group.mocks.map(renderMockCard)}
+                                </ul>
+                              </details>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
                   ))}
                 </div>
-              )}
-
-              {!mocksLoading && mocksError === null && visibleMocks.length > 0 && (
-                <ul className="mt-4 space-y-3">
-                  {visibleMocks.map((mock) => {
-                    const mockYear = resolveMockExamYear(mock);
-                    return (
-                      <li
-                        key={mock.id}
-                        className="rounded-md border border-border bg-surface-alt p-4"
-                      >
-                        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              {mockYear !== null && (
-                                <span className="inline-flex items-center rounded border border-primary px-2 py-0.5 text-[0.75rem] font-bold text-primary">
-                                  {mockYear}
-                                </span>
-                              )}
-                              <h3 className="text-[1.125rem] font-semibold text-text">
-                                {mock.title}
-                              </h3>
-                            </div>
-                            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.875rem] text-muted">
-                              <span className="inline-flex items-center gap-1">
-                                <Clock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                                <span>{mock.durationMinutes} min</span>
-                              </span>
-                              <span>{mock.questionCount} questions</span>
-                              <span>{mock.isFreeEligible ? 'Free' : 'Full Access'}</span>
-                            </p>
-                          </div>
-
-                          <div className="flex flex-col gap-2 sm:flex-row">
-                            <button
-                              type="button"
-                              disabled={startingAttempt}
-                              onClick={() => void handleStartAttempt('TIMED', mock.id, mock.title)}
-                              className="ep-btn-primary px-4 text-[0.875rem]"
-                            >
-                              <Play
-                                className="h-4 w-4 shrink-0"
-                                strokeWidth={1.75}
-                                aria-hidden="true"
-                              />
-                              <span>Start Exam</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={startingAttempt}
-                              onClick={() => void handleStartAttempt('TUTOR', mock.id, mock.title)}
-                              className="ep-btn-secondary text-[0.875rem]"
-                            >
-                              Practice
-                            </button>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
               )}
             </section>
 
@@ -1657,7 +1851,7 @@ export function App(): React.JSX.Element {
                   offlineSnapshot?.hasPack !== true &&
                   (isPlayTwa ? (
                     <p className="mt-4 rounded-md border border-border bg-surface-alt p-4 text-[0.875rem] text-muted">
-                      Full Access is required to save subjects for offline study.
+                      Paid access is needed to save exams for offline study.
                     </p>
                   ) : (
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface-alt p-4">
@@ -1885,7 +2079,7 @@ export function App(): React.JSX.Element {
                         id="home-readiness-heading"
                         className="text-[1.25rem] font-semibold text-text"
                       >
-                        Pass Readiness
+                        Study Progress
                       </h2>
                       {homeReadinessVm !== null && (
                         <span className="rounded-sm border border-border bg-surface-alt px-2.5 py-0.5 text-[0.875rem] font-semibold text-text">
@@ -1908,7 +2102,7 @@ export function App(): React.JSX.Element {
                         ? homeReadinessVm.sampleSummary
                         : readinessLoading
                           ? 'Checking your progress...'
-                          : 'See your topic scores and practice weak areas.'}
+                          : 'See your scores by topic and choose what to practice next.'}
                     </p>
                   </div>
 
@@ -1922,7 +2116,7 @@ export function App(): React.JSX.Element {
                       strokeWidth={1.75}
                       aria-hidden="true"
                     />
-                    <span>View Readiness</span>
+                    <span>View Study Progress</span>
                   </button>
                 </div>
               </section>
@@ -1935,9 +2129,11 @@ export function App(): React.JSX.Element {
         isAuthenticated={session !== null}
         apiClient={apiClient}
         disciplineId={session?.user.disciplineId ?? null}
+        publishedExamSetCount={publishedExamSetCount}
         onSubscribeNow={() => {
           setShowcaseOpen(false);
           if (session === null) {
+            checkoutAfterAuthRef.current = true;
             setLoginPreferredMode('signup');
             navigate('login');
           } else {

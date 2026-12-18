@@ -34,7 +34,7 @@ export interface LoginPageProps {
 }
 
 type AuthMode = 'signin' | 'signup' | 'recover';
-type OtpStep = 'phone' | 'verify';
+type OtpStep = 'phone' | 'verify' | 'send-phone';
 type RecoverIntent = 'password' | 'switch';
 
 interface FieldErrors {
@@ -48,20 +48,21 @@ interface FieldErrors {
 
 const APP_FEATURES = [
   {
-    title: 'All Timed Exams',
-    detail: 'Full timed mock exams matched to your department blueprint with a 50% pass mark.',
+    title: 'Practice Under a Timer',
+    detail: 'Timed mock exams help you practice pacing and answering within the exam time limit.',
   },
   {
-    title: 'Practice Mode + Explanations',
-    detail: 'Instant Correct or Wrong feedback with step-by-step explanations.',
+    title: 'Past-Year Questions + Explanations',
+    detail:
+      'Practice real past-year exit exam questions and university model exams. See the correct answer and explanation in Practice Mode.',
   },
   {
     title: 'Study Without Internet',
     detail: 'Download exams on campus Wi-Fi and sync your results automatically later.',
   },
   {
-    title: 'Track Readiness & Weak Topics',
-    detail: 'Identify your lowest topics early and focus practice before exam day.',
+    title: 'Track Your Study Progress',
+    detail: 'See your scores by topic and choose what to practice next.',
   },
 ] as const;
 
@@ -159,6 +160,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
   const [emailInput, setEmailInput] = useState('');
   const [normalizedPhone, setNormalizedPhone] = useState('');
   const [otpChannel, setOtpChannel] = useState<'SMS' | 'EMAIL'>('EMAIL');
+  const [signupEmailVerified, setSignupEmailVerified] = useState(false);
   const [destinationHint, setDestinationHint] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
@@ -217,6 +219,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       setPhoneInput('');
       setEmailInput('');
     }
+    setSignupEmailVerified(false);
     setDestinationHint('');
     setPasswordInput('');
     setConfirmPasswordInput('');
@@ -284,7 +287,10 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
     await executeSignIn();
   }
 
-  async function submitOtpRequest(targetPhone: string): Promise<void> {
+  async function submitOtpRequest(
+    targetPhone: string,
+    purposeOverride?: 'signup' | 'signup_phone' | 'recover',
+  ): Promise<void> {
     if (submitting) return;
     const phoneErr = validatePhoneValue(targetPhone);
     const emailErr = mode === 'signup' ? validateEmailValue(emailInput) : undefined;
@@ -306,7 +312,9 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
     if (canonicalPhone === null) return;
 
     const trimmedEmail = emailInput.trim().toLowerCase();
-    const purpose = mode === 'recover' ? 'recover' : 'signup';
+    const purpose =
+      purposeOverride ??
+      (mode === 'recover' ? 'recover' : signupEmailVerified ? 'signup_phone' : 'signup');
 
     setErrorMessage(null);
     setCanRetryRequest(false);
@@ -320,9 +328,11 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
         purpose,
         ...(mode === 'signup' ? { email: trimmedEmail } : {}),
       });
-      const channel = response.channel ?? 'EMAIL';
+      const channel =
+        response.channel ?? (mode === 'signup' ? (signupEmailVerified ? 'SMS' : 'EMAIL') : 'EMAIL');
       const hint =
-        response.destinationHint ?? (channel === 'EMAIL' ? trimmedEmail : canonicalPhone);
+        response.destinationHint ??
+        (channel === 'EMAIL' ? trimmedEmail || 'your saved email' : canonicalPhone);
       setNormalizedPhone(canonicalPhone);
       setOtpChannel(channel);
       setDestinationHint(hint);
@@ -333,7 +343,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       setOtpStep('verify');
       setInfoMessage(
         channel === 'EMAIL'
-          ? `We sent a 6-digit code to ${hint}. Check your Gmail app (and Spam folder).`
+          ? `We sent a 6-digit code to ${hint}. Check your email inbox and Spam folder.`
           : `We sent a 6-digit SMS code to ${hint}.`,
       );
     } catch (err: unknown) {
@@ -361,9 +371,13 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
 
   async function executeOtpVerify(): Promise<void> {
     if (submitting) return;
+    const verifyingSignupEmail =
+      mode === 'signup' && otpChannel === 'EMAIL' && !signupEmailVerified;
     const codeErr = validateCodeValue(codeInput);
-    const passwordErr = validateNewPasswordValue(passwordInput);
-    const confirmErr = validateConfirmPasswordValue(passwordInput, confirmPasswordInput);
+    const passwordErr = verifyingSignupEmail ? undefined : validateNewPasswordValue(passwordInput);
+    const confirmErr = verifyingSignupEmail
+      ? undefined
+      : validateConfirmPasswordValue(passwordInput, confirmPasswordInput);
 
     if (codeErr !== undefined || passwordErr !== undefined || confirmErr !== undefined) {
       setFieldErrors((prev) => ({
@@ -380,6 +394,21 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
     setLastRetryAction(null);
     setSubmitting(true);
     try {
+      if (verifyingSignupEmail) {
+        await props.apiClient.verifySignupEmailOtp({
+          challengeId,
+          code: codeInput.trim(),
+        });
+        setSignupEmailVerified(true);
+        setOtpStep('send-phone');
+        setResendSeconds(0);
+        setCodeInput('');
+        setPasswordInput('');
+        setConfirmPasswordInput('');
+        setInfoMessage('Email verified. Next, we will verify your phone number.');
+        return;
+      }
+
       const fingerprint = await syncDeviceFingerprintBackup();
       const session = await props.apiClient.verifyOtp({
         challengeId,
@@ -434,15 +463,31 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
         : 'Enter your registered phone number and accept the verification notice to continue.'
       : null;
 
+  const signupEmailCodeStep =
+    mode === 'signup' && otpStep === 'verify' && otpChannel === 'EMAIL' && !signupEmailVerified;
   const step2Ready =
     validateCodeValue(codeInput) === undefined &&
-    validateNewPasswordValue(passwordInput) === undefined &&
-    validateConfirmPasswordValue(passwordInput, confirmPasswordInput) === undefined;
+    (signupEmailCodeStep ||
+      (validateNewPasswordValue(passwordInput) === undefined &&
+        validateConfirmPasswordValue(passwordInput, confirmPasswordInput) === undefined));
   const step2DisabledReason = submitting
-    ? 'Saving account, please wait...'
+    ? signupEmailCodeStep
+      ? 'Checking your email code, please wait...'
+      : 'Saving account, please wait...'
     : !step2Ready
-      ? 'Enter the 6-digit code and matching 8+ character passwords to continue.'
+      ? signupEmailCodeStep
+        ? 'Enter the 6-digit code sent to your email.'
+        : 'Enter the 6-digit code and matching 8+ character passwords to continue.'
       : null;
+
+  const signupProgressStep =
+    otpStep === 'phone' ? 1 : otpStep === 'verify' && otpChannel === 'EMAIL' ? 2 : 3;
+  const progressStep = mode === 'signup' ? signupProgressStep : otpStep === 'phone' ? 1 : 2;
+  const progressTotal = mode === 'signup' ? 3 : 2;
+  const progressPercent =
+    mode === 'signup' && otpStep === 'send-phone'
+      ? 67
+      : Math.round((progressStep / progressTotal) * 100);
 
   const cardTitle =
     mode === 'signin'
@@ -450,7 +495,11 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       : mode === 'signup'
         ? otpStep === 'phone'
           ? 'Create your Exit_Pass account'
-          : 'Verify your code & password'
+          : otpStep === 'send-phone'
+            ? 'Verify your phone number'
+            : signupEmailCodeStep
+              ? 'Verify your email'
+              : 'Verify your phone & create a password'
         : recoverIntent === 'switch'
           ? otpStep === 'phone'
             ? 'Move account to this phone'
@@ -489,8 +538,10 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
           </div>
 
           <p className="max-w-lg text-[1.0625rem] leading-[1.6] text-text">
-            Prepare for Ethiopian university exit exams with realistic timed mock exams, practice
-            explanations, and offline campus study packs.
+            Prepare with real past-year exit exam questions and model exams from different Ethiopian
+            universities. Timed mocks help you practice answering within the exam time limit.
+            Exit_Pass supports students across 98 departments, with availability varying by
+            department.
           </p>
 
           <ul className="space-y-4">
@@ -529,8 +580,15 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
             )}
             <h1 className="text-[1.375rem] font-bold leading-[1.25] text-text">{cardTitle}</h1>
             <p className="text-[0.9375rem] leading-[1.5] text-muted">
-              Prepare for the Ethiopian National Exit Exam with timed mock tests, clear
-              explanations, and offline study.
+              {mode === 'signin'
+                ? 'Sign in to continue preparing. New accounts can try one timed mock and one full Practice mock for free.'
+                : mode === 'signup'
+                  ? otpStep === 'phone'
+                    ? 'Have your Ethiopian phone and email ready. We will verify both so you can create your account.'
+                    : otpChannel === 'EMAIL'
+                      ? 'Enter the code sent to your email. You will verify your phone next.'
+                      : 'Enter the SMS code and choose a password to finish creating your account.'
+                  : 'Use the phone number on your account. We will send a verification code to your saved email.'}
             </p>
           </div>
 
@@ -570,19 +628,32 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
               <div className="mt-4 space-y-2" aria-label="Registration progress">
                 <div className="flex items-center justify-between text-[0.875rem] font-semibold text-text">
                   <span>
-                    {otpStep === 'phone'
-                      ? mode === 'signup'
-                        ? 'Step 1 of 2: Phone & Email'
-                        : 'Step 1 of 2: Registered Phone'
-                      : 'Step 2 of 2: Code & Password'}
+                    {mode === 'signup'
+                      ? otpStep === 'phone'
+                        ? 'Step 1 of 3: Phone & Email'
+                        : signupEmailCodeStep
+                          ? 'Step 2 of 3: Verify Email'
+                          : 'Step 3 of 3: Verify Phone'
+                      : otpStep === 'phone'
+                        ? 'Step 1 of 2: Registered Phone'
+                        : 'Step 2 of 2: Code & Password'}
                   </span>
-                  <span className="text-muted">{otpStep === 'phone' ? '50%' : '100%'}</span>
+                  <span className="text-muted">{progressPercent}%</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="h-2 rounded-full bg-primary" />
-                  <div
-                    className={`h-2 rounded-full ${otpStep === 'verify' ? 'bg-primary' : 'bg-surface-alt border border-border'}`}
-                  />
+                <div
+                  className={`grid ${progressTotal === 3 ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}
+                >
+                  {Array.from({ length: progressTotal }, (_, index) => (
+                    <div
+                      key={index}
+                      className={`h-2 rounded-full ${
+                        index < progressStep &&
+                        !(mode === 'signup' && otpStep === 'send-phone' && index === 2)
+                          ? 'bg-primary'
+                          : 'bg-surface-alt border border-border'
+                      }`}
+                    />
+                  ))}
                 </div>
               </div>
             )}
@@ -926,8 +997,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                       </p>
                     ) : (
                       <p id="signup-email-help" className="mt-1 text-[0.875rem] text-muted">
-                        We&apos;ll send a 6-digit code to this email to verify your account and
-                        reset your password.
+                        We will verify this email and use it if you need to reset your password.
                       </p>
                     )}
                   </div>
@@ -1007,6 +1077,41 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                   </div>
                 )}
               </form>
+            ) : mode === 'signup' && otpStep === 'send-phone' ? (
+              <div className="mt-3.5 space-y-3.5">
+                <p className="rounded-lg border border-border bg-surface-alt p-3.5 text-[0.9375rem] leading-[1.5] text-text">
+                  Your email is verified. Next, we will text a code to {normalizedPhone} to verify
+                  your phone number.
+                </p>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void submitOtpRequest(normalizedPhone, 'signup_phone')}
+                  className="ep-btn-primary w-full"
+                >
+                  {submitting && (
+                    <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} aria-hidden="true" />
+                  )}
+                  <span>{submitting ? 'Sending code...' : 'Send Code by SMS'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setOtpStep('phone');
+                    setSignupEmailVerified(false);
+                    setChallengeId('');
+                    setCodeInput('');
+                    setFieldErrors({});
+                    setErrorMessage(null);
+                    setCanRetryRequest(false);
+                    setInfoMessage(null);
+                  }}
+                  className="ep-link"
+                >
+                  Change phone or email
+                </button>
+              </div>
             ) : (
               <form
                 onSubmit={(e) => void handleOtpVerifySubmit(e)}
@@ -1069,134 +1174,138 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                   )}
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="new-password-input"
-                    className="block text-[0.9375rem] font-semibold text-text"
-                  >
-                    {mode === 'recover' ? 'New Password' : 'Create Password'}{' '}
-                    <span className="text-danger">*</span>
-                  </label>
-                  <div className="relative mt-1.5">
-                    <Lock
-                      className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="new-password-input"
-                      name="newPassword"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      aria-invalid={fieldErrors.password !== undefined}
-                      aria-describedby={
-                        fieldErrors.password !== undefined ? 'new-password-error' : undefined
-                      }
-                      placeholder="At least 8 characters"
-                      value={passwordInput}
-                      onChange={(e) => {
-                        setPasswordInput(e.target.value);
-                        if (fieldErrors.password !== undefined) {
+                {!signupEmailCodeStep && (
+                  <div>
+                    <label
+                      htmlFor="new-password-input"
+                      className="block text-[0.9375rem] font-semibold text-text"
+                    >
+                      {mode === 'recover' ? 'New Password' : 'Create Password'}{' '}
+                      <span className="text-danger">*</span>
+                    </label>
+                    <div className="relative mt-1.5">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="new-password-input"
+                        name="newPassword"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        aria-invalid={fieldErrors.password !== undefined}
+                        aria-describedby={
+                          fieldErrors.password !== undefined ? 'new-password-error' : undefined
+                        }
+                        placeholder="At least 8 characters"
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (fieldErrors.password !== undefined) {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              password: validateNewPasswordValue(e.target.value),
+                            }));
+                          }
+                        }}
+                        onBlur={() =>
                           setFieldErrors((prev) => ({
                             ...prev,
-                            password: validateNewPasswordValue(e.target.value),
-                          }));
+                            password: validateNewPasswordValue(passwordInput),
+                          }))
                         }
-                      }}
-                      onBlur={() =>
-                        setFieldErrors((prev) => ({
-                          ...prev,
-                          password: validateNewPasswordValue(passwordInput),
-                        }))
-                      }
-                      disabled={submitting}
-                      className={`ep-input pl-10 pr-12 ${fieldErrors.password !== undefined ? 'ep-input-error' : ''}`}
-                    />
-                    <button
-                      type="button"
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="h-5 w-5" aria-hidden="true" />
-                      ) : (
-                        <Eye className="h-5 w-5" aria-hidden="true" />
-                      )}
-                    </button>
+                        disabled={submitting}
+                        className={`ep-input pl-10 pr-12 ${fieldErrors.password !== undefined ? 'ep-input-error' : ''}`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-5 w-5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-5 w-5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    {fieldErrors.password !== undefined && (
+                      <p
+                        id="new-password-error"
+                        className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                      >
+                        {fieldErrors.password}
+                      </p>
+                    )}
                   </div>
-                  {fieldErrors.password !== undefined && (
-                    <p
-                      id="new-password-error"
-                      className="mt-1.5 text-[0.875rem] font-medium text-danger"
-                    >
-                      {fieldErrors.password}
-                    </p>
-                  )}
-                </div>
+                )}
 
-                <div>
-                  <label
-                    htmlFor="confirm-password-input"
-                    className="block text-[0.9375rem] font-semibold text-text"
-                  >
-                    Confirm Password <span className="text-danger">*</span>
-                  </label>
-                  <div className="relative mt-1.5">
-                    <Lock
-                      className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="confirm-password-input"
-                      name="confirmPassword"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      aria-invalid={fieldErrors.confirmPassword !== undefined}
-                      aria-describedby={
-                        fieldErrors.confirmPassword !== undefined
-                          ? 'confirm-password-error'
-                          : undefined
-                      }
-                      placeholder="Re-enter your password"
-                      value={confirmPasswordInput}
-                      onChange={(e) => {
-                        setConfirmPasswordInput(e.target.value);
-                        if (fieldErrors.confirmPassword !== undefined) {
+                {!signupEmailCodeStep && (
+                  <div>
+                    <label
+                      htmlFor="confirm-password-input"
+                      className="block text-[0.9375rem] font-semibold text-text"
+                    >
+                      Confirm Password <span className="text-danger">*</span>
+                    </label>
+                    <div className="relative mt-1.5">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="confirm-password-input"
+                        name="confirmPassword"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        aria-invalid={fieldErrors.confirmPassword !== undefined}
+                        aria-describedby={
+                          fieldErrors.confirmPassword !== undefined
+                            ? 'confirm-password-error'
+                            : undefined
+                        }
+                        placeholder="Re-enter your password"
+                        value={confirmPasswordInput}
+                        onChange={(e) => {
+                          setConfirmPasswordInput(e.target.value);
+                          if (fieldErrors.confirmPassword !== undefined) {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              confirmPassword: validateConfirmPasswordValue(
+                                passwordInput,
+                                e.target.value,
+                              ),
+                            }));
+                          }
+                        }}
+                        onBlur={() =>
                           setFieldErrors((prev) => ({
                             ...prev,
                             confirmPassword: validateConfirmPasswordValue(
                               passwordInput,
-                              e.target.value,
+                              confirmPasswordInput,
                             ),
-                          }));
+                          }))
                         }
-                      }}
-                      onBlur={() =>
-                        setFieldErrors((prev) => ({
-                          ...prev,
-                          confirmPassword: validateConfirmPasswordValue(
-                            passwordInput,
-                            confirmPasswordInput,
-                          ),
-                        }))
-                      }
-                      disabled={submitting}
-                      className={`ep-input pl-10 ${fieldErrors.confirmPassword !== undefined ? 'ep-input-error' : ''}`}
-                    />
+                        disabled={submitting}
+                        className={`ep-input pl-10 ${fieldErrors.confirmPassword !== undefined ? 'ep-input-error' : ''}`}
+                      />
+                    </div>
+                    {fieldErrors.confirmPassword !== undefined && (
+                      <p
+                        id="confirm-password-error"
+                        className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                      >
+                        {fieldErrors.confirmPassword}
+                      </p>
+                    )}
                   </div>
-                  {fieldErrors.confirmPassword !== undefined && (
-                    <p
-                      id="confirm-password-error"
-                      className="mt-1.5 text-[0.875rem] font-medium text-danger"
-                    >
-                      {fieldErrors.confirmPassword}
-                    </p>
-                  )}
-                </div>
+                )}
 
                 {mode === 'recover' && (
                   <label className="flex min-h-[48px] cursor-pointer items-start gap-3 rounded-lg border border-border bg-surface-alt p-3 text-[0.9375rem] leading-[1.5] text-text">
@@ -1235,7 +1344,9 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                         ? 'Saving...'
                         : mode === 'recover'
                           ? 'Save Password & Sign In'
-                          : 'Create Account & Sign In'}
+                          : signupEmailCodeStep
+                            ? 'Verify Email'
+                            : 'Create Account & Sign In'}
                     </span>
                   </button>
                   {step2DisabledReason !== null && (
@@ -1260,6 +1371,9 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                     disabled={submitting}
                     onClick={() => {
                       setOtpStep('phone');
+                      setSignupEmailVerified(false);
+                      setChallengeId('');
+                      setCodeInput('');
                       setFieldErrors({});
                       setErrorMessage(null);
                       setCanRetryRequest(false);
@@ -1267,7 +1381,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                     }}
                     className="ep-link"
                   >
-                    Change number
+                    {mode === 'signup' ? 'Change phone or email' : 'Change number'}
                   </button>
                 </div>
               </form>
