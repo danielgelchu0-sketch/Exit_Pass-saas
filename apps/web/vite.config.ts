@@ -50,7 +50,9 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg}'],
-        globIgnores: ['**/*Page-*.js', '**/*Page-*.css'],
+        globIgnores: [
+          '**/{About,Admin,Checkout,CheckoutStatus,DeleteAccount,Help,Legal,Onboarding,Readiness}Page-*',
+        ],
         cleanupOutdatedCaches: true,
         skipWaiting: false,
         clientsClaim: false,

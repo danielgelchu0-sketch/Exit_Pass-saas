@@ -1,4 +1,4 @@
-import { Dexie, type Table } from 'dexie';
+import type { Dexie, Table } from 'dexie';
 import type { ExamAttemptMode } from './api-client.ts';
 import type { ClockStateRecord } from './clock-guard.ts';
 
@@ -127,38 +127,45 @@ interface ExitPassOfflineDbTables {
   readonly offlineEvents: Table<StoredOfflineAttemptEventRecord, string>;
 }
 
-let singletonDexie: ExitPassOfflineDbTables | null = null;
+let singletonDexie: Promise<ExitPassOfflineDbTables> | null = null;
 
-function getDexieInstance(): ExitPassOfflineDbTables {
+function getDexieInstance(): Promise<ExitPassOfflineDbTables> {
   if (singletonDexie === null) {
-    const db = new Dexie('exitpass_offline_v1');
-    db.version(1).stores({
-      packs: '&packId, disciplineId, packVersion',
-      leases: '&leaseKey, userId, packId, deviceId, expiresAt',
-      clockState: '&id',
-      offlineAttempts: '&attemptId, userId, disciplineId, status, syncStatus, startedAt',
-      offlineResponses: '&id, attemptId, questionId',
-      offlineEvents: '&clientEventId, attemptId, deviceId, syncedAt',
+    const instance = import('dexie').then(({ Dexie }) => {
+      const db = new Dexie('exitpass_offline_v1');
+      db.version(1).stores({
+        packs: '&packId, disciplineId, packVersion',
+        leases: '&leaseKey, userId, packId, deviceId, expiresAt',
+        clockState: '&id',
+        offlineAttempts: '&attemptId, userId, disciplineId, status, syncStatus, startedAt',
+        offlineResponses: '&id, attemptId, questionId',
+        offlineEvents: '&clientEventId, attemptId, deviceId, syncedAt',
+      });
+      return {
+        db,
+        packs: db.table<StoredEncryptedPackRecord, string>('packs'),
+        leases: db.table<StoredPackLeaseRecord, string>('leases'),
+        clockState: db.table<ClockStateRecord, string>('clockState'),
+        offlineAttempts: db.table<StoredOfflineAttemptRecord, string>('offlineAttempts'),
+        offlineResponses: db.table<StoredOfflineResponseRecord, string>('offlineResponses'),
+        offlineEvents: db.table<StoredOfflineAttemptEventRecord, string>('offlineEvents'),
+      };
     });
-    singletonDexie = {
-      db,
-      packs: db.table<StoredEncryptedPackRecord, string>('packs'),
-      leases: db.table<StoredPackLeaseRecord, string>('leases'),
-      clockState: db.table<ClockStateRecord, string>('clockState'),
-      offlineAttempts: db.table<StoredOfflineAttemptRecord, string>('offlineAttempts'),
-      offlineResponses: db.table<StoredOfflineResponseRecord, string>('offlineResponses'),
-      offlineEvents: db.table<StoredOfflineAttemptEventRecord, string>('offlineEvents'),
-    };
+    singletonDexie = instance;
+    void instance.catch(() => {
+      if (singletonDexie === instance) {
+        singletonDexie = null;
+      }
+    });
   }
   return singletonDexie;
 }
 
 /** Create a Dexie.js-backed IndexedDB storage adapter for browser Dorm Mode. */
 export function createDexieOfflineStorage(): OfflineStorageAdapter {
-  const db = getDexieInstance();
-
   return {
     async putPack(record): Promise<void> {
+      const db = await getDexieInstance();
       await db.packs.put({
         ...record,
         encryptedBlob: new Uint8Array(record.encryptedBlob),
@@ -166,11 +173,13 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
     },
 
     async getPack(packId): Promise<StoredEncryptedPackRecord | null> {
+      const db = await getDexieInstance();
       const row = await db.packs.get(packId);
       return row ?? null;
     },
 
     async getLatestPackByDiscipline(disciplineId): Promise<StoredEncryptedPackRecord | null> {
+      const db = await getDexieInstance();
       const rows = await db.packs.where('disciplineId').equals(disciplineId).toArray();
       if (rows.length === 0) return null;
       rows.sort((a, b) => b.packVersion - a.packVersion);
@@ -178,33 +187,40 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
     },
 
     async putLease(record): Promise<void> {
+      const db = await getDexieInstance();
       await db.leases.put(record);
     },
 
     async getLease(userId, packId): Promise<StoredPackLeaseRecord | null> {
+      const db = await getDexieInstance();
       const row = await db.leases.get(`${userId}:${packId}`);
       return row ?? null;
     },
 
     async getClockState(id): Promise<ClockStateRecord | null> {
+      const db = await getDexieInstance();
       const row = await db.clockState.get(id);
       return row ?? null;
     },
 
     async putClockState(record): Promise<void> {
+      const db = await getDexieInstance();
       await db.clockState.put(record);
     },
 
     async putAttempt(record): Promise<void> {
+      const db = await getDexieInstance();
       await db.offlineAttempts.put(record);
     },
 
     async getAttempt(attemptId): Promise<StoredOfflineAttemptRecord | null> {
+      const db = await getDexieInstance();
       const row = await db.offlineAttempts.get(attemptId);
       return row ?? null;
     },
 
     async listAttemptsByUser(userId, disciplineId): Promise<readonly StoredOfflineAttemptRecord[]> {
+      const db = await getDexieInstance();
       const rows = await db.offlineAttempts.where('userId').equals(userId).toArray();
       const filtered =
         disciplineId !== undefined ? rows.filter((row) => row.disciplineId === disciplineId) : rows;
@@ -213,18 +229,22 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
     },
 
     async upsertResponse(record): Promise<void> {
+      const db = await getDexieInstance();
       await db.offlineResponses.put(record);
     },
 
     async listResponsesByAttempt(attemptId): Promise<readonly StoredOfflineResponseRecord[]> {
+      const db = await getDexieInstance();
       return db.offlineResponses.where('attemptId').equals(attemptId).toArray();
     },
 
     async appendEvent(event): Promise<void> {
+      const db = await getDexieInstance();
       await db.offlineEvents.put(event);
     },
 
     async listPendingEvents(): Promise<readonly StoredOfflineAttemptEventRecord[]> {
+      const db = await getDexieInstance();
       const all = await db.offlineEvents.toArray();
       return all.filter(
         (e) => e.syncedAt === null && (e.rejectedAt === undefined || e.rejectedAt === null),
@@ -233,6 +253,7 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
 
     async markEventsSynced(clientEventIds, syncedAt): Promise<void> {
       if (clientEventIds.length === 0) return;
+      const db = await getDexieInstance();
       const existing = await db.offlineEvents.bulkGet([...clientEventIds]);
       const updated: StoredOfflineAttemptEventRecord[] = [];
       for (const row of existing) {
@@ -252,6 +273,7 @@ export function createDexieOfflineStorage(): OfflineStorageAdapter {
 
     async markEventsRejected(rejected, rejectedAt): Promise<void> {
       if (rejected.length === 0) return;
+      const db = await getDexieInstance();
       const reasonById = new Map(rejected.map((r) => [r.id, r.reason]));
       const existing = await db.offlineEvents.bulkGet(rejected.map((r) => r.id));
       const updated: StoredOfflineAttemptEventRecord[] = [];

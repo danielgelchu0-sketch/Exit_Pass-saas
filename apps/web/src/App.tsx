@@ -72,11 +72,15 @@ import { resolvePlayTwaMode } from './lib/twa.ts';
 import { useSwUpdate } from './lib/use-sw-update.ts';
 import { useIsDesktopLayout } from './lib/viewport.ts';
 import { LoginPage } from './pages/LoginPage.tsx';
-import { ExamPlayerPage } from './pages/ExamPlayerPage.tsx';
-import { ExamReviewPage } from './pages/ExamReviewPage.tsx';
 
 const AboutPage = lazy(() =>
   import('./pages/AboutPage.tsx').then((module) => ({ default: module.AboutPage })),
+);
+const ExamPlayerPage = lazy(() =>
+  import('./pages/ExamPlayerPage.tsx').then((module) => ({ default: module.ExamPlayerPage })),
+);
+const ExamReviewPage = lazy(() =>
+  import('./pages/ExamReviewPage.tsx').then((module) => ({ default: module.ExamReviewPage })),
 );
 const AdminPage = lazy(() =>
   import('./pages/AdminPage.tsx').then((module) => ({ default: module.AdminPage })),
@@ -1263,35 +1267,39 @@ export function App(): React.JSX.Element {
       )}
 
       {activeRoute === 'exam' && session !== null && activeAttempt !== null && (
-        <ExamPlayerPage
-          apiClient={apiClient}
-          attempt={activeAttempt}
-          dataSaverPref={effectiveDataSaver.enabled}
-          offlineAccess={offlineAccess}
-          withTokenRefresh={withTokenRefresh}
-          onAttemptCompleted={handleAttemptCompleted}
-          onExitToPrevious={() => {
-            saveActiveAttemptSession(null);
-            setActiveAttempt(null);
-            navigateBack();
-          }}
-        />
+        <LazyPage>
+          <ExamPlayerPage
+            apiClient={apiClient}
+            attempt={activeAttempt}
+            dataSaverPref={effectiveDataSaver.enabled}
+            offlineAccess={offlineAccess}
+            withTokenRefresh={withTokenRefresh}
+            onAttemptCompleted={handleAttemptCompleted}
+            onExitToPrevious={() => {
+              saveActiveAttemptSession(null);
+              setActiveAttempt(null);
+              navigateBack();
+            }}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'review' && session !== null && reviewAttemptId !== null && (
-        <ExamReviewPage
-          apiClient={apiClient}
-          attemptId={reviewAttemptId}
-          dataSaverPref={effectiveDataSaver.enabled}
-          offlineAccess={offlineAccess}
-          showUpgradeCta={!isPlayTwa && !hasActivePass}
-          onOpenShowcase={() => setShowcaseOpen(true)}
-          withTokenRefresh={withTokenRefresh}
-          onBackHome={() => {
-            setReviewAttemptId(null);
-            navigateBack();
-          }}
-        />
+        <LazyPage>
+          <ExamReviewPage
+            apiClient={apiClient}
+            attemptId={reviewAttemptId}
+            dataSaverPref={effectiveDataSaver.enabled}
+            offlineAccess={offlineAccess}
+            showUpgradeCta={!isPlayTwa && !hasActivePass}
+            onOpenShowcase={() => setShowcaseOpen(true)}
+            withTokenRefresh={withTokenRefresh}
+            onBackHome={() => {
+              setReviewAttemptId(null);
+              navigateBack();
+            }}
+          />
+        </LazyPage>
       )}
 
       {activeRoute === 'checkout' &&
