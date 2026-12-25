@@ -1,4 +1,6 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
@@ -16,6 +18,14 @@ const sharedProxyConfig = {
 };
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@exit-pass/shared': path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '../../packages/shared/src/index.ts',
+      ),
+    },
+  },
   server: {
     host: true,
     allowedHosts: ['.trycloudflare.com', 'localhost', '127.0.0.1'],

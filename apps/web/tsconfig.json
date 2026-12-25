@@ -1,11 +1,14 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": "src",
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
-    "types": ["vite/client", "vite-plugin-pwa/react", "node"]
+    "types": ["vite/client", "vite-plugin-pwa/react", "node"],
+    "baseUrl": ".",
+    "paths": {
+      "@exit-pass/shared": ["../../packages/shared/src/index.ts"]
+    }
   },
   "include": ["src"]
 }
