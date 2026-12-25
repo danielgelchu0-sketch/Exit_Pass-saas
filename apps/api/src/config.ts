@@ -1,3 +1,5 @@
+import { isPaymentsLaunchingSoon, isPaymentsLive } from './payments/payments-liveness.ts';
+
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
 export type EmailProvider = 'mock' | 'resend';
@@ -42,6 +44,8 @@ export interface ApiConfig {
   readonly chapaSecretKey: string | undefined;
   readonly chapaWebhookSecret: string | undefined;
   readonly chapaTimeoutMs: number;
+  readonly paymentsLaunchingSoon: boolean;
+  readonly paymentsLive: boolean;
   readonly offlinePackMasterKey: string | undefined;
   readonly offlinePackStorageMode: OfflinePackStorageMode;
   readonly offlinePackStorageDir: string;
@@ -347,6 +351,10 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     dbPoolTimeoutSec,
   );
 
+  const chapaBaseUrl = parseChapaBaseUrl(env['CHAPA_BASE_URL']);
+  const chapaSecretKey = parseOptionalSecret(env['CHAPA_SECRET_KEY']);
+  const paymentsLaunchingSoon = isPaymentsLaunchingSoon(env['PAYMENTS_LAUNCHING_SOON']);
+
   return {
     databaseUrl,
     dbConnectionLimit,
@@ -380,8 +388,8 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       300,
       7_776_000,
     ),
-    chapaBaseUrl: parseChapaBaseUrl(env['CHAPA_BASE_URL']),
-    chapaSecretKey: parseOptionalSecret(env['CHAPA_SECRET_KEY']),
+    chapaBaseUrl,
+    chapaSecretKey,
     chapaWebhookSecret: parseOptionalSecret(env['CHAPA_WEBHOOK_SECRET']),
     chapaTimeoutMs: parsePositiveInt(
       env['CHAPA_TIMEOUT_MS'],
@@ -390,6 +398,8 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
       1000,
       30_000,
     ),
+    paymentsLaunchingSoon,
+    paymentsLive: isPaymentsLive({ chapaSecretKey, paymentsLaunchingSoon }),
     offlinePackMasterKey: parseOptionalSecret(env['OFFLINE_PACK_MASTER_KEY']),
     offlinePackStorageMode: parseOfflinePackStorageMode(env['OFFLINE_PACK_STORAGE_MODE']),
     offlinePackStorageDir:

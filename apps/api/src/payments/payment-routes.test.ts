@@ -96,6 +96,7 @@ function createPaymentTestSetup(options?: {
   readonly rateLimitPerHour?: number;
   readonly webhookRateLimitPerMin?: number;
   readonly webhookSecret?: string | undefined;
+  readonly paymentsLive?: boolean | undefined;
   readonly initialPayments?: readonly StoredPayment[];
   readonly failPaymentEventInsert?: boolean;
 }) {
@@ -467,6 +468,7 @@ function createPaymentTestSetup(options?: {
           }),
         }
       : {}),
+    paymentsLive: options?.paymentsLive ?? true,
   });
 
   return {
@@ -619,6 +621,41 @@ test('POST /v1/payments/chapa/initialize retires failed tx_ref on timeout and ge
     assert.equal(retryBody.txRef, 'EP-444444444444-2');
     assert.equal(retryBody.paymentStatus, 'INITIATED');
     assert.equal(setup.payments.length, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('POST /v1/payments/chapa/initialize returns 503 PAYMENT_NOT_LIVE_YET and reserves nothing when payments are not live yet', async () => {
+  const setup = createPaymentTestSetup({ paymentsLive: false });
+  const app = await buildApp({
+    config: setup.config,
+    checkDbHealth: async () => true,
+    tokenService: setup.tokenService,
+    paymentService: setup.paymentService,
+  });
+
+  try {
+    const token = setup.tokenService.signAccessToken({
+      userId: USER_ID,
+      role: 'LEARNER',
+      deviceId: DEVICE_ID,
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/v1/payments/chapa/initialize',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        orderId: ORDER_ID,
+        returnUrl: 'http://localhost:5173/checkout/status',
+      },
+    });
+
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.json().error.code, 'PAYMENT_NOT_LIVE_YET');
+    assert.equal(setup.gatewayCalls.length, 0);
+    assert.equal(setup.payments.length, 0);
   } finally {
     await app.close();
   }

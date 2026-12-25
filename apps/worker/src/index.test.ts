@@ -28,6 +28,7 @@ test('parseWorkerConfig validates DATABASE_URL, LOG_LEVEL, NODE_ENV, and Chapa o
   assert.equal(cfg.chapaBaseUrl, 'https://api.chapa.co/v1');
   assert.equal(cfg.chapaSecretKey, 'CHASECK_TEST_123');
   assert.equal(cfg.chapaTimeoutMs, 5000);
+  assert.equal(cfg.paymentsLive, true);
 
   assert.throws(() => parseWorkerConfig({}), /DATABASE_URL is required/);
   assert.throws(() => parseWorkerConfig({ DATABASE_URL: 'http://localhost:5432/db' }), /postgres/);
@@ -54,6 +55,45 @@ test('parseWorkerConfig validates DATABASE_URL, LOG_LEVEL, NODE_ENV, and Chapa o
         CHAPA_TIMEOUT_MS: '100',
       }),
     /CHAPA_TIMEOUT_MS out of range/,
+  );
+});
+
+test('parseWorkerConfig treats payments as not live without key, with placeholder, or launch flag', () => {
+  const base = {
+    DATABASE_URL: 'postgresql://exitpass:secret@localhost:5432/exitpass',
+    LOG_LEVEL: 'debug',
+    NODE_ENV: 'test',
+  };
+
+  assert.equal(
+    parseWorkerConfig({ ...base, CHAPA_SECRET_KEY: 'CHASECK_TEST_123' }).paymentsLive,
+    true,
+  );
+  assert.equal(parseWorkerConfig(base).paymentsLive, false);
+  assert.equal(parseWorkerConfig({ ...base, CHAPA_SECRET_KEY: '' }).paymentsLive, false);
+  assert.equal(
+    parseWorkerConfig({ ...base, CHAPA_SECRET_KEY: 'CHAPA_SECRET_KEY' }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    parseWorkerConfig({ ...base, CHAPA_SECRET_KEY: 'CHASECK_TEST-placeholder' }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    parseWorkerConfig({
+      ...base,
+      CHAPA_SECRET_KEY: 'CHASECK_LIVE_KEY',
+      PAYMENTS_LAUNCHING_SOON: 'true',
+    }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    parseWorkerConfig({
+      ...base,
+      CHAPA_SECRET_KEY: 'CHASECK_LIVE_KEY',
+      PAYMENTS_LAUNCHING_SOON: 'false',
+    }).paymentsLive,
+    true,
   );
 });
 

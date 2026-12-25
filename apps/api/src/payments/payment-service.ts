@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders } from 'node:http';
 import type { Logger } from 'pino';
 import { AppError, CURRENCY_ETB } from '@exit-pass/shared';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
+import { PAYMENT_NOT_LIVE_YET_MESSAGE } from './payments-liveness.ts';
 import type { ChapaGateway, ChapaVerifyResult } from './chapa-gateway.ts';
 import { sanitizeWebhookHeaders, verifyChapaWebhookSignature } from './chapa-webhook-signature.ts';
 import type {
@@ -39,7 +40,8 @@ export type VerifyPaymentOutcome =
   | 'failed'
   | 'disputed'
   | 'not_found'
-  | 'verification_deferred';
+  | 'verification_deferred'
+  | 'not_live';
 
 export type VerifyDeferredReason = 'GATEWAY_TIMEOUT' | 'SERVICE_UNAVAILABLE' | 'NOT_FOUND';
 
@@ -68,6 +70,7 @@ export interface PaymentServiceDeps {
   readonly chapaGateway: ChapaGateway;
   readonly allowedReturnOrigins: readonly string[];
   readonly chapaWebhookSecret?: string | undefined;
+  readonly paymentsLive?: boolean | undefined;
   readonly initRateLimiter?: VerifyRateLimiter | undefined;
   readonly webhookRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
@@ -165,6 +168,7 @@ function isDeferrableVerifyError(err: unknown): err is AppError & { code: Verify
 
 export function createPaymentService(deps: PaymentServiceDeps): PaymentService {
   const nowFn = deps.now ?? ((): Date => new Date());
+  const paymentsLive = deps.paymentsLive ?? true;
   const allowedOrigins = new Set(deps.allowedReturnOrigins);
   const webhookSecret = deps.chapaWebhookSecret?.trim();
   const initRateLimiter =
@@ -200,6 +204,9 @@ export function createPaymentService(deps: PaymentServiceDeps): PaymentService {
     options?: VerifyPaymentOptions,
   ): Promise<VerifyPaymentResult> {
     const trimmedTxRef = txRef.trim();
+    if (!paymentsLive) {
+      return { outcome: 'not_live', txRef: trimmedTxRef };
+    }
     const now = nowFn();
 
     const target =
@@ -359,6 +366,10 @@ export function createPaymentService(deps: PaymentServiceDeps): PaymentService {
 
   return {
     async initializeChapaCheckout(input: InitializeChapaInput): Promise<InitializeCheckoutResult> {
+      if (!paymentsLive) {
+        throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
+      }
+
       const now = nowFn();
       const rateCheck = initRateLimiter.consume(input.userId, now);
       if (!rateCheck.allowed) {

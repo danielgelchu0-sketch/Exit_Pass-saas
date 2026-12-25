@@ -12,6 +12,9 @@ import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
   getPlatformLabel,
+  isPaymentNotLiveError,
+  PAYMENT_NOT_LIVE_MESSAGE,
+  PAYMENT_NOT_LIVE_TITLE,
   type CatalogProductItem,
   type ExamSittingItem,
   type ExitPassApiClient,
@@ -65,6 +68,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [paymentNotLive, setPaymentNotLive] = useState<boolean>(false);
   const [authEmail, setAuthEmail] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
   const [authEmailError, setAuthEmailError] = useState<string | null>(null);
@@ -150,6 +154,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
       availableExamCount === 0
     )
       return;
+    setPaymentNotLive(false);
     setSubmitting(true);
     setSubmitError(null);
 
@@ -188,7 +193,10 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
         window.location.assign(checkout.checkoutUrl);
       }
     } catch (err: unknown) {
-      if (err instanceof ClientRequestError) {
+      if (isPaymentNotLiveError(err)) {
+        setPaymentNotLive(true);
+        setSubmitError(null);
+      } else if (err instanceof ClientRequestError) {
         setSubmitError(err.userMessage);
       } else {
         setSubmitError('Connection is slow. Please try again.');
@@ -668,13 +676,29 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               </ol>
             </div>
 
-            {submitError !== null && (
-              <div
-                role="alert"
-                className="mt-4 rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+            {paymentNotLive ? (
+              <section
+                role="status"
+                aria-live="polite"
+                className="mt-4 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-4"
               >
-                {submitError}
-              </div>
+                <h2 className="text-[1rem] font-semibold text-text">{PAYMENT_NOT_LIVE_TITLE}</h2>
+                <p className="mt-1.5 text-[0.9375rem] leading-[1.5] text-text">
+                  {PAYMENT_NOT_LIVE_MESSAGE}
+                </p>
+                <p className="mt-2 text-[0.875rem] text-muted">
+                  No payment was taken. Please check back soon.
+                </p>
+              </section>
+            ) : (
+              submitError !== null && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-md border border-danger bg-[var(--ep-color-danger-bg)] p-3 text-[0.875rem] text-danger"
+                >
+                  {submitError}
+                </div>
+              )
             )}
 
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">

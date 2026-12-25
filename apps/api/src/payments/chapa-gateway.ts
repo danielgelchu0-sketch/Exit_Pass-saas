@@ -1,5 +1,6 @@
 import type { Logger } from 'pino';
 import { AppError, CURRENCY_ETB, etbToMinor, minorToEtbString } from '@exit-pass/shared';
+import { PAYMENT_NOT_LIVE_YET_MESSAGE } from './payments-liveness.ts';
 
 export const DEFAULT_CHAPA_API_BASE_URL = 'https://api.chapa.co/v1';
 export const DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS = 8000;
@@ -91,6 +92,37 @@ function formatChapaDescription(productTitle: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function extractChapaErrorMessage(payload: unknown): string {
+  if (!isRecord(payload)) {
+    return '';
+  }
+  const nestedData = isRecord(payload['data']) ? payload['data'] : undefined;
+  const candidates = [
+    payload['message'],
+    payload['error'],
+    payload['error_message'],
+    payload['description'],
+    nestedData?.['message'],
+    nestedData?.['error'],
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+const CHAPA_NOT_LIVE_MESSAGE_PATTERN =
+  /merchant|api[_\s-]?key|secret[_\s-]?key|invalid (api )?key|unverified|not (yet )?(verified|activated|live)|account (not |is )?activ|activation|unconfigured|configuration|not enabled|disabled/i;
+
+function isChapaNotLiveResponse(status: number, payload: unknown): boolean {
+  if (status === 401 || status === 402 || status === 403) {
+    return true;
+  }
+  return CHAPA_NOT_LIVE_MESSAGE_PATTERN.test(extractChapaErrorMessage(payload));
 }
 
 function parseOptionalBoundedString(value: unknown, maxLen: number): string | undefined {
@@ -332,9 +364,13 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
             event: 'chapa_initialize_http_error',
             txRef: input.txRef,
             statusCode: response.status,
+            notLive: isChapaNotLiveResponse(response.status, parsedBody),
           },
           'chapa_initialize_http_error',
         );
+        if (isChapaNotLiveResponse(response.status, parsedBody)) {
+          throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
+        }
         throw new AppError('SERVICE_UNAVAILABLE', 'Payment gateway could not start checkout');
       }
 
@@ -394,6 +430,18 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
         parsedBody = null;
       }
 
+      if (response.status === 401 || response.status === 402 || response.status === 403) {
+        options.logger?.warn(
+          {
+            event: 'chapa_verify_not_live',
+            txRef: trimmedTxRef,
+            statusCode: response.status,
+          },
+          'chapa_verify_not_live',
+        );
+        throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
+      }
+
       if (response.status === 404) {
         options.logger?.warn(
           { event: 'chapa_verify_not_found', txRef: trimmedTxRef },
@@ -408,9 +456,13 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
             event: 'chapa_verify_http_error',
             txRef: trimmedTxRef,
             statusCode: response.status,
+            notLive: isChapaNotLiveResponse(response.status, parsedBody),
           },
           'chapa_verify_http_error',
         );
+        if (isChapaNotLiveResponse(response.status, parsedBody)) {
+          throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
+        }
         throw new AppError('SERVICE_UNAVAILABLE', 'Payment verification failed at gateway');
       }
 
@@ -427,6 +479,22 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
       }
 
       return verified;
+    },
+  };
+}
+
+/**
+ * Placeholder gateway used when payments are intentionally not live yet (missing/placeholder
+ * Chapa key, or PAYMENTS_LAUNCHING_SOON). It never reaches the network.
+ */
+export function createNotLiveChapaGateway(): ChapaGateway {
+  return {
+    providerName: 'chapa',
+    async initializeCheckout(): Promise<ChapaInitializeResult> {
+      throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
+    },
+    async verifyTransaction(): Promise<ChapaVerifyResult> {
+      throw new AppError('PAYMENT_NOT_LIVE_YET', PAYMENT_NOT_LIVE_YET_MESSAGE);
     },
   };
 }

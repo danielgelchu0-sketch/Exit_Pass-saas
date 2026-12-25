@@ -214,6 +214,7 @@ Per Chapa's official developer webhook documentation:
 | **Provider reports failure after success** | Late webhook reports `failed` on an already `VERIFIED_PAID` payment | Guarded state transition rejects downgrade; logs `PaymentEvent` & alerts Ops for manual Chapa audit | Never silently revokes a paid student without Ops verification. |
 | **Refund** | Ops executes `POST /v1/admin/refunds` | Calls Chapa refund API (`POST /v1/refund/<tx_ref>`, `OQ-08`); transitions `Order = REFUNDED`, `Entitlement = REFUNDED`, revokes offline pack leases | Writes `AuditLog`; client wipes cached pack on next sync. |
 | **Reused `tx_ref`** | Attempted insert/init with duplicate `tx_ref` | Blocked by `payments.tx_ref` `UNIQUE` constraint + monotonic attempt suffix generator | Prevents Chapa duplicate-reference rejection and cross-order state collision. |
+| **Chapa not live yet** | `CHAPA_SECRET_KEY` unset/placeholder, or `PAYMENTS_LAUNCHING_SOON="true"` | `POST /v1/payments/chapa/initialize` returns HTTP `503` with `code: PAYMENT_NOT_LIVE_YET` before reaching Chapa; no payment row is reserved | Web renders "Full Exam Access Opening Soon" notice; no payment is taken; flips to live checkout automatically when a valid `CHAPA_SECRET_KEY` is configured (restart service — no code deploy). |
 
 ---
 

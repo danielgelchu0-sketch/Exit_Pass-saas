@@ -29,10 +29,7 @@ import { createEntitlementService } from './entitlements/entitlement-service.ts'
 import { createPrismaExamRepository } from './exams/exam-repository.ts';
 import { createExamService } from './exams/exam-service.ts';
 import { createLogger } from './observability/logger.ts';
-import {
-  createResendEmailGateway,
-  createMockEmailGateway,
-} from './auth/email-gateway.ts';
+import { createResendEmailGateway, createMockEmailGateway } from './auth/email-gateway.ts';
 import {
   createLocalFilesystemOfflinePackObjectStore,
   createOfflinePackService,
@@ -41,7 +38,7 @@ import {
 } from './offline-packs/index.ts';
 import { createPrismaOrderRepository } from './orders/order-repository.ts';
 import { createOrderService } from './orders/order-service.ts';
-import { createChapaHttpGateway, createMockChapaGateway } from './payments/chapa-gateway.ts';
+import { createChapaHttpGateway, createNotLiveChapaGateway } from './payments/chapa-gateway.ts';
 import { createPrismaPaymentRepository } from './payments/payment-repository.ts';
 import { createPaymentService } from './payments/payment-service.ts';
 import { createPrismaProfileRepository } from './profile/profile-repository.ts';
@@ -92,6 +89,22 @@ export async function startApiServer(): Promise<StartedApiServer> {
   });
 
   const logger = createLogger(undefined, config.logLevel);
+  if (!config.paymentsLive) {
+    logger.warn(
+      {
+        event: 'payments_not_live',
+        chapaSecretConfigured: config.chapaSecretKey !== undefined,
+        paymentsLaunchingSoon: config.paymentsLaunchingSoon,
+      },
+      'Full Exam Access payments are not live yet; checkout returns PAYMENT_NOT_LIVE_YET until a live CHAPA_SECRET_KEY is configured',
+    );
+  }
+  if (config.paymentsLive && config.chapaWebhookSecret === undefined) {
+    logger.warn(
+      { event: 'chapa_webhook_secret_missing' },
+      'CHAPA_WEBHOOK_SECRET is not set; webhooks will be rejected and reconciliation will verify payments',
+    );
+  }
   const emailGateway =
     config.emailProvider === 'resend'
       ? createResendEmailGateway({
@@ -166,15 +179,6 @@ export async function startApiServer(): Promise<StartedApiServer> {
     repository: orderRepository,
     logger,
   });
-  if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
-    throw new Error('CHAPA_SECRET_KEY is required in production');
-  }
-  if (config.nodeEnv === 'production' && config.chapaWebhookSecret === undefined) {
-    throw new Error('CHAPA_WEBHOOK_SECRET is required in production');
-  }
-  if (config.nodeEnv === 'production' && config.offlinePackMasterKey === undefined) {
-    throw new Error('OFFLINE_PACK_MASTER_KEY is required in production');
-  }
   const offlinePackMasterKey = config.offlinePackMasterKey ?? DEV_ONLY_OFFLINE_PACK_MASTER_KEY;
   const offlinePackObjectStore =
     config.offlinePackStorageMode === 's3'
@@ -208,21 +212,21 @@ export async function startApiServer(): Promise<StartedApiServer> {
     masterKey: offlinePackMasterKey,
     logger,
   });
-  const chapaGateway =
-    config.chapaSecretKey !== undefined
-      ? createChapaHttpGateway({
-          secretKey: config.chapaSecretKey,
-          baseUrl: config.chapaBaseUrl,
-          timeoutMs: config.chapaTimeoutMs,
-          logger,
-        })
-      : createMockChapaGateway({ logger });
+  const chapaGateway = config.paymentsLive
+    ? createChapaHttpGateway({
+        secretKey: config.chapaSecretKey ?? '',
+        baseUrl: config.chapaBaseUrl,
+        timeoutMs: config.chapaTimeoutMs,
+        logger,
+      })
+    : createNotLiveChapaGateway();
   const paymentRepository = createPrismaPaymentRepository(prisma);
   const paymentService = createPaymentService({
     repository: paymentRepository,
     chapaGateway,
     allowedReturnOrigins: config.corsAllowedOrigins,
     chapaWebhookSecret: config.chapaWebhookSecret,
+    paymentsLive: config.paymentsLive,
     logger,
   });
   const syncRepository = createPrismaSyncRepository(prisma);

@@ -11,7 +11,8 @@ export type ApiErrorCode =
   | 'RATE_LIMITED'
   | 'INTERNAL_ERROR'
   | 'SERVICE_UNAVAILABLE'
-  | 'GATEWAY_TIMEOUT';
+  | 'GATEWAY_TIMEOUT'
+  | 'PAYMENT_NOT_LIVE_YET';
 
 export const ERROR_STATUS_MAP: Readonly<Record<ApiErrorCode, number>> = {
   VALIDATION_ERROR: 400,
@@ -27,6 +28,7 @@ export const ERROR_STATUS_MAP: Readonly<Record<ApiErrorCode, number>> = {
   INTERNAL_ERROR: 500,
   SERVICE_UNAVAILABLE: 503,
   GATEWAY_TIMEOUT: 504,
+  PAYMENT_NOT_LIVE_YET: 503,
 };
 
 export interface ApiErrorEnvelope {

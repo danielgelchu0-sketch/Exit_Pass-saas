@@ -28,6 +28,58 @@ test('loadApiConfig parses valid environment and applies safe defaults', () => {
   assert.equal(cfg.chapaTimeoutMs, 8000);
 });
 
+test('loadApiConfig gates payments on a configured live Chapa key', () => {
+  const productionBase = {
+    DATABASE_URL: 'postgresql://exitpass:dev@localhost:5432/exitpass',
+    NODE_ENV: 'production',
+    CORS_ALLOWED_ORIGINS: 'https://app.exitpass.et',
+    OTP_HASH_PEPPER: 'prod_pepper',
+    JWT_SECRET: 'prod_jwt_secret_value_32_bytes_min',
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_placeholder',
+    EMAIL_FROM: 'Exit_Pass <exitpass@gmail.com>',
+  };
+
+  const live = loadApiConfig({ ...productionBase, CHAPA_SECRET_KEY: 'CHASECK_live_real_key' });
+  assert.equal(live.paymentsLaunchingSoon, false);
+  assert.equal(live.paymentsLive, true);
+
+  assert.equal(loadApiConfig(productionBase).paymentsLive, false);
+  assert.equal(loadApiConfig({ ...productionBase, CHAPA_SECRET_KEY: '' }).paymentsLive, false);
+  assert.equal(
+    loadApiConfig({ ...productionBase, CHAPA_SECRET_KEY: 'CHAPA_SECRET_KEY' }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    loadApiConfig({ ...productionBase, CHAPA_SECRET_KEY: 'CHASECK_TEST-placeholder' }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    loadApiConfig({
+      ...productionBase,
+      CHAPA_SECRET_KEY: 'CHASECK_live_real_key',
+      PAYMENTS_LAUNCHING_SOON: 'true',
+    }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    loadApiConfig({
+      ...productionBase,
+      CHAPA_SECRET_KEY: 'CHASECK_live_real_key',
+      PAYMENTS_LAUNCHING_SOON: '1',
+    }).paymentsLive,
+    false,
+  );
+  assert.equal(
+    loadApiConfig({
+      ...productionBase,
+      CHAPA_SECRET_KEY: 'CHASECK_live_real_key',
+      PAYMENTS_LAUNCHING_SOON: 'maybe',
+    }).paymentsLive,
+    true,
+  );
+});
+
 test('loadApiConfig normalizes CORS and CSP origins and respects explicit port', () => {
   const cfg = loadApiConfig({
     DATABASE_URL: 'postgres://exitpass:dev@localhost:5432/exitpass',

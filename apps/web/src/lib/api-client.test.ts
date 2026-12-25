@@ -4,6 +4,8 @@ import {
   ClientRequestError,
   createApiClient,
   decodeAccessTokenDeviceId,
+  PAYMENT_NOT_LIVE_MESSAGE,
+  PAYMENT_NOT_LIVE_TITLE,
   toPlainEnglishErrorMessage,
 } from './api-client.ts';
 
@@ -49,6 +51,11 @@ test('toPlainEnglishErrorMessage translates internal error codes without leaking
   const notSubmittedMsg = toPlainEnglishErrorMessage(409, 'NOT_SUBMITTED', 'exam');
   assert.ok(notSubmittedMsg.includes('still in progress'));
   assert.equal(notSubmittedMsg.includes('NOT_SUBMITTED'), false);
+
+  const paymentNotLiveMsg = toPlainEnglishErrorMessage(503, 'PAYMENT_NOT_LIVE_YET', 'checkout');
+  assert.ok(paymentNotLiveMsg.includes(PAYMENT_NOT_LIVE_TITLE));
+  assert.ok(paymentNotLiveMsg.includes(PAYMENT_NOT_LIVE_MESSAGE));
+  assert.ok(paymentNotLiveMsg.includes('busy') === false);
 });
 
 test('createApiClient uses same-origin API paths from a phone-accessible Vite server', async () => {

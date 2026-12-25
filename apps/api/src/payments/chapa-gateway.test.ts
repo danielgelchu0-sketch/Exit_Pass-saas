@@ -80,17 +80,40 @@ test('createChapaHttpGateway maps timeouts to 504 GATEWAY_TIMEOUT', async () => 
   );
 });
 
-test('createChapaHttpGateway maps non-2xx or invalid payload to 503 SERVICE_UNAVAILABLE', async () => {
-  const errorGateway = createChapaHttpGateway({
+test('createChapaHttpGateway maps 401/402/403 merchant config errors to PAYMENT_NOT_LIVE_YET and 5xx to SERVICE_UNAVAILABLE', async () => {
+  const notLiveGateway = createChapaHttpGateway({
     secretKey: 'CHASECK_TEST-unit-key',
     fetchImpl: async () =>
-      new Response(JSON.stringify({ message: 'Unauthorized', status: 'failed' }), { status: 401 }),
+      new Response(
+        JSON.stringify({ message: 'Merchant account is not active', status: 'failed' }),
+        { status: 402 },
+      ),
   });
 
   await assert.rejects(
     () =>
-      errorGateway.initializeCheckout({
+      notLiveGateway.initializeCheckout({
         txRef: 'EXITPASS-44444444-1',
+        amountMinor: 29900,
+        currency: CURRENCY_ETB,
+        returnUrl: 'https://app.exitpass.et/checkout/status',
+        firstName: 'Exit_Pass',
+        lastName: 'Learner',
+        productTitle: 'Season Pass',
+      }),
+    (err: unknown) =>
+      err instanceof AppError && err.code === 'PAYMENT_NOT_LIVE_YET' && err.statusCode === 503,
+  );
+
+  const unavailableGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () => new Response('Bad Gateway', { status: 502 }),
+  });
+
+  await assert.rejects(
+    () =>
+      unavailableGateway.initializeCheckout({
+        txRef: 'EXITPASS-44444444-2',
         amountMinor: 29900,
         currency: CURRENCY_ETB,
         returnUrl: 'https://app.exitpass.et/checkout/status',
@@ -244,6 +267,20 @@ test('createChapaHttpGateway.verifyTransaction maps timeouts, 404, 5xx, and inva
   await assert.rejects(
     () => notFoundGateway.verifyTransaction('EXITPASS-44444444-1'),
     (err: unknown) => err instanceof AppError && err.code === 'NOT_FOUND' && err.statusCode === 404,
+  );
+
+  const verifyNotLiveGateway = createChapaHttpGateway({
+    secretKey: 'CHASECK_TEST-unit-key',
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ message: 'Invalid API key', status: 'failed' }), {
+        status: 401,
+      }),
+  });
+
+  await assert.rejects(
+    () => verifyNotLiveGateway.verifyTransaction('EXITPASS-44444444-1'),
+    (err: unknown) =>
+      err instanceof AppError && err.code === 'PAYMENT_NOT_LIVE_YET' && err.statusCode === 503,
   );
 
   const serverErrorGateway = createChapaHttpGateway({

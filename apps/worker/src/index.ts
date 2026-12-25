@@ -5,9 +5,11 @@ import { createPrismaClient } from '@exit-pass/api/db';
 import { createLogger } from '@exit-pass/api/observability/logger';
 import {
   createChapaHttpGateway,
-  createMockChapaGateway,
+  createNotLiveChapaGateway,
   createPaymentService,
   createPrismaPaymentRepository,
+  isPaymentsLaunchingSoon,
+  isPaymentsLive,
   DEFAULT_CHAPA_API_BASE_URL,
   DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS,
 } from '@exit-pass/api/payments';
@@ -47,6 +49,8 @@ export interface WorkerConfig {
   readonly chapaBaseUrl: string;
   readonly chapaSecretKey: string | undefined;
   readonly chapaTimeoutMs: number;
+  readonly paymentsLaunchingSoon: boolean;
+  readonly paymentsLive: boolean;
   readonly offlinePackMasterKey: string | undefined;
   readonly offlinePackStorageMode: WorkerOfflinePackStorageMode;
   readonly offlinePackStorageDir: string;
@@ -195,6 +199,7 @@ export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
   }
 
   const rawSecretKey = env['CHAPA_SECRET_KEY']?.trim();
+  const paymentsLaunchingSoon = isPaymentsLaunchingSoon(env['PAYMENTS_LAUNCHING_SOON']);
 
   return {
     databaseUrl: rawDbUrl,
@@ -204,6 +209,8 @@ export function parseWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerC
     chapaSecretKey:
       rawSecretKey !== undefined && rawSecretKey.length > 0 ? rawSecretKey : undefined,
     chapaTimeoutMs: parseChapaTimeoutMs(env['CHAPA_TIMEOUT_MS']),
+    paymentsLaunchingSoon,
+    paymentsLive: isPaymentsLive({ chapaSecretKey: rawSecretKey, paymentsLaunchingSoon }),
     offlinePackMasterKey: parseOptionalString(env['OFFLINE_PACK_MASTER_KEY']),
     offlinePackStorageMode: parseOfflinePackStorageMode(env['OFFLINE_PACK_STORAGE_MODE']),
     offlinePackStorageDir:
@@ -222,15 +229,22 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
     service: 'exit-pass-worker',
   });
   const logger: WorkerLogger = options.logger ?? pinoLogger;
+  if (!config.paymentsLive) {
+    logger.warn?.(
+      {
+        event: 'payments_not_live',
+        chapaSecretConfigured: config.chapaSecretKey !== undefined,
+        paymentsLaunchingSoon: config.paymentsLaunchingSoon,
+      },
+      'Full Exam Access payments are not live yet; reconciliation will defer verification until a live CHAPA_SECRET_KEY is configured',
+    );
+  }
 
   let prisma: ReturnType<typeof createPrismaClient> | undefined;
   let reconciliationService = options.reconciliationService;
   let offlinePackService = options.offlinePackService;
 
   if (reconciliationService === undefined) {
-    if (config.nodeEnv === 'production' && config.chapaSecretKey === undefined) {
-      throw new Error('CHAPA_SECRET_KEY is required in production');
-    }
     if (config.nodeEnv === 'production' && config.offlinePackMasterKey === undefined) {
       throw new Error('OFFLINE_PACK_MASTER_KEY is required in production');
     }
@@ -238,21 +252,21 @@ export async function startWorker(options: StartWorkerOptions = {}): Promise<Wor
     prisma = createPrismaClient(config.databaseUrl);
     await prisma.$connect();
 
-    const chapaGateway =
-      config.chapaSecretKey !== undefined
-        ? createChapaHttpGateway({
-            secretKey: config.chapaSecretKey,
-            baseUrl: config.chapaBaseUrl,
-            timeoutMs: config.chapaTimeoutMs,
-            logger: pinoLogger,
-          })
-        : createMockChapaGateway({ logger: pinoLogger });
+    const chapaGateway = config.paymentsLive
+      ? createChapaHttpGateway({
+          secretKey: config.chapaSecretKey ?? '',
+          baseUrl: config.chapaBaseUrl,
+          timeoutMs: config.chapaTimeoutMs,
+          logger: pinoLogger,
+        })
+      : createNotLiveChapaGateway();
 
     const paymentRepository = createPrismaPaymentRepository(prisma);
     const paymentService = createPaymentService({
       repository: paymentRepository,
       chapaGateway,
       allowedReturnOrigins: [],
+      paymentsLive: config.paymentsLive,
       logger: pinoLogger,
     });
     const reconciliationRepository = createPrismaReconciliationRepository(prisma);

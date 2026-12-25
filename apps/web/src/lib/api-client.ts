@@ -779,11 +779,22 @@ export class ClientRequestError extends Error {
  * Translate HTTP statuses and internal API error codes into plain, everyday English.
  * Never exposes raw HTTP status numbers or internal jargon (`ENTITLEMENT_REQUIRED`, etc.).
  */
+export const PAYMENT_NOT_LIVE_TITLE = 'Full Exam Access Opening Soon';
+export const PAYMENT_NOT_LIVE_MESSAGE =
+  "Enjoy your department's Free Exit Mock Exam and Blueprints now! Telebirr, CBE Birr, and bank payments via Chapa are in final verification and will open very soon.";
+
+export function isPaymentNotLiveError(err: unknown): err is ClientRequestError {
+  return err instanceof ClientRequestError && err.code === 'PAYMENT_NOT_LIVE_YET';
+}
+
 export function toPlainEnglishErrorMessage(
   status: number | undefined,
   code?: string,
   context: ErrorContext = 'general',
 ): string {
+  if (code === 'PAYMENT_NOT_LIVE_YET') {
+    return `${PAYMENT_NOT_LIVE_TITLE}: ${PAYMENT_NOT_LIVE_MESSAGE}`;
+  }
   if (code === 'ENTITLEMENT_REQUIRED') {
     return 'This exam or practice needs paid access. If you still have a free try, use it. Otherwise, pay once to unlock all exams, Practice Mode, and offline study.';
   }

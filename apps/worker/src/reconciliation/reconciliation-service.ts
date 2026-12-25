@@ -101,6 +101,9 @@ export function createPaymentReconciliationService(
         case 'verification_deferred':
           summary.deferred += 1;
           break;
+        case 'not_live':
+          summary.deferred += 1;
+          break;
         case 'not_found':
           break;
       }
@@ -154,6 +157,10 @@ export function createPaymentReconciliationService(
         case 'already_processed':
           orderTerminal = true;
           shouldExpire = false;
+          break;
+        case 'not_live':
+          shouldExpire = false;
+          summary.deferred += 1;
           break;
         case 'pending':
         case 'not_found':

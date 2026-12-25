@@ -3,6 +3,7 @@ export {
   DEFAULT_CHAPA_GATEWAY_TIMEOUT_MS,
   createChapaHttpGateway,
   createMockChapaGateway,
+  createNotLiveChapaGateway,
   type ChapaGateway,
   type ChapaHttpGatewayOptions,
   type ChapaInitializeInput,
@@ -10,6 +11,12 @@ export {
   type ChapaVerifyResult,
   type MockChapaGatewayOptions,
 } from './chapa-gateway.ts';
+export {
+  isPaymentsLaunchingSoon,
+  isPaymentsLive,
+  isPlaceholderChapaSecretKey,
+  PAYMENT_NOT_LIVE_YET_MESSAGE,
+} from './payments-liveness.ts';
 export {
   buildTxRef,
   createPrismaPaymentRepository,
