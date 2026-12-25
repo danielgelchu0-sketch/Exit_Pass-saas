@@ -45,7 +45,7 @@ export interface OtpRequestResponse {
   readonly challengeId: string;
   readonly expiresAt: string;
   readonly resendAfterSec: number;
-  readonly channel?: 'SMS' | 'EMAIL' | undefined;
+  readonly channel?: 'EMAIL' | undefined;
   readonly destinationHint?: string | undefined;
 }
 
@@ -67,6 +67,7 @@ export interface MockExamItem {
   readonly title: string;
   readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
+  readonly isFreeExit?: boolean | undefined;
   readonly durationMinutes: number;
   readonly questionCount: number;
 }
@@ -247,6 +248,21 @@ export interface ExamSittingItem {
   readonly passValidUntil: string;
   readonly passMarkPercent: number;
   readonly isActive: boolean;
+}
+
+export interface BlueprintModuleItem {
+  readonly id: string;
+  readonly blueprintId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly weightPercent: number;
+  readonly sortOrder: number;
+  readonly questionCount: number;
+}
+
+export interface ListBlueprintModulesResponse {
+  readonly modules: readonly BlueprintModuleItem[];
 }
 
 export interface ListProductsResponse {
@@ -785,7 +801,7 @@ export function toPlainEnglishErrorMessage(
   }
   if (code === 'UNAUTHORIZED' || status === 401) {
     if (context === 'password-login') {
-      return 'Wrong phone number or password.';
+      return 'Wrong email or password.';
     }
     if (context === 'otp-verify') {
       return 'That code did not match or has expired. Check the 6 digits or request a new code.';
@@ -809,13 +825,13 @@ export function toPlainEnglishErrorMessage(
   }
   if (code === 'VALIDATION_ERROR' || status === 400) {
     if (context === 'otp-request') {
-      return 'Enter a valid Ethiopian mobile number (like 0911234567) and accept the terms to continue.';
+      return 'Enter a valid email address and accept the terms to continue.';
     }
     if (context === 'otp-verify') {
       return 'Enter the 6-digit code you received and a password with at least 8 characters.';
     }
     if (context === 'password-login') {
-      return 'Enter your Ethiopian mobile number and password.';
+      return 'Enter your email address and password.';
     }
     if (context === 'profile') {
       return 'Please check your name, department, and university selections and try again.';
@@ -853,10 +869,9 @@ export interface ApiClientDeps {
 
 export interface ExitPassApiClient {
   requestOtp(input: {
-    readonly phone: string;
+    readonly email: string;
     readonly consentAccepted: boolean;
-    readonly email?: string | undefined;
-    readonly purpose?: 'signup' | 'signup_phone' | 'recover' | 'delete' | undefined;
+    readonly purpose?: 'signup' | 'recover' | 'delete' | undefined;
   }): Promise<OtpRequestResponse>;
   verifySignupEmailOtp(input: {
     readonly challengeId: string;
@@ -871,7 +886,7 @@ export interface ExitPassApiClient {
     readonly transferDevice?: boolean | undefined;
   }): Promise<AuthSession>;
   loginWithPassword(input: {
-    readonly phone: string;
+    readonly email: string;
     readonly password: string;
     readonly deviceFingerprint: string;
     readonly platformLabel: string;
@@ -888,7 +903,7 @@ export interface ExitPassApiClient {
   exportMyData(accessToken: string): Promise<Record<string, unknown>>;
   requestAccountErasure(
     accessToken: string,
-    confirmationPhone: string,
+    confirmation: string | { readonly confirmationEmail?: string | undefined },
   ): Promise<{ readonly ticketId: string; readonly status: string; readonly erasedAt: string }>;
   listMocks(accessToken: string, disciplineId?: string): Promise<ListMocksResponse>;
   startAttempt(accessToken: string, payload: StartAttemptPayload): Promise<StartAttemptResponse>;
@@ -905,6 +920,10 @@ export interface ExitPassApiClient {
   submitAttempt(accessToken: string, attemptId: string): Promise<SubmitAttemptResponse>;
   getAttemptResult(accessToken: string, attemptId: string): Promise<GetAttemptResultResponse>;
   listProducts(disciplineId?: string): Promise<ListProductsResponse>;
+  listBlueprintModules(
+    accessToken: string,
+    disciplineId: string,
+  ): Promise<ListBlueprintModulesResponse>;
   createOrder(
     accessToken: string,
     payload: {
@@ -1161,31 +1180,31 @@ function mapDetailedAuthReasonMessage(reason: string | undefined): string | null
     return 'There are no practice exams for your department yet. Full Access will be available when exams are added.';
   }
   if (reason === 'DEVICE_LIMIT_REACHED') {
-    return 'This account is already registered on another phone. Only 1 phone is allowed per account. Tick "Switch my account to this phone" below if you changed phones (allowed once every 30 days).';
+    return 'This account is already registered on another device. Only 1 device is allowed per account. Tick "Switch my account to this device" below if you changed devices (allowed once every 30 days).';
   }
   if (reason === 'DEVICE_SWITCH_COOLDOWN') {
-    return 'You already switched phones recently. For security, an account can only move to a new phone once every 30 days.';
+    return 'You already switched devices recently. For security, an account can only move to a new device once every 30 days.';
   }
   if (reason === 'DEVICE_NOT_BOUND') {
-    return 'This account is registered to another phone. Only 1 phone can stay signed in. Open "Forgot password or switched phone" to get a 6-digit code.';
+    return 'This account is registered to another device. Only 1 device can stay signed in. Open "Switched device?" to get a 6-digit email code.';
   }
   if (reason === 'PASSWORD_NOT_SET') {
-    return 'No password is set on this account yet. Open "Forgot password or switched phone" to create one with a 6-digit code.';
+    return 'No password is set on this account yet. Open "Forgot password?" to create one with a 6-digit email code.';
   }
   if (reason === 'ACCOUNT_ALREADY_EXISTS') {
-    return 'This phone number already has an account. Sign in with your password, or tap "Forgot password or switched phone".';
+    return 'This email address already has an account. Sign in with your password, or tap "Forgot password?".';
   }
   if (reason === 'EMAIL_ALREADY_REGISTERED') {
     return 'This email address is already linked to another Exit_Pass account. Use a different email address.';
   }
   if (reason === 'SIGNUP_EMAIL_NOT_VERIFIED') {
-    return 'Your email check expired. Verify your email again, then request a new phone code.';
+    return 'Your email verification expired. Request a new code and verify your email again.';
   }
   if (reason === 'ACCOUNT_NOT_FOUND') {
-    return 'No account was found for this phone number. Tap "Create Account" to sign up.';
+    return 'No account was found for this email address. Tap "Create Account" to sign up.';
   }
   if (reason === 'RECOVERY_EMAIL_MISSING') {
-    return 'No recovery email is saved on this account yet. Sign in on your original phone to add an email, or message @Exit_pass on Telegram for help.';
+    return 'This email address is not verified yet. Message @Exit_pass on Telegram for help recovering your account.';
   }
   if (reason === 'DISCIPLINE_LOCKED') {
     return 'You have already used your department change. Message @Exit_pass on Telegram if you transferred departments.';
@@ -1405,8 +1424,12 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
 
     async requestAccountErasure(
       accessToken: string,
-      confirmationPhone: string,
+      confirmation: string | { readonly confirmationEmail?: string | undefined },
     ): Promise<{ readonly ticketId: string; readonly status: string; readonly erasedAt: string }> {
+      const body =
+        typeof confirmation === 'string'
+          ? { confirmationEmail: confirmation.trim().toLowerCase() }
+          : confirmation;
       return requestJson<{
         readonly ticketId: string;
         readonly status: string;
@@ -1419,7 +1442,7 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${accessToken}`,
           },
-          body: JSON.stringify({ confirmationPhone }),
+          body: JSON.stringify(body),
         },
         'profile',
       );
@@ -1541,6 +1564,23 @@ export function createApiClient(deps: ApiClientDeps = {}): ExitPassApiClient {
         `/v1/catalog/products${qs}`,
         { method: 'GET' },
         'checkout',
+      );
+    },
+
+    async listBlueprintModules(
+      accessToken: string,
+      disciplineId: string,
+    ): Promise<ListBlueprintModulesResponse> {
+      const qs = `?disciplineId=${encodeURIComponent(disciplineId.trim())}`;
+      return requestJson<ListBlueprintModulesResponse>(
+        `/v1/catalog/blueprint-modules${qs}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+        'catalog',
       );
     },
 

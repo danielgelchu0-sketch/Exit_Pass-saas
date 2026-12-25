@@ -1177,57 +1177,6 @@
       }
     }
   ],
-  "institutions": [
-    {
-      "name": "Haramaya University",
-      "shortCode": "HRU",
-      "type": "PUBLIC",
-      "region": "Oromia",
-      "isActive": true
-    },
-    {
-      "name": "Addis Ababa University",
-      "shortCode": "AAU",
-      "type": "PUBLIC",
-      "region": "Addis Ababa",
-      "isActive": true
-    },
-    {
-      "name": "Jimma University",
-      "shortCode": "JU",
-      "type": "PUBLIC",
-      "region": "Oromia",
-      "isActive": true
-    },
-    {
-      "name": "Hawassa University",
-      "shortCode": "HU",
-      "type": "PUBLIC",
-      "region": "Sidama",
-      "isActive": true
-    },
-    {
-      "name": "Bahir Dar University",
-      "shortCode": "BDU",
-      "type": "PUBLIC",
-      "region": "Amhara",
-      "isActive": true
-    },
-    {
-      "name": "St. Mary's University",
-      "shortCode": "SMU",
-      "type": "PRIVATE",
-      "region": "Addis Ababa",
-      "isActive": true
-    },
-    {
-      "name": "Admas University",
-      "shortCode": "ADMAS",
-      "type": "PRIVATE",
-      "region": "Addis Ababa",
-      "isActive": true
-    }
-  ],
   "examSittings": [
     {
       "code": "EAES_2027_JUNE",
@@ -1552,7 +1501,7 @@
     {
       "disciplineCode": "CS_SE",
       "blueprintVersion": 1,
-      "title": "Computer Science Mock 1: Core Systems & Algorithms",
+      "title": "Computer Science Exit Exam 1: Core Systems & Algorithms",
       "isFreeEligible": true,
       "durationMinutes": 30,
       "reviewStatus": "PUBLISHED",
@@ -2218,7 +2167,7 @@
       "disciplineCode": "CS_SE",
       "blueprintVersion": 1,
       "title": "Computer Science Mock 2: Architecture, Security & AI",
-      "isFreeEligible": true,
+      "isFreeEligible": false,
       "durationMinutes": 30,
       "reviewStatus": "PUBLISHED",
       "questions": [
@@ -6426,7 +6375,7 @@
     {
       "disciplineCode": "ACCT_FIN",
       "blueprintVersion": 1,
-      "title": "Accounting & Finance Model Exam 1",
+      "title": "Accounting & Finance Exit Exam 1",
       "isFreeEligible": true,
       "durationMinutes": 120,
       "reviewStatus": "PUBLISHED",
@@ -9604,7 +9553,7 @@
     {
       "disciplineCode": "CHEM_ENG",
       "blueprintVersion": 1,
-      "title": "Chemical Engineering Model Exam 1",
+      "title": "Chemical Engineering Exit Exam 1",
       "isFreeEligible": true,
       "durationMinutes": 120,
       "reviewStatus": "PUBLISHED",
@@ -13095,7 +13044,7 @@
       "disciplineCode": "CIVIL_ENG",
       "blueprintVersion": 1,
       "title": "Civil Engineering Model Exam 1",
-      "isFreeEligible": true,
+      "isFreeEligible": false,
       "durationMinutes": 120,
       "reviewStatus": "PUBLISHED",
       "questions": [

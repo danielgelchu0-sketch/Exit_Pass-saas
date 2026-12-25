@@ -1,7 +1,6 @@
 import type { PrismaClient, UserRole, UserStatus } from '@prisma/client';
 import { AppError } from '@exit-pass/shared';
 import { isSingleOperatorAdminRole } from './auth-guard.ts';
-import { SIGNUP_EMAIL_PROOF_TTL_MS } from './otp-repository.ts';
 
 export const DEFAULT_DEVICE_SWITCH_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -23,7 +22,6 @@ export interface AuthenticatedUserView {
 
 export interface CompleteOtpVerificationInput {
   readonly challengeId: string;
-  readonly e164Phone: string;
   readonly maxAttempts: number;
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
@@ -35,7 +33,6 @@ export interface CompleteOtpVerificationInput {
   readonly passwordHash?: string | undefined;
   readonly signupEmail?: string | null | undefined;
   readonly emailVerifiedAt?: Date | null | undefined;
-  readonly requireVerifiedSignupEmail?: boolean | undefined;
   readonly transferDevice?: boolean | undefined;
   readonly deviceSwitchCooldownMs?: number | undefined;
 }
@@ -51,13 +48,29 @@ export interface PasswordLoginIdentity {
 
 export interface CreateBoundDeviceSessionInput {
   readonly userId: string;
-  readonly e164Phone: string;
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
   readonly tokenFamilyId: string;
   readonly refreshTokenHash: string;
   readonly refreshExpiresAt: Date;
   readonly now: Date;
+}
+
+export interface AuthUserRecord {
+  readonly id: string;
+  readonly role: UserRole;
+  readonly status: UserStatus;
+  readonly displayName: string | null;
+  readonly email: string | null;
+  readonly emailVerifiedAt: Date | null;
+  readonly contactPhone: string | null;
+  readonly disciplineId: string | null;
+  readonly institutionId: string | null;
+  readonly freeMocksUsed: number;
+  readonly dataSaverPref: boolean;
+  readonly disciplineSelectedAt: Date | null;
+  readonly disciplineSwitchesUsed: number;
+  readonly lastDeviceSwitchAt: Date | null;
 }
 
 export interface CompleteOtpVerificationResult {
@@ -142,7 +155,7 @@ export interface AuthSessionRepository {
 }
 
 export interface PasswordLoginRepository {
-  findPasswordLoginIdentity(e164Phone: string): Promise<PasswordLoginIdentity | null>;
+  findPasswordLoginIdentityByEmail?(email: string): Promise<PasswordLoginIdentity | null>;
   createSessionForBoundDevice(
     input: CreateBoundDeviceSessionInput,
   ): Promise<CompleteOtpVerificationResult>;
@@ -159,7 +172,7 @@ export interface RefreshSessionRepository {
 
 /** Prisma-backed transactional repository for OTP verification, password login, device binding, and refresh session lifecycle. */
 export function createPrismaAuthSessionRepository(
-  prisma: Pick<PrismaClient, '$transaction' | 'phoneIdentity' | 'device'>,
+  prisma: Pick<PrismaClient, '$transaction' | 'device' | 'user'>,
 ): AuthSessionRepository &
   RefreshSessionRepository &
   PasswordLoginRepository &
@@ -185,95 +198,70 @@ export function createPrismaAuthSessionRepository(
           throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
         }
 
-        if (input.requireVerifiedSignupEmail === true) {
-          if (input.signupEmail === undefined || input.signupEmail === null) {
-            throw new AppError('UNAUTHORIZED', 'A verified email address is required to sign up');
-          }
-          const emailProofs = await tx.otpChallenge.findMany({
-            where: {
-              e164Phone: input.e164Phone,
-              channel: 'EMAIL',
-              targetEmail: input.signupEmail,
-              purpose: 'signup',
-              consumedAt: { not: null },
-              createdAt: {
-                gte: new Date(input.now.getTime() - SIGNUP_EMAIL_PROOF_TTL_MS),
-              },
-            },
-            orderBy: { createdAt: 'desc' },
-          });
-          if (!emailProofs.some((proof) => proof.attemptCount < proof.maxAttempts)) {
-            throw new AppError(
-              'UNAUTHORIZED',
-              'Verify your email address again before creating your account',
-              { reason: 'SIGNUP_EMAIL_NOT_VERIFIED' },
-            );
-          }
-        }
+        const userSelect = {
+          id: true,
+          role: true,
+          status: true,
+          displayName: true,
+          email: true,
+          emailVerifiedAt: true,
+          contactPhone: true,
+          disciplineId: true,
+          institutionId: true,
+          freeMocksUsed: true,
+          dataSaverPref: true,
+          disciplineSelectedAt: true,
+          disciplineSwitchesUsed: true,
+          lastDeviceSwitchAt: true,
+          consentAt: true,
+        } as const;
 
-        const existingIdentity = await tx.phoneIdentity.findUnique({
-          where: { e164Phone: input.e164Phone },
-          include: { user: true },
-        });
+        const existingUserByEmail =
+          input.signupEmail !== undefined && input.signupEmail !== null
+            ? await tx.user.findUnique({
+                where: { email: input.signupEmail },
+                select: userSelect,
+              })
+            : null;
 
-        let userRecord: {
-          id: string;
-          role: UserRole;
-          status: UserStatus;
-          displayName: string | null;
-          email: string | null;
-          emailVerifiedAt: Date | null;
-          disciplineId: string | null;
-          institutionId: string | null;
-          freeMocksUsed: number;
-          dataSaverPref: boolean;
-          disciplineSelectedAt: Date | null;
-          disciplineSwitchesUsed: number;
-          lastDeviceSwitchAt: Date | null;
-        };
+        let userRecord: AuthUserRecord;
+        let resolvedPhone = '';
 
-        if (existingIdentity !== null) {
-          if (existingIdentity.user.status !== 'ACTIVE') {
+        if (existingUserByEmail !== null) {
+          if (existingUserByEmail.status !== 'ACTIVE') {
             throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
           }
 
-          if (existingIdentity.verifiedAt === null || input.passwordHash !== undefined) {
-            await tx.phoneIdentity.update({
-              where: { id: existingIdentity.id },
+          const shouldMarkVerified =
+            input.emailVerifiedAt !== undefined &&
+            input.emailVerifiedAt !== null &&
+            existingUserByEmail.emailVerifiedAt === null;
+
+          const needsUpdate =
+            existingUserByEmail.consentAt === null ||
+            shouldMarkVerified ||
+            input.passwordHash !== undefined;
+
+          if (needsUpdate) {
+            const updatedUser = await tx.user.update({
+              where: { id: existingUserByEmail.id },
+              select: userSelect,
               data: {
-                ...(existingIdentity.verifiedAt === null ? { verifiedAt: input.now } : {}),
+                ...(existingUserByEmail.consentAt === null ? { consentAt: input.now } : {}),
+                ...(shouldMarkVerified && input.emailVerifiedAt !== undefined
+                  ? { emailVerifiedAt: input.emailVerifiedAt }
+                  : {}),
                 ...(input.passwordHash !== undefined ? { passwordHash: input.passwordHash } : {}),
               },
             });
+            userRecord = updatedUser;
+            resolvedPhone = updatedUser.contactPhone ?? '';
+          } else {
+            userRecord = existingUserByEmail;
+            resolvedPhone = existingUserByEmail.contactPhone ?? '';
           }
-
-          const shouldMarkExistingEmailVerified =
-            input.emailVerifiedAt !== undefined &&
-            input.emailVerifiedAt !== null &&
-            input.signupEmail !== undefined &&
-            input.signupEmail !== null &&
-            existingIdentity.user.email === input.signupEmail &&
-            existingIdentity.user.emailVerifiedAt === null;
-
-          if (existingIdentity.user.consentAt === null || shouldMarkExistingEmailVerified) {
-            await tx.user.update({
-              where: { id: existingIdentity.user.id },
-              data: {
-                ...(existingIdentity.user.consentAt === null ? { consentAt: input.now } : {}),
-                ...(shouldMarkExistingEmailVerified && input.emailVerifiedAt !== undefined
-                  ? { emailVerifiedAt: input.emailVerifiedAt }
-                  : {}),
-              },
-            });
-          }
-
-          userRecord = {
-            ...existingIdentity.user,
-            ...(shouldMarkExistingEmailVerified && input.emailVerifiedAt !== undefined
-              ? { emailVerifiedAt: input.emailVerifiedAt }
-              : {}),
-          };
         } else {
+          // Email-first account creation. contact_phone remains an optional support field only.
           userRecord = await tx.user.create({
             data: {
               role: 'LEARNER',
@@ -281,15 +269,10 @@ export function createPrismaAuthSessionRepository(
               consentAt: input.now,
               email: input.signupEmail ?? null,
               emailVerifiedAt: input.emailVerifiedAt ?? null,
-              phoneIdentity: {
-                create: {
-                  e164Phone: input.e164Phone,
-                  passwordHash: input.passwordHash ?? null,
-                  verifiedAt: input.now,
-                },
-              },
+              passwordHash: input.passwordHash ?? null,
             },
           });
+          resolvedPhone = userRecord.contactPhone ?? '';
         }
 
         const existingDevice = await tx.device.findUnique({
@@ -431,7 +414,7 @@ export function createPrismaAuthSessionRepository(
             institutionId: userRecord.institutionId,
             freeMocksUsed: userRecord.freeMocksUsed,
             dataSaverPref: userRecord.dataSaverPref,
-            phone: input.e164Phone,
+            phone: resolvedPhone,
             email: userRecord.email,
             emailVerified: userRecord.emailVerifiedAt !== null,
           },
@@ -591,46 +574,42 @@ export function createPrismaAuthSessionRepository(
       });
     },
 
-    async findPasswordLoginIdentity(e164Phone: string): Promise<PasswordLoginIdentity | null> {
-      const identity = await prisma.phoneIdentity.findUnique({
-        where: { e164Phone },
+    async findPasswordLoginIdentityByEmail(email: string): Promise<PasswordLoginIdentity | null> {
+      const user = await prisma.user.findUnique({
+        where: { email },
         include: {
-          user: {
-            include: {
-              devices: {
-                where: { revokedAt: null },
-                select: {
-                  id: true,
-                  deviceFingerprint: true,
-                },
-              },
+          devices: {
+            where: { revokedAt: null },
+            select: {
+              id: true,
+              deviceFingerprint: true,
             },
           },
         },
       });
 
-      if (identity === null) {
+      if (user === null) {
         return null;
       }
 
       return {
         user: {
-          id: identity.user.id,
-          role: identity.user.role,
-          status: identity.user.status,
-          displayName: identity.user.displayName,
-          disciplineId: identity.user.disciplineId,
-          disciplineSelectedAt: identity.user.disciplineSelectedAt?.toISOString() ?? null,
-          disciplineSwitchesUsed: identity.user.disciplineSwitchesUsed,
-          institutionId: identity.user.institutionId,
-          freeMocksUsed: identity.user.freeMocksUsed,
-          dataSaverPref: identity.user.dataSaverPref,
-          phone: identity.e164Phone,
-          email: identity.user.email,
-          emailVerified: identity.user.emailVerifiedAt !== null,
+          id: user.id,
+          role: user.role,
+          status: user.status,
+          displayName: user.displayName,
+          disciplineId: user.disciplineId,
+          disciplineSelectedAt: user.disciplineSelectedAt?.toISOString() ?? null,
+          disciplineSwitchesUsed: user.disciplineSwitchesUsed,
+          institutionId: user.institutionId,
+          freeMocksUsed: user.freeMocksUsed,
+          dataSaverPref: user.dataSaverPref,
+          phone: user.contactPhone ?? '',
+          email: user.email,
+          emailVerified: user.emailVerifiedAt !== null,
         },
-        passwordHash: identity.passwordHash,
-        activeDevices: identity.user.devices,
+        passwordHash: user.passwordHash,
+        activeDevices: user.devices,
       };
     },
 
@@ -690,7 +669,7 @@ export function createPrismaAuthSessionRepository(
         } else {
           throw new AppError(
             'FORBIDDEN',
-            'This account is registered to another phone. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
+            'This account is registered to another device. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
             { reason: 'DEVICE_NOT_BOUND' },
           );
         }
@@ -717,7 +696,7 @@ export function createPrismaAuthSessionRepository(
             institutionId: user.institutionId,
             freeMocksUsed: user.freeMocksUsed,
             dataSaverPref: user.dataSaverPref,
-            phone: input.e164Phone,
+            phone: user.contactPhone ?? '',
             email: user.email,
             emailVerified: user.emailVerifiedAt !== null,
           },

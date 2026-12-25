@@ -29,6 +29,7 @@ export type ReservePaymentResult =
       readonly productName: string;
       readonly customerFirstName: string;
       readonly customerLastName: string;
+      readonly email?: string | undefined;
       readonly phoneNumber?: string | undefined;
     };
 
@@ -186,11 +187,8 @@ async function reserveInTx(
           id: true,
           status: true,
           displayName: true,
-          phoneIdentity: {
-            select: {
-              e164Phone: true,
-            },
-          },
+          email: true,
+          contactPhone: true,
         },
       },
       product: {
@@ -274,6 +272,7 @@ async function reserveInTx(
   });
 
   const { firstName, lastName } = splitCustomerName(order.user.displayName);
+  const resolvedPhone = order.user.contactPhone;
 
   return {
     kind: 'created',
@@ -284,8 +283,11 @@ async function reserveInTx(
     productName: order.product.name,
     customerFirstName: firstName,
     customerLastName: lastName,
-    ...(order.user.phoneIdentity?.e164Phone !== undefined
-      ? { phoneNumber: order.user.phoneIdentity.e164Phone }
+    ...(order.user.email !== null && order.user.email !== undefined
+      ? { email: order.user.email }
+      : {}),
+    ...(resolvedPhone !== null && resolvedPhone !== undefined
+      ? { phoneNumber: resolvedPhone }
       : {}),
   };
 }

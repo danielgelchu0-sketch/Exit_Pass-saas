@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
-import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
+import { AppError } from '@exit-pass/shared';
 import { isSingleOperatorAdminRole } from './auth-guard.ts';
 import type { PasswordLoginRepository } from './auth-repository.ts';
-import { hashRequestIp } from './otp-service.ts';
+import { maskEmail } from './email-gateway.ts';
+import { hashRequestIp, normalizeEmailAddress } from './otp-service.ts';
 import type { VerifyOtpResult } from './otp-verify-service.ts';
 import { MAX_PASSWORD_LENGTH, verifyPassword } from './password-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from './rate-limiter.ts';
@@ -11,13 +12,13 @@ import type { TokenService } from './token-service.ts';
 
 export const DEFAULT_LOGIN_RATE_WINDOW_SEC = 900;
 export const DEFAULT_LOGIN_MAX_PER_IP_WINDOW = 20;
-export const DEFAULT_LOGIN_MAX_PER_PHONE_WINDOW = 5;
+export const DEFAULT_LOGIN_MAX_PER_SUBJECT_WINDOW = 5;
 
-// Static valid scrypt hash used when a phone number is unknown so response timing stays balanced.
+// Static valid scrypt hash used when an account is unknown so response timing stays balanced.
 const DUMMY_SCRYPT_HASH = 'scrypt$16384$8$1$000102030405060708090a0b0c0d0e0f$' + '00'.repeat(64);
 
 export interface PasswordLoginInput {
-  readonly phone: string;
+  readonly email?: string | undefined;
   readonly password: string;
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
@@ -34,13 +35,13 @@ export interface PasswordLoginServiceDeps {
   readonly tokenService: TokenService;
   readonly otpHashPepper: string;
   readonly ipRateLimiter?: VerifyRateLimiter | undefined;
-  readonly phoneRateLimiter?: VerifyRateLimiter | undefined;
+  readonly subjectRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
 }
 
 /**
- * Creates the password-based login service bound strictly to the user's single active device.
+ * Creates the email-first password login service bound strictly to the user's single active device.
  */
 export function createPasswordLoginService(deps: PasswordLoginServiceDeps): PasswordLoginService {
   if (deps.otpHashPepper.trim().length === 0) {
@@ -54,22 +55,35 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
       maxRequests: DEFAULT_LOGIN_MAX_PER_IP_WINDOW,
       windowSec: DEFAULT_LOGIN_RATE_WINDOW_SEC,
     });
-  const phoneRateLimiter =
-    deps.phoneRateLimiter ??
+  const subjectRateLimiter =
+    deps.subjectRateLimiter ??
     createSlidingWindowRateLimiter({
-      maxRequests: DEFAULT_LOGIN_MAX_PER_PHONE_WINDOW,
+      maxRequests: DEFAULT_LOGIN_MAX_PER_SUBJECT_WINDOW,
       windowSec: DEFAULT_LOGIN_RATE_WINDOW_SEC,
     });
 
   return {
     async loginWithPassword(input: PasswordLoginInput): Promise<VerifyOtpResult> {
-      const e164Phone = normalizeEthiopianPhone(input.phone);
-      if (e164Phone === null) {
-        throw new AppError(
-          'VALIDATION_ERROR',
-          'Enter a valid Ethiopian mobile number (like 0911234567 or 0711234567).',
-        );
+      const hasEmail = input.email !== undefined && input.email.trim().length > 0;
+
+      if (!hasEmail) {
+        throw new AppError('VALIDATION_ERROR', 'Enter your email address.');
       }
+
+      let normalizedEmail: string | undefined;
+      let rateLimitKey: string;
+      let invalidCredsMessage: string;
+
+      {
+        const parsedEmail = normalizeEmailAddress(input.email ?? '');
+        if (parsedEmail === null) {
+          throw new AppError('VALIDATION_ERROR', 'Enter a valid email address.');
+        }
+        normalizedEmail = parsedEmail;
+        rateLimitKey = `email:${parsedEmail}`;
+        invalidCredsMessage = 'Invalid email or password.';
+      }
+
       const deviceFingerprint = input.deviceFingerprint.trim();
       const platformLabel = input.platformLabel.trim();
 
@@ -99,25 +113,34 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
         });
       }
 
-      const phoneLimit = phoneRateLimiter.consume(e164Phone, now);
-      if (!phoneLimit.allowed) {
+      const subjectLimit = subjectRateLimiter.consume(rateLimitKey, now);
+      if (!subjectLimit.allowed) {
         deps.logger?.warn(
           {
-            event: 'password_login_phone_throttled',
-            phone: e164Phone,
-            retryAfterSec: phoneLimit.retryAfterSec,
+            event: 'password_login_subject_throttled',
+            retryAfterSec: subjectLimit.retryAfterSec,
           },
-          'password_login_phone_throttled',
+          'password_login_subject_throttled',
         );
-        throw new AppError('RATE_LIMITED', 'Too many sign-in attempts for this phone number.', {
-          retryAfterSec: phoneLimit.retryAfterSec,
-        });
+        throw new AppError(
+          'RATE_LIMITED',
+          hasEmail
+            ? 'Too many sign-in attempts for this email address.'
+            : '',
+          {
+            retryAfterSec: subjectLimit.retryAfterSec,
+          },
+        );
       }
 
-      const identity = await deps.repository.findPasswordLoginIdentity(e164Phone);
+      const identity =
+        normalizedEmail !== undefined && deps.repository.findPasswordLoginIdentityByEmail
+          ? await deps.repository.findPasswordLoginIdentityByEmail(normalizedEmail)
+          : null;
+
       if (identity === null) {
         await verifyPassword(input.password, DUMMY_SCRYPT_HASH);
-        throw new AppError('UNAUTHORIZED', 'Invalid phone number or password.');
+        throw new AppError('UNAUTHORIZED', invalidCredsMessage);
       }
 
       if (identity.user.status !== 'ACTIVE') {
@@ -127,7 +150,7 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
       if (identity.passwordHash === null) {
         throw new AppError(
           'UNAUTHORIZED',
-          'No password is set for this account yet. Tap Forgot Password / Switch Device to create one with an SMS code.',
+          'No password is set for this account yet. Tap Forgot Password / Switch Device to create one with an email code.',
           { reason: 'PASSWORD_NOT_SET' },
         );
       }
@@ -138,11 +161,11 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
           {
             event: 'password_login_failed',
             userId: identity.user.id,
-            phone: e164Phone,
+            ...(normalizedEmail !== undefined ? { emailMasked: maskEmail(normalizedEmail) } : {}),
           },
           'password_login_failed',
         );
-        throw new AppError('UNAUTHORIZED', 'Invalid phone number or password.');
+        throw new AppError('UNAUTHORIZED', invalidCredsMessage);
       }
 
       if (input.checkoutOnly === true) {
@@ -158,7 +181,7 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
           {
             event: 'password_checkout_login_succeeded',
             userId: identity.user.id,
-            phone: identity.user.phone,
+            ...(identity.user.email ? { emailMasked: maskEmail(identity.user.email) } : {}),
           },
           'password_checkout_login_succeeded',
         );
@@ -179,13 +202,12 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
           {
             event: 'password_login_unregistered_device',
             userId: identity.user.id,
-            phone: e164Phone,
           },
           'password_login_unregistered_device',
         );
         throw new AppError(
           'FORBIDDEN',
-          'This account is registered to another phone. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
+          'This account is registered to another device. Only 1 device is allowed per account. Use Forgot Password / Switch Device to move your account here.',
           { reason: 'DEVICE_NOT_BOUND' },
         );
       }
@@ -199,7 +221,6 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
 
       const sessionResult = await deps.repository.createSessionForBoundDevice({
         userId: identity.user.id,
-        e164Phone,
         deviceFingerprint,
         platformLabel,
         tokenFamilyId,
@@ -221,7 +242,6 @@ export function createPasswordLoginService(deps: PasswordLoginServiceDeps): Pass
           userId: sessionResult.user.id,
           deviceId: sessionResult.deviceId,
           sessionId: sessionResult.sessionId,
-          phone: sessionResult.user.phone,
         },
         'password_login_succeeded',
       );

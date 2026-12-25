@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient, UserRole } from '@prisma/client';
 import { buildApp } from '../app.ts';
 import { createSlidingWindowRateLimiter } from '../auth/rate-limiter.ts';
+import { createTokenService } from '../auth/token-service.ts';
 import { loadApiConfig } from '../config.ts';
 import {
   createPrismaCatalogRepository,
+  type BlueprintModuleCatalogItem,
   type CatalogRepository,
   type DisciplineCatalogItem,
   type ExamSittingCatalogItem,
@@ -56,12 +58,35 @@ function createTestCatalogRepos(): CatalogRepository {
       isActive: true,
     },
     {
-      id: '55555555-5555-4555-8555-555555555555',
+      id: '55555555-5555-5555-8555-555555555555',
       name: 'Archived College',
       shortCode: 'ARC',
       type: 'PRIVATE',
       region: 'Oromia',
       isActive: false,
+    },
+  ];
+
+  const blueprintModules: BlueprintModuleCatalogItem[] = [
+    {
+      id: '10101010-1010-4101-8101-101010101010',
+      blueprintId: 'bp-1',
+      code: 'CS_01',
+      title: 'Algorithms',
+      amharicTitle: null,
+      weightPercent: 30,
+      sortOrder: 1,
+      questionCount: 45,
+    },
+    {
+      id: '10101010-1010-4101-8101-101010101011',
+      blueprintId: 'bp-1',
+      code: 'CS_02',
+      title: 'Database Systems',
+      amharicTitle: 'የዲስናባስ መረጃ ስርዓት',
+      weightPercent: 25,
+      sortOrder: 2,
+      questionCount: 30,
     },
   ];
 
@@ -133,6 +158,13 @@ function createTestCatalogRepos(): CatalogRepository {
               ),
         sittings: [sitting],
       };
+    },
+    async listBlueprintModules(filter) {
+      const modules =
+        filter.disciplineId === '11111111-1111-4111-8111-111111111111'
+          ? blueprintModules
+          : [];
+      return { modules };
     },
   };
 }
@@ -368,7 +400,10 @@ test('createPrismaCatalogRepository.listProducts skips products without an activ
         ];
       },
     },
-  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting'>;
+    blueprint: {},
+    blueprintModule: {},
+    question: {},
+  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting' | 'blueprint' | 'blueprintModule' | 'question'>;
 
   const repo = createPrismaCatalogRepository(prismaStub);
   const result = await repo.listProducts({ now });
@@ -413,7 +448,10 @@ test('createPrismaCatalogRepository.listInstitutions sorts Haramaya University f
     },
     product: {},
     examSitting: {},
-  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting'>;
+    blueprint: {},
+    blueprintModule: {},
+    question: {},
+  } as unknown as Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting' | 'blueprint' | 'blueprintModule' | 'question'>;
 
   const repo = createPrismaCatalogRepository(prismaStub);
   const list = await repo.listInstitutions({});
@@ -421,4 +459,142 @@ test('createPrismaCatalogRepository.listInstitutions sorts Haramaya University f
   assert.equal(list[0]?.shortCode, 'HRU');
   assert.equal(list[1]?.name, 'Addis Ababa University');
   assert.equal(list[2]?.name, 'Hawassa University');
+});
+
+test('GET /v1/catalog/blueprint-modules returns modules with question counts for a valid discipline', async () => {
+  const config = createTestConfig();
+  const tokenService = createTokenService({ jwtSecret: 'test-jwt-secret-123456' });
+  const catalogService = createCatalogService({
+    repository: createTestCatalogRepos(),
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    catalogService,
+    tokenService,
+  });
+
+  try {
+    const validToken = await tokenService.signAccessToken({
+      userId: 'user-1',
+      role: 'LEARNER' as UserRole,
+      deviceId: 'device-1',
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/blueprint-modules?disciplineId=11111111-1111-4111-8111-111111111111',
+      headers: { authorization: `Bearer ${validToken}` },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json<{ modules: readonly BlueprintModuleCatalogItem[] }>();
+    assert.equal(body.modules.length, 2);
+    assert.equal(body.modules[0]?.code, 'CS_01');
+    assert.equal(body.modules[0]?.title, 'Algorithms');
+    assert.equal(body.modules[0]?.weightPercent, 30);
+    assert.equal(body.modules[0]?.questionCount, 45);
+    assert.equal(body.modules[1]?.code, 'CS_02');
+    assert.equal(body.modules[1]?.title, 'Database Systems');
+    assert.equal(body.modules[1]?.weightPercent, 25);
+    assert.equal(body.modules[1]?.questionCount, 30);
+    assert.equal(body.modules[1]?.amharicTitle, 'የዲስናባስ መረጃ ስርዓት');
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/catalog/blueprint-modules requires authentication', async () => {
+  const config = createTestConfig();
+  const tokenService = createTokenService({ jwtSecret: 'test-jwt-secret-123456' });
+  const catalogService = createCatalogService({
+    repository: createTestCatalogRepos(),
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    catalogService,
+    tokenService,
+  });
+
+  try {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/blueprint-modules?disciplineId=11111111-1111-4111-8111-111111111111',
+    });
+    assert.equal(res.statusCode, 401);
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/catalog/blueprint-modules rejects invalid disciplineId', async () => {
+  const config = createTestConfig();
+  const tokenService = createTokenService({ jwtSecret: 'test-jwt-secret-123456' });
+  const catalogService = createCatalogService({
+    repository: createTestCatalogRepos(),
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    catalogService,
+    tokenService,
+  });
+
+  try {
+    const validToken = await tokenService.signAccessToken({
+      userId: 'user-1',
+      role: 'LEARNER' as UserRole,
+      deviceId: 'device-1',
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/blueprint-modules?disciplineId=not-a-uuid',
+      headers: { authorization: `Bearer ${validToken}` },
+    });
+    assert.equal(res.statusCode, 400);
+  } finally {
+    await app.close();
+  }
+});
+
+test('GET /v1/catalog/blueprint-modules returns empty when discipline has no blueprint', async () => {
+  const config = createTestConfig();
+  const tokenService = createTokenService({ jwtSecret: 'test-jwt-secret-123456' });
+  const catalogService = createCatalogService({
+    repository: createTestCatalogRepos(),
+    otpHashPepper: config.otpHashPepper,
+  });
+
+  const app = await buildApp({
+    config,
+    checkDbHealth: async () => true,
+    catalogService,
+    tokenService,
+  });
+
+  try {
+    const validToken = await tokenService.signAccessToken({
+      userId: 'user-1',
+      role: 'LEARNER' as UserRole,
+      deviceId: 'device-1',
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/v1/catalog/blueprint-modules?disciplineId=22222222-2222-4222-8222-222222222222',
+      headers: { authorization: `Bearer ${validToken}` },
+    });
+    assert.equal(res.statusCode, 200);
+    const body = res.json<{ modules: readonly BlueprintModuleCatalogItem[] }>();
+    assert.equal(body.modules.length, 0);
+  } finally {
+    await app.close();
+  }
 });

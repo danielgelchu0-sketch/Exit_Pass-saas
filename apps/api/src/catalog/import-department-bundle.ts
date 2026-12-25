@@ -206,6 +206,19 @@ export async function importDepartmentBundle(
   let mockExamsSkippedExisting = 0;
   let questionsCreated = 0;
 
+  const EXIT_EXAM_PATTERN = /\bexit\s+(?:[a-z]+\s+)?exam(?:ination)?s?\b/i;
+  const freeExitExamIndexes = new Set<number>();
+  {
+    const exitExamIndexes = bundle.mockExams
+      .map((exam, index) => ({ exam, index }))
+      .filter((entry) => EXIT_EXAM_PATTERN.test(entry.exam.title));
+    if (exitExamIndexes.length > 0) {
+      const designated =
+        exitExamIndexes.find((entry) => entry.exam.isFreeEligible) ?? exitExamIndexes[0];
+      if (designated !== undefined) freeExitExamIndexes.add(designated.index);
+    }
+  }
+
   // Step 2: Insert each MockExam in its own idempotent transaction
   for (let examIdx = 0; examIdx < bundle.mockExams.length; examIdx += 1) {
     const exam = bundle.mockExams[examIdx];
@@ -217,7 +230,9 @@ export async function importDepartmentBundle(
     const blueprintId = setup.blueprintIdByVersion.get(exam.blueprintVersion);
     const modMap = setup.moduleIdByVersionAndCode.get(exam.blueprintVersion);
     if (blueprintId === undefined || modMap === undefined) {
-      throw new Error(`Missing blueprint state for ${bundle.disciplineCode}@${exam.blueprintVersion}`);
+      throw new Error(
+        `Missing blueprint state for ${bundle.disciplineCode}@${exam.blueprintVersion}`,
+      );
     }
 
     const result = await prisma.$transaction(
@@ -263,8 +278,7 @@ export async function importDepartmentBundle(
                   optionIndex: opt.optionIndex,
                   label: opt.label,
                   bodyMarkdown: opt.bodyMarkdown,
-                  bodyRenderedHtml:
-                    rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
+                  bodyRenderedHtml: rendered.optionRenderedHtmlByIndex.get(opt.optionIndex) ?? null,
                   isCorrect: opt.isCorrect,
                 })),
               },
@@ -290,7 +304,7 @@ export async function importDepartmentBundle(
             blueprintId,
             title: exam.title,
             examYear: exam.examYear,
-            isFreeEligible: exam.isFreeEligible,
+            isFreeEligible: freeExitExamIndexes.has(examIdx),
             durationMinutes: exam.durationMinutes,
             questionCount: createdQuestionIds.length,
             reviewStatus: exam.reviewStatus,

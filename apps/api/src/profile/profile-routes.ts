@@ -14,15 +14,15 @@ interface UpdateProfileBody {
 }
 
 interface ErasureRequestBody {
-  readonly confirmationPhone: string;
+  readonly confirmationEmail?: string | undefined;
 }
 
 const ERASURE_REQUEST_BODY_SCHEMA = {
   type: 'object',
-  required: ['confirmationPhone'],
+  minProperties: 1,
   additionalProperties: false,
   properties: {
-    confirmationPhone: { type: 'string', minLength: 1, maxLength: 32 },
+    confirmationEmail: { type: 'string', minLength: 1, maxLength: 254 },
   },
 } as const;
 
@@ -152,7 +152,9 @@ export function registerProfileRoutes(
       const claims = authenticateRequest(request, tokenService);
       const result = await profileService.requestAccountErasure({
         userId: claims.sub,
-        confirmationPhone: request.body.confirmationPhone,
+        ...(request.body.confirmationEmail !== undefined
+          ? { confirmationEmail: request.body.confirmationEmail }
+          : {}),
       });
       void reply.code(202);
       return result;

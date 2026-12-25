@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Loader2, Trash2 } from 'lucide-react';
-import { normalizeEthiopianPhone } from '@exit-pass/shared';
 import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
@@ -11,10 +10,11 @@ import {
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
 import { useIsDesktopLayout } from '../lib/viewport.ts';
 
-function validateEthPhoneField(raw: string): string | null {
-  if (raw.trim().length === 0) return 'Enter your Ethiopian mobile number.';
-  if (normalizeEthiopianPhone(raw) === null) {
-    return 'Enter a valid Ethiopian mobile number (09... or 07...).';
+function validateEmailField(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.length === 0) return 'Enter your email address.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+    return 'Enter a valid email address (for example, yourname@gmail.com).';
   }
   return null;
 }
@@ -35,17 +35,17 @@ export interface DeleteAccountPageProps {
 
 /**
  * Standalone public `/delete-account` & in-app Data Rights page (`FR-028`).
- * Works both when signed in and for uninstalled-app users via SMS OTP verification.
+ * Works both when signed in and for uninstalled-app users via email OTP verification.
  */
 export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Element {
-  const [phoneInput, setPhoneInput] = useState<string>(props.session?.user.phone ?? '');
-  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [emailInput, setEmailInput] = useState<string>(props.session?.user.email ?? '');
+  const [emailError, setEmailError] = useState<string | null>(null);
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState<string>('');
   const [otpError, setOtpError] = useState<string | null>(null);
   const [verifiedToken, setVerifiedToken] = useState<string | null>(null);
-  const [confirmPhone, setConfirmPhone] = useState<string>('');
-  const [confirmPhoneError, setConfirmPhoneError] = useState<string | null>(null);
+  const [confirmEmail, setConfirmEmail] = useState<string>(props.session?.user.email ?? '');
+  const [confirmEmailError, setConfirmEmailError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
@@ -61,7 +61,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
       return props.withTokenRefresh(fn);
     }
     if (verifiedToken === null) {
-      throw new ClientRequestError('Verify your phone number first.', {
+      throw new ClientRequestError('Verify your email address first.', {
         status: 401,
         code: 'UNAUTHORIZED',
       });
@@ -72,9 +72,9 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   const handleRequestOtp = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
-    const pErr = validateEthPhoneField(phoneInput);
-    if (pErr !== null) {
-      setPhoneError(pErr);
+    const eErr = validateEmailField(emailInput);
+    if (eErr !== null) {
+      setEmailError(eErr);
       return;
     }
     setBusy(true);
@@ -82,15 +82,13 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
     setInfoMessage(null);
     try {
       const challenge = await props.apiClient.requestOtp({
-        phone: normalizeEthiopianPhone(phoneInput) ?? phoneInput.trim(),
+        email: emailInput.trim().toLowerCase(),
         consentAccepted: true,
         purpose: 'delete',
       });
       setChallengeId(challenge.challengeId);
       setInfoMessage(
-        challenge.channel === 'EMAIL'
-          ? `We sent a 6-digit code to ${challenge.destinationHint ?? 'your saved email'}. Check your email inbox and Spam folder.`
-          : 'We sent a 6-digit verification code to your phone.',
+        `We sent a 6-digit code to ${challenge.destinationHint ?? 'your email'}. Check your email inbox and Spam folder.`,
       );
     } catch (err: unknown) {
       setErrorMessage(
@@ -122,8 +120,8 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
         transferDevice: true,
       });
       setVerifiedToken(verified.accessToken);
-      setConfirmPhone(verified.user.phone);
-      setInfoMessage('Phone verified. You can download your data or delete your account below.');
+      setConfirmEmail(verified.user.email ?? emailInput.trim().toLowerCase());
+      setInfoMessage('Email verified. You can download your data or delete your account below.');
     } catch (err: unknown) {
       setErrorMessage(
         err instanceof ClientRequestError
@@ -165,16 +163,18 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
   const handleDeleteAccount = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (busy) return;
-    const cErr = validateEthPhoneField(confirmPhone);
+    const cErr = validateEmailField(confirmEmail);
     if (cErr !== null) {
-      setConfirmPhoneError(cErr);
+      setConfirmEmailError(cErr);
       return;
     }
     setBusy(true);
     setErrorMessage(null);
     try {
       const result = await runWithToken((token) =>
-        props.apiClient.requestAccountErasure(token, confirmPhone.trim()),
+        props.apiClient.requestAccountErasure(token, {
+          confirmationEmail: confirmEmail.trim().toLowerCase(),
+        }),
       );
       setDeletedTicketId(result.ticketId);
       props.onAccountDeleted();
@@ -201,9 +201,9 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
           <div>
             <h1 className="text-[1.5rem] font-bold leading-[1.3] text-text">Account Deleted</h1>
             <p className="mt-2 text-[1rem] leading-[1.5] text-text">
-              Your phone number, name, and active sessions are deleted from Exit_Pass. We keep only
-              limited payment records without your name or phone number when Ethiopian tax rules
-              require it.
+              Your email, name, and active sessions are deleted from Exit_Pass. We
+              keep only limited payment records without your personal details when Ethiopian tax
+              rules require it.
             </p>
             <p className="mt-2 text-[0.875rem] text-muted">Request number: {deletedTicketId}</p>
           </div>
@@ -239,11 +239,11 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             strokeWidth={1.75}
             aria-hidden="true"
           />
-          <span>{props.session !== null ? 'Back to Home' : 'Back to Sign In'}</span>
+          <span>Back</span>
         </button>
       </div>
 
-      <section className="rounded-lg border border-warning bg-[var(--ep-color-warning-bg)] p-4 text-[0.875rem] text-text sm:p-5">
+      <section className="rounded-xl border border-warning bg-[var(--ep-color-warning-bg)] p-4 text-[0.875rem] text-text">
         <div className="flex items-start gap-2.5">
           <AlertTriangle
             className="mt-0.5 h-5 w-5 shrink-0 text-warning"
@@ -251,8 +251,8 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             aria-hidden="true"
           />
           <p className="leading-[1.5]">
-            Deleting your account removes your phone number, name, and active phones. We keep only
-            limited payment records without your name or phone number when Ethiopian tax rules
+            Deleting your account removes your email, name, and active sessions. We keep
+            only limited payment records without your personal details when Ethiopian tax rules
             require it.
           </p>
         </div>
@@ -279,7 +279,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
       {!hasAuthToken ? (
         <section className="ep-card space-y-4">
           <h2 className="text-[1.25rem] font-semibold text-text">
-            Step 1: Verify Your Phone Number
+            Step 1: Verify Your Email Address
           </h2>
           <p className="text-[0.875rem] text-muted">
             Fields marked <span className="font-semibold text-danger">*</span> are required.
@@ -288,44 +288,44 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             <form onSubmit={(e) => void handleRequestOtp(e)} className="space-y-4" noValidate>
               <div>
                 <label
-                  htmlFor="delete-phone"
+                  htmlFor="delete-email"
                   className="block text-[0.9375rem] font-semibold text-text"
                 >
-                  Ethiopian Mobile Number <span className="text-danger">*</span>
+                  Registered Email Address <span className="text-danger">*</span>
                 </label>
                 <input
-                  id="delete-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
+                  id="delete-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
                   required
-                  aria-invalid={phoneError !== null}
-                  aria-describedby={phoneError !== null ? 'delete-phone-error' : undefined}
-                  value={phoneInput}
+                  aria-invalid={emailError !== null}
+                  aria-describedby={emailError !== null ? 'delete-email-error' : undefined}
+                  value={emailInput}
                   onChange={(e) => {
-                    setPhoneInput(e.target.value);
-                    if (phoneError !== null) {
-                      setPhoneError(validateEthPhoneField(e.target.value));
+                    setEmailInput(e.target.value);
+                    if (emailError !== null) {
+                      setEmailError(validateEmailField(e.target.value));
                     }
                   }}
-                  onBlur={() => setPhoneError(validateEthPhoneField(phoneInput))}
-                  placeholder="0911234567 or 0711234567"
+                  onBlur={() => setEmailError(validateEmailField(emailInput))}
+                  placeholder="yourname@gmail.com"
                   disabled={busy}
-                  className={`ep-input mt-2 ${phoneError !== null ? 'ep-input-error' : ''}`}
+                  className={`ep-input mt-2 ${emailError !== null ? 'ep-input-error' : ''}`}
                 />
-                {phoneError !== null && (
+                {emailError !== null && (
                   <p
-                    id="delete-phone-error"
+                    id="delete-email-error"
                     className="mt-1.5 text-[0.875rem] font-medium text-danger"
                   >
-                    {phoneError}
+                    {emailError}
                   </p>
                 )}
               </div>
               <div className="space-y-2">
                 <button
                   type="submit"
-                  disabled={busy || validateEthPhoneField(phoneInput) !== null}
+                  disabled={busy || validateEmailField(emailInput) !== null}
                   className="ep-btn-primary w-full"
                 >
                   {busy && (
@@ -333,9 +333,9 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
                   )}
                   <span>{busy ? 'Sending code...' : 'Send Verification Code'}</span>
                 </button>
-                {!busy && validateEthPhoneField(phoneInput) !== null && (
+                {!busy && validateEmailField(emailInput) !== null && (
                   <p className="text-[0.875rem] text-muted">
-                    Enter your registered mobile number to continue.
+                    Enter your registered email address to continue.
                   </p>
                 )}
               </div>
@@ -387,7 +387,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
                   {busy && (
                     <Loader2 className="h-5 w-5 animate-spin" strokeWidth={2} aria-hidden="true" />
                   )}
-                  <span>{busy ? 'Verifying...' : 'Verify Phone'}</span>
+                  <span>{busy ? 'Verifying...' : 'Verify Email'}</span>
                 </button>
                 {!busy && validateOtpCodeField(otpCode) !== null && (
                   <p className="text-[0.875rem] text-muted">
@@ -432,38 +432,38 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
             >
               <div>
                 <label
-                  htmlFor="confirm-delete-phone"
+                  htmlFor="confirm-delete-email"
                   className="block text-[0.9375rem] font-semibold text-text"
                 >
-                  Re-enter your phone number to confirm deletion{' '}
+                  Re-enter your email address to confirm deletion{' '}
                   <span className="text-danger">*</span>
                 </label>
                 <input
-                  id="confirm-delete-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
+                  id="confirm-delete-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
                   required
-                  aria-invalid={confirmPhoneError !== null}
-                  aria-describedby={confirmPhoneError !== null ? 'confirm-delete-error' : undefined}
-                  value={confirmPhone}
+                  aria-invalid={confirmEmailError !== null}
+                  aria-describedby={confirmEmailError !== null ? 'confirm-delete-error' : undefined}
+                  value={confirmEmail}
                   onChange={(e) => {
-                    setConfirmPhone(e.target.value);
-                    if (confirmPhoneError !== null) {
-                      setConfirmPhoneError(validateEthPhoneField(e.target.value));
+                    setConfirmEmail(e.target.value);
+                    if (confirmEmailError !== null) {
+                      setConfirmEmailError(validateEmailField(e.target.value));
                     }
                   }}
-                  onBlur={() => setConfirmPhoneError(validateEthPhoneField(confirmPhone))}
-                  placeholder="0911234567 or 0711234567"
+                  onBlur={() => setConfirmEmailError(validateEmailField(confirmEmail))}
+                  placeholder="yourname@gmail.com"
                   disabled={busy}
-                  className={`ep-input mt-2 ${confirmPhoneError !== null ? 'ep-input-error' : ''}`}
+                  className={`ep-input mt-2 ${confirmEmailError !== null ? 'ep-input-error' : ''}`}
                 />
-                {confirmPhoneError !== null && (
+                {confirmEmailError !== null && (
                   <p
                     id="confirm-delete-error"
                     className="mt-1.5 text-[0.875rem] font-medium text-danger"
                   >
-                    {confirmPhoneError}
+                    {confirmEmailError}
                   </p>
                 )}
               </div>
@@ -471,7 +471,7 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
               <div className="space-y-2">
                 <button
                   type="submit"
-                  disabled={busy || validateEthPhoneField(confirmPhone) !== null}
+                  disabled={busy || validateEmailField(confirmEmail) !== null}
                   className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-danger px-4 font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {busy ? (
@@ -485,9 +485,9 @@ export function DeleteAccountPage(props: DeleteAccountPageProps): React.JSX.Elem
                   )}
                   <span>{busy ? 'Deleting account...' : 'Delete My Account Forever'}</span>
                 </button>
-                {!busy && validateEthPhoneField(confirmPhone) !== null && (
+                {!busy && validateEmailField(confirmEmail) !== null && (
                   <p className="text-[0.875rem] text-muted">
-                    Re-enter your mobile number to enable permanent deletion.
+                    Re-enter your email address to enable permanent deletion.
                   </p>
                 )}
               </div>

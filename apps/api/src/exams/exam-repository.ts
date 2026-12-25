@@ -10,6 +10,12 @@ export const MAX_TOPIC_PRACTICE_LIMIT = 100;
 export const RESPONSE_GRACE_WINDOW_MS = 30_000;
 export const DEFAULT_PASS_MARK_PERCENT = 50;
 
+const EXIT_EXAM_PATTERN = /\bexit\s+(?:[a-z]+\s+)?exam(?:ination)?s?\b/i;
+
+export function isExitExamTitle(title: string): boolean {
+  return EXIT_EXAM_PATTERN.test(title);
+}
+
 export interface MockExamCatalogItem {
   readonly id: string;
   readonly disciplineId: string;
@@ -17,6 +23,7 @@ export interface MockExamCatalogItem {
   readonly title: string;
   readonly examYear?: number | null | undefined;
   readonly isFreeEligible: boolean;
+  readonly isFreeExit?: boolean | undefined;
   readonly durationMinutes: number;
   readonly questionCount: number;
 }
@@ -222,6 +229,26 @@ type ExamTx = Pick<
   | 'attemptResponse'
   | 'masterySnapshot'
 >;
+
+/**
+ * The single free preview exam per department is the first published Exit Mock,
+ * unless an earlier published Exit Mock is explicitly free-eligible. Everything
+ * else (including additional free-eligible model exams) requires an active pass.
+ */
+async function resolveDesignatedFreeExitMock(
+  tx: ExamTx,
+  disciplineId: string,
+): Promise<string | null> {
+  const exitMocks = await tx.mockExam.findMany({
+    where: { disciplineId, reviewStatus: 'PUBLISHED' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, title: true, isFreeEligible: true },
+  });
+  const exits = exitMocks.filter((mock) => isExitExamTitle(mock.title));
+  if (exits.length === 0) return null;
+  const designated = exits.find((mock) => mock.isFreeEligible) ?? exits[0];
+  return designated?.id ?? null;
+}
 
 interface DeliveryQuestionRecord {
   readonly id: string;
@@ -619,6 +646,7 @@ export function createPrismaExamRepository(
         assertLearnerDisciplineMatch(user, discipline.id);
 
         const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
+        const designatedFreeExitId = await resolveDesignatedFreeExitMock(tx, discipline.id);
         const rawMocks = await tx.mockExam.findMany({
           where: {
             disciplineId: discipline.id,
@@ -642,13 +670,15 @@ export function createPrismaExamRepository(
             const rawExamYear =
               'examYear' in mock ? (mock as { examYear?: number | null }).examYear : null;
             const resolvedYear = rawExamYear ?? extractExamYearFromTitle(mock.title);
+            const isFreeExit = mock.id === designatedFreeExitId;
             return {
               id: mock.id,
               disciplineId: mock.disciplineId,
               blueprintId: mock.blueprintId,
               title: mock.title,
               examYear: resolvedYear,
-              isFreeEligible: mock.isFreeEligible,
+              isFreeEligible: isFreeExit,
+              isFreeExit,
               durationMinutes: mock.durationMinutes,
               questionCount: mock.questionCount,
             };
@@ -658,9 +688,7 @@ export function createPrismaExamRepository(
             if (yearDiff !== 0) {
               return yearDiff;
             }
-            if (a.isFreeEligible !== b.isFreeEligible) {
-              return a.isFreeEligible ? -1 : 1;
-            }
+            if (a.isFreeExit !== b.isFreeExit) return a.isFreeExit ? -1 : 1;
             return a.title.localeCompare(b.title);
           });
 
@@ -714,6 +742,17 @@ export function createPrismaExamRepository(
             throw new AppError('NOT_FOUND', 'Mock exam not found');
           }
           assertLearnerDisciplineMatch(user, mockExam.disciplineId);
+          const designatedFreeExitId = await resolveDesignatedFreeExitMock(
+            tx,
+            mockExam.disciplineId,
+          );
+          const isFreePreviewExam = !hasActivePass && mockExam.id === designatedFreeExitId;
+          if (!hasActivePass && !isFreePreviewExam) {
+            throw new AppError(
+              'ENTITLEMENT_REQUIRED',
+              'An active Season Pass is required for this mock exam',
+            );
+          }
 
           const activeAttempt = await tx.attempt.findFirst({
             where: {
@@ -737,32 +776,6 @@ export function createPrismaExamRepository(
               expiresAt: activeAttempt.expiresAt?.toISOString() ?? null,
               mode: activeAttempt.mode,
             };
-          }
-
-          if (!hasActivePass) {
-            if (!mockExam.isFreeEligible) {
-              throw new AppError(
-                'ENTITLEMENT_REQUIRED',
-                'An active Season Pass is required for this mock exam',
-              );
-            }
-
-            const consumed = await tx.user.updateMany({
-              where: {
-                id: user.id,
-                status: 'ACTIVE',
-                freeMocksUsed: { lt: FREE_LIFETIME_TIMED_MOCK_LIMIT },
-              },
-              data: {
-                freeMocksUsed: { increment: 1 },
-              },
-            });
-            if (consumed.count !== 1) {
-              throw new AppError(
-                'ENTITLEMENT_REQUIRED',
-                'Free timed mock limit reached; an active Season Pass is required',
-              );
-            }
           }
 
           const expiresAt = new Date(input.now.getTime() + mockExam.durationMinutes * 60_000);
@@ -811,6 +824,17 @@ export function createPrismaExamRepository(
             throw new AppError('NOT_FOUND', 'Mock exam not found');
           }
           assertLearnerDisciplineMatch(user, mockExam.disciplineId);
+          const designatedFreeExitId = await resolveDesignatedFreeExitMock(
+            tx,
+            mockExam.disciplineId,
+          );
+          const isFreePreviewExam = !hasActivePass && mockExam.id === designatedFreeExitId;
+          if (!hasActivePass && !isFreePreviewExam) {
+            throw new AppError(
+              'ENTITLEMENT_REQUIRED',
+              'An active Season Pass is required for this practice exam',
+            );
+          }
 
           const activeTutor = await tx.attempt.findFirst({
             where: {
@@ -840,32 +864,6 @@ export function createPrismaExamRepository(
               expiresAt: null,
               mode: activeTutor.mode,
             };
-          }
-
-          if (!hasActivePass) {
-            if (!mockExam.isFreeEligible) {
-              throw new AppError(
-                'ENTITLEMENT_REQUIRED',
-                'An active Season Pass is required for this practice exam',
-              );
-            }
-
-            const consumed = await tx.user.updateMany({
-              where: {
-                id: user.id,
-                status: 'ACTIVE',
-                freeTutorUsed: { lt: FREE_LIFETIME_WHOLE_PRACTICE_LIMIT },
-              },
-              data: {
-                freeTutorUsed: { increment: 1 },
-              },
-            });
-            if (consumed.count !== 1) {
-              throw new AppError(
-                'ENTITLEMENT_REQUIRED',
-                'Free full-practice exam used; an active Season Pass is required',
-              );
-            }
           }
 
           const created = await tx.attempt.create({
@@ -1011,6 +1009,20 @@ export function createPrismaExamRepository(
         }
 
         const hasActivePass = await hasActiveEntitlement(tx, user.id, input.now);
+        const designatedFreeExitId =
+          attempt.mockExamId !== null
+            ? await resolveDesignatedFreeExitMock(tx, attempt.disciplineId)
+            : null;
+        const isFreePreviewAttempt =
+          !hasActivePass &&
+          attempt.mockExamId !== null &&
+          attempt.mockExamId === designatedFreeExitId;
+        if (!hasActivePass && !isFreePreviewAttempt) {
+          throw new AppError(
+            'ENTITLEMENT_REQUIRED',
+            'An active Season Pass is required to access this exam.',
+          );
+        }
         const includeAnswers =
           attempt.mode === 'TUTOR' && (hasActivePass || attempt.isFreeQuotaCounted);
 

@@ -18,7 +18,6 @@ import type {
 import { createMockEmailGateway, type SendOtpEmailInput } from './email-gateway.ts';
 import { createOtpChallengeService } from './otp-service.ts';
 import { createOtpVerifyService } from './otp-verify-service.ts';
-import { createMockSmsGateway } from './sms-gateway.ts';
 import { createTokenService } from './token-service.ts';
 
 function createTestRepos(): {
@@ -30,17 +29,15 @@ function createTestRepos(): {
   const devices = new Map<string, Set<string>>();
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
+    async findLatestCreatedAtByEmail(email: string, channel?: string): Promise<Date | null> {
       const matching = records
-        .filter(
-          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
-        )
+        .filter((r) => r.targetEmail === email && (channel === undefined || r.channel === channel))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
-    async countRecentByPhone(e164Phone: string, since: Date): Promise<number> {
+    async countRecentByEmail(email: string, since: Date): Promise<number> {
       return records.filter(
-        (r) => r.e164Phone === e164Phone && r.createdAt.getTime() >= since.getTime(),
+        (r) => r.targetEmail === email && r.createdAt.getTime() >= since.getTime(),
       ).length;
     },
     async countRecentByIpHash(requestIpHash: string, since: Date): Promise<number> {
@@ -60,24 +57,6 @@ function createTestRepos(): {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return records.find((r) => r.id === id) ?? null;
-    },
-    async findRecentVerifiedSignupEmail(
-      e164Phone: string,
-      email: string,
-      since: Date,
-    ): Promise<OtpChallengeRecord | null> {
-      return (
-        records.find(
-          (r) =>
-            r.e164Phone === e164Phone &&
-            r.channel === 'EMAIL' &&
-            r.targetEmail === email &&
-            r.purpose === 'signup' &&
-            r.consumedAt !== null &&
-            r.createdAt.getTime() >= since.getTime() &&
-            r.attemptCount < r.maxAttempts,
-        ) ?? null
-      );
     },
     async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
       const idx = records.findIndex((r) => r.id === id);
@@ -108,6 +87,10 @@ function createTestRepos(): {
         records[idx] = { ...current, consumedAt: lockedAt };
       }
     },
+    async deleteById(id: string): Promise<void> {
+      const idx = records.findIndex((r) => r.id === id);
+      if (idx !== -1) records.splice(idx, 1);
+    },
   };
 
   const authRepo: AuthSessionRepository = {
@@ -124,22 +107,9 @@ function createTestRepos(): {
       ) {
         throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
       }
-      if (
-        input.requireVerifiedSignupEmail === true &&
-        !records.some(
-          (r) =>
-            r.e164Phone === input.e164Phone &&
-            r.channel === 'EMAIL' &&
-            r.targetEmail === input.signupEmail &&
-            r.purpose === 'signup' &&
-            r.consumedAt !== null &&
-            r.attemptCount < r.maxAttempts,
-        )
-      ) {
-        throw new AppError('UNAUTHORIZED', 'Email verification required');
-      }
 
-      let user = users.get(input.e164Phone);
+      const key = input.signupEmail ?? input.challengeId;
+      let user = users.get(key);
       if (user === undefined) {
         user = {
           id: randomUUID(),
@@ -150,9 +120,11 @@ function createTestRepos(): {
           institutionId: null,
           freeMocksUsed: 0,
           dataSaverPref: false,
-          phone: input.e164Phone,
+          phone: '',
+          email: input.signupEmail ?? null,
+          emailVerified: input.emailVerifiedAt !== undefined && input.emailVerifiedAt !== null,
         };
-        users.set(input.e164Phone, user);
+        users.set(key, user);
       }
 
       const userDevices = devices.get(user.id) ?? new Set<string>();
@@ -187,7 +159,6 @@ function createTestApp(fixedCode = '483921') {
   });
   const otpService = createOtpChallengeService({
     repository: otpRepo,
-    smsGateway: createMockSmsGateway(),
     emailGateway: createMockEmailGateway(),
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,
@@ -220,7 +191,6 @@ test('POST /v1/auth/otp/request returns 202 and enforces 60s cooldown with Retry
       method: 'POST',
       url: '/v1/auth/otp/request',
       payload: {
-        phone: '0911234567',
         email: 'student1@gmail.com',
         consentAccepted: true,
       },
@@ -236,7 +206,6 @@ test('POST /v1/auth/otp/request returns 202 and enforces 60s cooldown with Retry
       method: 'POST',
       url: '/v1/auth/otp/request',
       payload: {
-        phone: '+251911234567',
         email: 'student1@gmail.com',
         consentAccepted: true,
       },
@@ -251,17 +220,16 @@ test('POST /v1/auth/otp/request returns 202 and enforces 60s cooldown with Retry
   }
 });
 
-test('POST /v1/auth/otp/request rejects invalid payloads, unaccepted consent, and invalid phone with 400', async () => {
+test('POST /v1/auth/otp/request rejects invalid payloads and unaccepted consent with 400', async () => {
   const { appPromise } = createTestApp();
   const app = await appPromise;
   try {
     const cases: Record<string, unknown>[] = [
-      { phone: 'invalid', consentAccepted: true },
-      { phone: '0111234567', consentAccepted: true },
-      { phone: '0911234567', consentAccepted: false },
-      { phone: '', consentAccepted: true },
-      { phone: '0911234567' },
-      { phone: '0911234567', consentAccepted: 'yes' },
+      { email: 'invalid', consentAccepted: true },
+      { email: '', consentAccepted: true },
+      { email: 'ok@gmail.com', consentAccepted: false },
+      { email: 'ok@gmail.com' },
+      { email: 'ok@gmail.com', consentAccepted: 'yes' },
     ];
 
     for (const payload of cases) {
@@ -286,31 +254,10 @@ test('POST /v1/auth/otp/verify issues 15m access JWT + refresh token and enforce
     const reqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234567', email: 'student1@gmail.com', consentAccepted: true },
+      payload: { email: 'student1@gmail.com', consentAccepted: true },
     });
     assert.equal(reqRes.statusCode, 202);
-    const emailChallengeId = reqRes.json<{ challengeId: string }>().challengeId;
-
-    const emailVerifyRes = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/otp/verify-email',
-      payload: { challengeId: emailChallengeId, code: '483921' },
-    });
-    assert.equal(emailVerifyRes.statusCode, 200);
-    assert.deepEqual(emailVerifyRes.json(), { verified: true });
-
-    const phoneReqRes = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/otp/request',
-      payload: {
-        phone: '0911234567',
-        email: 'student1@gmail.com',
-        consentAccepted: true,
-        purpose: 'signup_phone',
-      },
-    });
-    assert.equal(phoneReqRes.statusCode, 202);
-    const { challengeId } = phoneReqRes.json<{ challengeId: string }>();
+    const { challengeId } = reqRes.json<{ challengeId: string }>();
 
     const verifyRes = await app.inject({
       method: 'POST',
@@ -326,12 +273,13 @@ test('POST /v1/auth/otp/verify issues 15m access JWT + refresh token and enforce
     const body = verifyRes.json<{
       accessToken: string;
       refreshToken: string;
-      user: { id: string; role: string; phone: string };
+      user: { id: string; role: string; phone: string; email: string };
     }>();
     assert.ok(body.accessToken.length > 0);
     assert.ok(body.refreshToken.length > 0);
     assert.equal(body.user.role, 'LEARNER');
-    assert.equal(body.user.phone, '+251911234567');
+    assert.equal(body.user.phone, '');
+    assert.equal(body.user.email, 'student1@gmail.com');
 
     const claims = tokenService.verifyAccessToken(body.accessToken);
     assert.equal(claims.sub, body.user.id);
@@ -373,7 +321,7 @@ test('POST /v1/auth/otp/verify returns 423 on 6th attempt and rejects malformed 
     const reqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234568', email: 'student2@gmail.com', consentAccepted: true },
+      payload: { email: 'student2@gmail.com', consentAccepted: true },
     });
     const { challengeId } = reqRes.json<{ challengeId: string }>();
 
@@ -421,7 +369,7 @@ test('POST /v1/auth/otp/verify returns 423 on 6th attempt and rejects malformed 
   }
 });
 
-test('POST /v1/auth/otp/request & verify route hybrid email signup and registered-email-only recovery', async () => {
+test('POST /v1/auth/otp/request & verify route email-first signup without SMS and verified-email recovery', async () => {
   const { otpRepo, authRepo } = createTestRepos();
   const emailsSent: SendOtpEmailInput[] = [];
   const config = loadApiConfig({
@@ -431,35 +379,31 @@ test('POST /v1/auth/otp/request & verify route hybrid email signup and registere
   const tokenService = createTokenService({ jwtSecret: config.jwtSecret });
   const now = new Date('2026-12-15T10:00:00.000Z');
 
-  const registeredByPhone = new Map<string, { userId: string; email: string | null }>([
-    ['+251911001122', { userId: 'u-existing', email: 'registered@gmail.com' }],
+  const registeredByEmail = new Map<
+    string,
+    { userId: string; emailVerifiedAt: Date | null }
+  >([
+    ['registered@gmail.com', { userId: 'u-existing', emailVerifiedAt: now }],
+    ['unverified@gmail.com', { userId: 'u-unverified', emailVerifiedAt: null }],
   ]);
 
   const accountLookup: OtpAccountLookupRepository = {
-    async findByPhone(e164Phone: string) {
-      const hit = registeredByPhone.get(e164Phone);
+    async findByEmail(email: string) {
+      const hit = registeredByEmail.get(email);
       if (hit === undefined) return null;
       return {
         userId: hit.userId,
         status: 'ACTIVE',
-        email: hit.email,
-        emailVerifiedAt: now,
+        email,
+        emailVerifiedAt: hit.emailVerifiedAt,
       };
-    },
-    async isEmailRegisteredToOtherPhone(email: string, e164Phone: string) {
-      for (const [phone, hit] of registeredByPhone.entries()) {
-        if (phone !== e164Phone && hit.email === email) return true;
-      }
-      return false;
     },
   };
 
   const otpService = createOtpChallengeService({
     repository: otpRepo,
-    smsGateway: createMockSmsGateway(),
     emailGateway: createMockEmailGateway({ onSend: (msg) => emailsSent.push(msg) }),
     accountLookup,
-    authRecoveryOtpChannel: 'email',
     otpHashPepper: config.otpHashPepper,
     generateCode: () => '123456',
   });
@@ -478,11 +422,11 @@ test('POST /v1/auth/otp/request & verify route hybrid email signup and registere
   });
 
   try {
+    // Signup works with email only (zero SMS, no phone required)
     const signupReq = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
       payload: {
-        phone: '0922334455',
         email: 'newlearner@gmail.com',
         purpose: 'signup',
         consentAccepted: true,
@@ -498,35 +442,44 @@ test('POST /v1/auth/otp/request & verify route hybrid email signup and registere
     assert.equal(reqJson.destinationHint, 'ne***@gmail.com');
     assert.equal(emailsSent[0]?.toEmail, 'newlearner@gmail.com');
 
-    const emailVerifyRes = await app.inject({
+    const verifyRes = await app.inject({
       method: 'POST',
-      url: '/v1/auth/otp/verify-email',
+      url: '/v1/auth/otp/verify',
       payload: {
         challengeId: reqJson.challengeId,
         code: '123456',
+        deviceFingerprint: 'fp-email-first-1',
+        platformLabel: 'Android Chrome',
       },
     });
-    assert.equal(emailVerifyRes.statusCode, 200);
+    assert.equal(verifyRes.statusCode, 200);
+    assert.equal(
+      verifyRes.json<{ user: { phone: string; email: string } }>().user.phone,
+      '',
+    );
+    assert.equal(
+      verifyRes.json<{ user: { phone: string; email: string } }>().user.email,
+      'newlearner@gmail.com',
+    );
 
-    const phoneReq = await app.inject({
+    // Recovery refuses unverified email
+    const unverifiedRecover = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
       payload: {
-        phone: '0922334455',
-        email: 'newlearner@gmail.com',
-        purpose: 'signup_phone',
+        email: 'unverified@gmail.com',
+        purpose: 'recover',
         consentAccepted: true,
       },
     });
-    assert.equal(phoneReq.statusCode, 202);
-    assert.equal(phoneReq.json<{ channel: string }>().channel, 'SMS');
+    assert.equal(unverifiedRecover.statusCode, 403);
 
+    // Recovery succeeds for verified email
     const recoverReq = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
       payload: {
-        phone: '0911001122',
-        email: 'attacker@evil.example',
+        email: 'registered@gmail.com',
         purpose: 'recover',
         consentAccepted: true,
       },

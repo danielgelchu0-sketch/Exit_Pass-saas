@@ -27,7 +27,7 @@ export function LegalPage(props: LegalPageProps): React.JSX.Element {
           <p className="mt-1 text-[0.9375rem] text-muted">
             {isTerms
               ? 'Rules for using your Exit_Pass student account.'
-              : 'How Exit_Pass handles your phone number, email, and study history.'}
+              : 'How Exit_Pass handles your email address, optional phone number, and study history.'}
           </p>
         </div>
 
@@ -60,9 +60,10 @@ export function LegalPage(props: LegalPageProps): React.JSX.Element {
           <>
             <h2 className="text-[1.125rem] font-semibold text-text">Data &amp; Deletion Rights</h2>
             <p className="text-[1rem] leading-[1.6] text-muted">
-              Exit_Pass uses your Ethiopian mobile number and email address strictly to authenticate
-              your account, protect single-device access, and support password recovery. You can
-              export or delete your account anytime from Delete Account.
+              Exit_Pass uses your email address (and optional contact phone number if provided)
+              strictly to authenticate your account, protect single-device access, deliver payment
+              receipts, and support password recovery. You can export or delete your account anytime
+              from Delete Account.
             </p>
             <div className="rounded-lg border border-border bg-surface-alt p-4 text-[0.9375rem] text-text">
               TODO: Add finalized Proclamation No. 1321/2024 Privacy Notice text and data retention

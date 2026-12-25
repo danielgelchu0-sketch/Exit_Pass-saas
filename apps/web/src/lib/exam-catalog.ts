@@ -10,6 +10,88 @@ export interface DepartmentExamCatalog {
   readonly modelExams: readonly ExamYearGroup[];
 }
 
+export type ExamTrialKind = 'full-access' | 'free-preview' | 'locked';
+
+export interface ExamTrialContext {
+  readonly hasActivePass: boolean;
+  readonly freeMocksRemaining: number;
+  readonly freeTutorRemaining: number;
+}
+
+export function countAvailableExams(mocks: readonly MockExamItem[]): number {
+  return mocks.length;
+}
+
+export function countPaidExams(mocks: readonly MockExamItem[]): number {
+  return mocks.filter((mock) => !isFreeExitMock(mock)).length;
+}
+
+export function countFreeEligibleExams(mocks: readonly MockExamItem[]): number {
+  return mocks.filter((mock) => isFreeExitMock(mock)).length;
+}
+
+export function countExitExams(mocks: readonly MockExamItem[]): number {
+  return mocks.filter((mock) => isExitExam(mock)).length;
+}
+
+export function countModelExams(mocks: readonly MockExamItem[]): number {
+  return mocks.filter((mock) => !isExitExam(mock)).length;
+}
+
+export function totalQuestionCount(mocks: readonly MockExamItem[]): number {
+  return mocks.reduce((sum, mock) => sum + mock.questionCount, 0);
+}
+
+export function isExitExam(mock: MockExamItem): boolean {
+  return /\bexit\s+(?:[a-z]+\s+)?exam(?:ination)?s?\b/i.test(mock.title);
+}
+
+export function isModelExam(mock: MockExamItem): boolean {
+  return !isExitExam(mock);
+}
+
+/**
+ * Only the department's designated free Exit Mock is previewable. Free-eligible
+ * model exams and any additional exit exams stay locked, matching the server rule.
+ */
+export function isFreeExitMock(mock: MockExamItem): boolean {
+  return isExitExam(mock) && (mock.isFreeExit === true || mock.isFreeEligible);
+}
+
+export function selectFreePreviewMock(mocks: readonly MockExamItem[]): MockExamItem | null {
+  const explicit = mocks.find((mock) => mock.isFreeExit === true && isFreeExitMock(mock));
+  if (explicit !== undefined) return explicit;
+  return mocks.find((mock) => isFreeExitMock(mock)) ?? null;
+}
+
+export interface BestFreeTrialExams {
+  readonly exitExam: MockExamItem | null;
+  readonly modelExam: MockExamItem | null;
+  readonly bestOverall: MockExamItem | null;
+}
+
+export function selectBestFreeTrialExams(mocks: readonly MockExamItem[]): BestFreeTrialExams {
+  const free = mocks.filter((mock) => isFreeExitMock(mock));
+  const byQuestionCount = (a: MockExamItem, b: MockExamItem) =>
+    b.questionCount - a.questionCount || a.title.localeCompare(b.title);
+  const exitExam = [...free].sort(byQuestionCount)[0] ?? null;
+  return { exitExam, modelExam: null, bestOverall: exitExam };
+}
+
+export function sortExamsForDisplay(mocks: readonly MockExamItem[]): readonly MockExamItem[] {
+  return [...mocks].sort((a, b) => {
+    const yearA = a.examYear ?? Number.NEGATIVE_INFINITY;
+    const yearB = b.examYear ?? Number.NEGATIVE_INFINITY;
+    if (yearA !== yearB) return yearB - yearA;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export function resolveExamTrialKind(mock: MockExamItem, context: ExamTrialContext): ExamTrialKind {
+  if (context.hasActivePass) return 'full-access';
+  return isFreeExitMock(mock) ? 'free-preview' : 'locked';
+}
+
 function resolveMockExamYear(mock: MockExamItem): number | null {
   if (typeof mock.examYear === 'number') {
     return mock.examYear;

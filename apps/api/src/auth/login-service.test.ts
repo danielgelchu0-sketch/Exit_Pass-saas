@@ -21,15 +21,17 @@ function buildUser(overrides: Partial<AuthenticatedUserView> = {}): Authenticate
     institutionId: null,
     freeMocksUsed: 0,
     dataSaverPref: false,
-    phone: '+251911223344',
+    phone: '',
+    email: 'abebe@example.com',
+    emailVerified: true,
     ...overrides,
   };
 }
 
 function createFakeLoginRepo(identity: PasswordLoginIdentity | null): PasswordLoginRepository {
   return {
-    async findPasswordLoginIdentity(e164Phone: string): Promise<PasswordLoginIdentity | null> {
-      if (identity === null || identity.user.phone !== e164Phone) {
+    async findPasswordLoginIdentityByEmail(email: string): Promise<PasswordLoginIdentity | null> {
+      if (identity === null || identity.user.email !== email) {
         return null;
       }
       return identity;
@@ -53,7 +55,7 @@ function createFakeLoginRepo(identity: PasswordLoginIdentity | null): PasswordLo
   };
 }
 
-test('loginWithPassword signs in on registered device without SMS and normalizes Ethiopian phone', async () => {
+test('loginWithPassword signs in on registered device with email and password', async () => {
   const storedHash = await hashPassword('Haramaya@2026');
   const repo = createFakeLoginRepo({
     user: buildUser(),
@@ -69,7 +71,7 @@ test('loginWithPassword signs in on registered device without SMS and normalizes
   });
 
   const result = await service.loginWithPassword({
-    phone: '0911223344',
+    email: 'abebe@example.com',
     password: 'Haramaya@2026',
     deviceFingerprint: 'phone-fp-1',
     platformLabel: 'Android Chrome',
@@ -81,7 +83,7 @@ test('loginWithPassword signs in on registered device without SMS and normalizes
   assert.ok(result.refreshToken.length > 10);
 });
 
-test('loginWithPassword blocks a second device even when phone and password are correct', async () => {
+test('loginWithPassword blocks a second device even when email and password are correct', async () => {
   const storedHash = await hashPassword('Haramaya@2026');
   const repo = createFakeLoginRepo({
     user: buildUser(),
@@ -97,7 +99,7 @@ test('loginWithPassword blocks a second device even when phone and password are 
   await assert.rejects(
     () =>
       service.loginWithPassword({
-        phone: '+251911223344',
+        email: 'abebe@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'other-phone-fp-2',
         platformLabel: 'iPhone Safari',
@@ -107,7 +109,7 @@ test('loginWithPassword blocks a second device even when phone and password are 
   );
 });
 
-test('loginWithPassword rejects wrong passwords and throttles after 5 phone attempts', async () => {
+test('loginWithPassword rejects wrong passwords and throttles after 5 attempts', async () => {
   const storedHash = await hashPassword('Haramaya@2026');
   const repo = createFakeLoginRepo({
     user: buildUser(),
@@ -124,7 +126,7 @@ test('loginWithPassword rejects wrong passwords and throttles after 5 phone atte
     await assert.rejects(
       () =>
         service.loginWithPassword({
-          phone: '0911223344',
+          email: 'abebe@example.com',
           password: 'WrongPassword123',
           deviceFingerprint: 'phone-fp-1',
           platformLabel: 'Android Chrome',
@@ -137,7 +139,7 @@ test('loginWithPassword rejects wrong passwords and throttles after 5 phone atte
   await assert.rejects(
     () =>
       service.loginWithPassword({
-        phone: '0911223344',
+        email: 'abebe@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'phone-fp-1',
         platformLabel: 'Android Chrome',
@@ -162,7 +164,7 @@ test('loginWithPassword prompts OTP password setup if account has no passwordHas
   await assert.rejects(
     () =>
       service.loginWithPassword({
-        phone: '0911223344',
+        email: 'abebe@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'phone-fp-1',
         platformLabel: 'Android Chrome',

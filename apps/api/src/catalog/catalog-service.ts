@@ -3,11 +3,13 @@ import { AppError } from '@exit-pass/shared';
 import { hashRequestIp } from '../auth/otp-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
 import type {
+  BlueprintModuleCatalogItem,
   CatalogRepository,
   DisciplineCatalogItem,
   InstitutionCatalogItem,
   ListProductsRepoResult,
 } from './catalog-repository.ts';
+export type { BlueprintModuleCatalogItem } from './catalog-repository.ts';
 
 export const DEFAULT_CATALOG_RATE_LIMIT_PER_MIN = 60;
 export const DEFAULT_CATALOG_RATE_WINDOW_SEC = 60;
@@ -28,6 +30,15 @@ export interface ListProductsInput {
   readonly clientIp: string;
 }
 
+export interface ListBlueprintModulesInput {
+  readonly disciplineId: string;
+  readonly clientIp: string;
+}
+
+export interface ListBlueprintModulesResult {
+  readonly modules: readonly BlueprintModuleCatalogItem[];
+}
+
 export interface ListDisciplinesResult {
   readonly disciplines: readonly DisciplineCatalogItem[];
 }
@@ -42,6 +53,7 @@ export interface CatalogService {
   listDisciplines(input: ListDisciplinesInput): Promise<ListDisciplinesResult>;
   listInstitutions(input: ListInstitutionsInput): Promise<ListInstitutionsResult>;
   listProducts(input: ListProductsInput): Promise<ListProductsResult>;
+  listBlueprintModules(input: ListBlueprintModulesInput): Promise<ListBlueprintModulesResult>;
 }
 
 export interface CatalogServiceDeps {
@@ -134,6 +146,17 @@ export function createCatalogService(deps: CatalogServiceDeps): CatalogService {
         ...(disciplineId !== undefined ? { disciplineId } : {}),
         now: nowFn(),
       });
+    },
+
+    async listBlueprintModules(
+      input: ListBlueprintModulesInput,
+    ): Promise<ListBlueprintModulesResult> {
+      enforceRateLimit(input.clientIp);
+      const trimmed = input.disciplineId.trim();
+      if (!UUID_PATTERN.test(trimmed)) {
+        throw new AppError('VALIDATION_ERROR', 'Invalid disciplineId format');
+      }
+      return deps.repository.listBlueprintModules({ disciplineId: trimmed, now: nowFn() });
     },
   };
 }

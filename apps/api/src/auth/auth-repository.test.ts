@@ -40,9 +40,8 @@ function createFakeAuthPrisma(
   const devices: MockDeviceRow[] = [...initialDevices];
   const challenge = {
     id: 'ch-1',
-    e164Phone: '+251911000001',
-    channel: 'SMS' as const,
-    targetEmail: null as string | null,
+    channel: 'EMAIL' as const,
+    targetEmail: 'ops@exitpass.et',
     purpose: 'signup',
     codeHash: 'hash',
     attemptCount: 0,
@@ -59,17 +58,6 @@ function createFakeAuthPrisma(
         challenge.consumedAt = new Date();
         return { count: 1 };
       },
-    },
-    phoneIdentity: {
-      findUnique: async () => ({
-        id: 'pi-1',
-        userId: user.id,
-        e164Phone: '+251911000001',
-        passwordHash: null,
-        verifiedAt: new Date('2026-12-10T00:00:00Z'),
-        user,
-      }),
-      update: async () => undefined,
     },
     user: {
       findUnique: async () => ({ ...user }),
@@ -197,7 +185,6 @@ test('createPrismaAuthSessionRepository allows multi-device login for SUPER_ADMI
 
     const pwdSession = await repo.createSessionForBoundDevice({
       userId: user.id,
-      e164Phone: '+251911000001',
       deviceFingerprint: 'new-tunnel-origin',
       platformLabel: 'Mobile Chrome',
       tokenFamilyId: 'fam-1',
@@ -210,7 +197,6 @@ test('createPrismaAuthSessionRepository allows multi-device login for SUPER_ADMI
 
     const otpSession = await repo.completeOtpVerification({
       challengeId: 'ch-1',
-      e164Phone: '+251911000001',
       maxAttempts: 5,
       deviceFingerprint: 'third-device',
       platformLabel: 'Tablet',
@@ -219,6 +205,7 @@ test('createPrismaAuthSessionRepository allows multi-device login for SUPER_ADMI
       refreshExpiresAt: new Date('2027-01-15T00:00:00Z'),
       now,
       maxActiveDevices: 1,
+      signupEmail: 'ops@exitpass.et',
     });
     assert.equal(otpSession.deviceId, 'dev-3');
     assert.equal(devices.filter((d) => d.revokedAt === null).length, 3);
@@ -258,7 +245,6 @@ test('createPrismaAuthSessionRepository keeps strict 1-device lock for LEARNER',
     async () =>
       repo.createSessionForBoundDevice({
         userId: user.id,
-        e164Phone: '+251911000001',
         deviceFingerprint: 'second-device',
         platformLabel: 'Desktop Chrome',
         tokenFamilyId: 'fam-1',

@@ -12,7 +12,7 @@ const FOUR_STEPS = [
   {
     title: '1. Create your account',
     detail:
-      'Enter your Ethiopian phone number and email. We email you a code to verify your email, then text a code to verify your phone. After both codes are confirmed, make a password. We use your saved email if you need to reset your password.',
+      'Enter your email address (phone is optional). We email you a 6-digit verification code. Enter the code and choose a password to create your account. We also use your verified email if you need to reset your password.',
   },
   {
     title: '2. Pick your department',
@@ -35,7 +35,7 @@ const FAQ_ITEMS = [
   {
     question: 'How do I sign in or get my code?',
     answer:
-      'To sign in, use your phone number and password; you do not need a code. When you create an account, first use the code sent to your email, then the code texted to your phone. To reset your password, enter your registered phone number and use the code sent to your saved email. Check your email inbox and Spam folder.',
+      'To sign in, use your email address and password; you do not need a code. When you create an account, enter your email (phone is optional) and verify the 6-digit code sent to your inbox. To reset your password, enter your registered email address and use the code sent to your inbox. Check your Inbox and Spam folder.',
   },
   {
     question: 'What do I get with Full Access and Practice Mode?',
@@ -136,7 +136,7 @@ export function HelpPage(props: HelpPageProps): React.JSX.Element {
         </h2>
         <p className="mt-1 text-[1rem] leading-[1.5] text-muted">
           If you have trouble signing in or checking a payment, send us a direct message on Telegram
-          with your phone number or payment reference number.
+          with your email address or payment reference number.
         </p>
         <div className="mt-4 flex flex-wrap gap-3">
           <a

@@ -24,7 +24,6 @@ import { createOtpChallengeService } from './otp-service.ts';
 import { createOtpVerifyService } from './otp-verify-service.ts';
 import { createMockEmailGateway } from './email-gateway.ts';
 import { createAuthSessionService } from './session-service.ts';
-import { createMockSmsGateway } from './sms-gateway.ts';
 import { createTokenService } from './token-service.ts';
 
 interface StoredSession {
@@ -56,6 +55,8 @@ interface StoredUser {
   freeMocksUsed: number;
   dataSaverPref: boolean;
   phone: string;
+  email?: string | null;
+  emailVerified?: boolean;
 }
 
 function createTestRepos() {
@@ -65,17 +66,15 @@ function createTestRepos() {
   const sessions: StoredSession[] = [];
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
+    async findLatestCreatedAtByEmail(email: string, channel?: string): Promise<Date | null> {
       const matching = challenges
-        .filter(
-          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
-        )
+        .filter((r) => r.targetEmail === email && (channel === undefined || r.channel === channel))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
-    async countRecentByPhone(e164Phone: string, since: Date): Promise<number> {
+    async countRecentByEmail(email: string, since: Date): Promise<number> {
       return challenges.filter(
-        (r) => r.e164Phone === e164Phone && r.createdAt.getTime() >= since.getTime(),
+        (r) => r.targetEmail === email && r.createdAt.getTime() >= since.getTime(),
       ).length;
     },
     async countRecentByIpHash(requestIpHash: string, since: Date): Promise<number> {
@@ -95,24 +94,6 @@ function createTestRepos() {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return challenges.find((r) => r.id === id) ?? null;
-    },
-    async findRecentVerifiedSignupEmail(
-      e164Phone: string,
-      email: string,
-      since: Date,
-    ): Promise<OtpChallengeRecord | null> {
-      return (
-        challenges.find(
-          (r) =>
-            r.e164Phone === e164Phone &&
-            r.channel === 'EMAIL' &&
-            r.targetEmail === email &&
-            r.purpose === 'signup' &&
-            r.consumedAt !== null &&
-            r.createdAt.getTime() >= since.getTime() &&
-            r.attemptCount < r.maxAttempts,
-        ) ?? null
-      );
     },
     async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
       const idx = challenges.findIndex((r) => r.id === id);
@@ -163,23 +144,8 @@ function createTestRepos() {
       ) {
         throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
       }
-      if (
-        input.requireVerifiedSignupEmail === true &&
-        !challenges.some(
-          (r) =>
-            r.e164Phone === input.e164Phone &&
-            r.channel === 'EMAIL' &&
-            r.targetEmail === input.signupEmail &&
-            r.purpose === 'signup' &&
-            r.consumedAt !== null &&
-            r.attemptCount < r.maxAttempts &&
-            r.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
-        )
-      ) {
-        throw new AppError('UNAUTHORIZED', 'Email verification required');
-      }
-
-      let user = users.get(input.e164Phone);
+      const key = input.signupEmail ?? input.challengeId;
+      let user = users.get(key);
       if (user === undefined) {
         user = {
           id: randomUUID(),
@@ -190,9 +156,11 @@ function createTestRepos() {
           institutionId: null,
           freeMocksUsed: 0,
           dataSaverPref: false,
-          phone: input.e164Phone,
+          phone: input.signupEmail ?? '',
+          email: input.signupEmail ?? null,
+          emailVerified: input.emailVerifiedAt !== undefined && input.emailVerifiedAt !== null,
         };
-        users.set(input.e164Phone, user);
+        users.set(key, user);
       }
 
       let device = devices.find(
@@ -355,7 +323,6 @@ function createTestApp(fixedCode = '483921') {
   });
   const otpService = createOtpChallengeService({
     repository: otpRepo,
-    smsGateway: createMockSmsGateway(),
     emailGateway: createMockEmailGateway(),
     otpHashPepper: config.otpHashPepper,
     otpTtlSec: config.otpTtlSec,
@@ -390,36 +357,16 @@ function createTestApp(fixedCode = '483921') {
 
 async function signInTestUser(
   app: Awaited<ReturnType<typeof buildApp>>,
-  phone: string,
+  email: string,
   deviceFingerprint = 'fp-chrome-android-01',
 ) {
   const reqRes = await app.inject({
     method: 'POST',
     url: '/v1/auth/otp/request',
-    payload: { phone, email: 'session.test@gmail.com', consentAccepted: true },
+    payload: { email, consentAccepted: true },
   });
   assert.equal(reqRes.statusCode, 202);
-  const emailChallengeId = reqRes.json<{ challengeId: string }>().challengeId;
-
-  const emailVerifyRes = await app.inject({
-    method: 'POST',
-    url: '/v1/auth/otp/verify-email',
-    payload: { challengeId: emailChallengeId, code: '483921' },
-  });
-  assert.equal(emailVerifyRes.statusCode, 200);
-
-  const phoneReq = await app.inject({
-    method: 'POST',
-    url: '/v1/auth/otp/request',
-    payload: {
-      phone,
-      email: 'session.test@gmail.com',
-      consentAccepted: true,
-      purpose: 'signup_phone',
-    },
-  });
-  assert.equal(phoneReq.statusCode, 202);
-  const { challengeId } = phoneReq.json<{ challengeId: string }>();
+  const { challengeId } = reqRes.json<{ challengeId: string }>();
 
   const verifyRes = await app.inject({
     method: 'POST',
@@ -443,7 +390,7 @@ test('POST /v1/auth/refresh rotates refresh tokens and revokes token family on r
   const { appPromise, tokenService, sessions } = createTestApp();
   const app = await appPromise;
   try {
-    const auth = await signInTestUser(app, '0911234567', 'fp-1');
+    const auth = await signInTestUser(app, 'session1@gmail.com', 'fp-1');
 
     const refreshRes1 = await app.inject({
       method: 'POST',
@@ -498,7 +445,7 @@ test('POST /v1/auth/refresh rejects malformed payloads with 400 and mismatched d
     });
     assert.equal(badRes.statusCode, 400);
 
-    const auth = await signInTestUser(app, '0911234568', 'fp-trusted');
+    const auth = await signInTestUser(app, 'session2@gmail.com', 'fp-trusted');
     const mismatchRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
@@ -518,8 +465,8 @@ test('POST /v1/auth/logout requires Bearer JWT (401), returns 204 idempotently, 
   const { appPromise } = createTestApp();
   const app = await appPromise;
   try {
-    const auth = await signInTestUser(app, '0911234569', 'fp-1');
-    const otherAuth = await signInTestUser(app, '0911234570', 'fp-2');
+    const auth = await signInTestUser(app, 'session3@gmail.com', 'fp-1');
+    const otherAuth = await signInTestUser(app, 'session4@gmail.com', 'fp-2');
 
     // Missing Bearer token -> 401
     const unauthRes = await app.inject({

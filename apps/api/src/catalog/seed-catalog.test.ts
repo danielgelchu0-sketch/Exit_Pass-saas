@@ -5,11 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ContentSchemaValidationError } from '@exit-pass/content-schema';
-import {
-  seedCatalogBundle,
-  type SeedCatalogPrismaClient,
-  type SeedCatalogTransactionClient,
-} from './seed-catalog.ts';
+import type { PrismaClient } from '@prisma/client';
+import { seedCatalogBundle, type SeedCatalogTransactionClient } from './seed-catalog.ts';
 
 function createInMemorySeedPrisma() {
   const disciplines = new Map<string, { id: string; code: string }>();
@@ -211,13 +208,8 @@ function createInMemorySeedPrisma() {
     },
   } as unknown as SeedCatalogTransactionClient;
 
-  let txCount = 0;
-  const prisma: SeedCatalogPrismaClient = {
-    async $transaction<T>(fn: (client: SeedCatalogTransactionClient) => Promise<T>): Promise<T> {
-      txCount += 1;
-      return fn(tx);
-    },
-  };
+  const txCount = 0;
+  const prisma = tx as unknown as PrismaClient;
 
   return {
     prisma,
@@ -247,7 +239,7 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
 
   const firstRun = await seedCatalogBundle(mem.prisma, rawBundle);
   assert.equal(firstRun.disciplinesUpserted, 98);
-  assert.equal(firstRun.institutionsUpserted, 7);
+  assert.equal(firstRun.institutionsUpserted, 0);
   assert.equal(firstRun.examSittingsUpserted, 1);
   assert.equal(firstRun.blueprintsUpserted, 8);
   assert.equal(firstRun.blueprintModulesUpserted, 35);
@@ -256,7 +248,7 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
   assert.equal(firstRun.questionsCreated, 706);
   assert.deepEqual(mem.counts(), {
     disciplines: 98,
-    institutions: 7,
+    institutions: 0,
     examSittings: 1,
     blueprints: 8,
     blueprintModules: 35,
@@ -285,7 +277,7 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
   assert.equal(secondRun.questionsCreated, 0);
   assert.deepEqual(mem.counts(), {
     disciplines: 98,
-    institutions: 7,
+    institutions: 0,
     examSittings: 1,
     blueprints: 8,
     blueprintModules: 35,
@@ -294,6 +286,23 @@ test('seedCatalogBundle seeds Wave-1 catalog and sample mock exam idempotently',
     questions: 706,
     mockExams: 10,
   });
+});
+
+test('seedCatalogBundle respects questionsPerMock when limiting mock questions', async () => {
+  const seedPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../../../infra/db/seeds/wave1-catalog.json',
+  );
+  const rawBundle = JSON.parse(readFileSync(seedPath, 'utf8')) as Record<string, unknown>;
+  const mem = createInMemorySeedPrisma();
+
+  const limited = await seedCatalogBundle(mem.prisma, rawBundle, new Date(), {
+    questionsPerMock: 5,
+  });
+  assert.equal(limited.mockExamsCreated, 10);
+  assert.equal(limited.questionsCreated, 10 * 5);
+  assert.equal(mem.counts().questions, 50);
+  assert.equal(mem.counts().mockExams, 10);
 });
 
 test('seedCatalogBundle rejects invalid blueprint weight sums before opening DB transaction', async () => {

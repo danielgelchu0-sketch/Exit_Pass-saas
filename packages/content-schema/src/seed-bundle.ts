@@ -324,28 +324,30 @@ export function validateSeedCatalogBundle(raw: unknown): ValidatedSeedCatalogBun
   const institutions: ValidatedInstitution[] = [];
   const institutionNames = new Set<string>();
   const rawInstitutions = raw['institutions'];
-  if (!Array.isArray(rawInstitutions) || rawInstitutions.length === 0) {
-    issues.push({
-      path: 'institutions',
-      code: 'REQUIRED',
-      message: 'institutions must be a non-empty array',
-    });
-  } else {
-    rawInstitutions.forEach((item, idx) => {
-      const parsed = collectInstitution(item, `institutions[${idx}]`, issues);
-      if (parsed !== null) {
-        if (institutionNames.has(parsed.name)) {
-          issues.push({
-            path: `institutions[${idx}].name`,
-            code: 'DUPLICATE_VALUE',
-            message: `Duplicate institution name "${parsed.name}"`,
-          });
-        } else {
-          institutionNames.add(parsed.name);
-          institutions.push(parsed);
+  if (rawInstitutions !== undefined) {
+    if (!Array.isArray(rawInstitutions)) {
+      issues.push({
+        path: 'institutions',
+        code: 'INVALID_TYPE',
+        message: 'institutions must be an array',
+      });
+    } else {
+      rawInstitutions.forEach((item, idx) => {
+        const parsed = collectInstitution(item, `institutions[${idx}]`, issues);
+        if (parsed !== null) {
+          if (institutionNames.has(parsed.name)) {
+            issues.push({
+              path: `institutions[${idx}].name`,
+              code: 'DUPLICATE_VALUE',
+              message: `Duplicate institution name "${parsed.name}"`,
+            });
+          } else {
+            institutionNames.add(parsed.name);
+            institutions.push(parsed);
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   const examSittings: ValidatedExamSitting[] = [];

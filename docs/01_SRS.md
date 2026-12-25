@@ -114,7 +114,8 @@ Each journey lists its primary actor, flow summary, and exact API endpoints (def
 ### J-03: Buy a Season Pass (Chapa Checkout)
 - **Actor:** P-01, P-02
 - **Flow:** User views active `Product` and current `PriceVersion` (integer ETB minor units, VAT display per `OQ-04`) for an active `ExamSitting` → API confirms at least one published mock exam exists for the user's department → user taps "Buy Season Pass" → API creates `Order` (`PENDING`) using server-side authoritative price and initializes Chapa checkout (`tx_ref`) → user completes Telebirr/CBE Birr payment on Chapa hosted/inline checkout. If the department has no published exam, checkout is unavailable.
-- **Endpoints:** `GET /v1/catalog/products`, `POST /v1/orders`, `POST /v1/payments/chapa/initialize`.
+- **Endpoints:** `GET /v1/catalog/products`, `P
+OST /v1/orders`, `POST /v1/payments/chapa/initialize`.
 
 ### J-04: Pass Activation & Server Verification
 - **Actor:** P-01, P-02 (and Chapa webhook / reconciliation worker)

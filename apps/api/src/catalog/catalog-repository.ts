@@ -71,15 +71,46 @@ export interface ListProductsRepoResult {
   readonly sittings: readonly ExamSittingCatalogItem[];
 }
 
+export interface BlueprintModuleCatalogItem {
+  readonly id: string;
+  readonly blueprintId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly amharicTitle: string | null;
+  readonly weightPercent: number;
+  readonly sortOrder: number;
+  readonly questionCount: number;
+}
+
+export interface ListBlueprintModulesFilter {
+  readonly disciplineId: string;
+  readonly now: Date;
+}
+
+export interface ListBlueprintModulesResult {
+  readonly modules: readonly BlueprintModuleCatalogItem[];
+}
+
 export interface CatalogRepository {
   listDisciplines(filter: ListDisciplinesFilter): Promise<readonly DisciplineCatalogItem[]>;
   listInstitutions(filter: ListInstitutionsFilter): Promise<readonly InstitutionCatalogItem[]>;
   listProducts(filter: ListProductsFilter): Promise<ListProductsRepoResult>;
+  listBlueprintModules(
+    filter: ListBlueprintModulesFilter,
+  ): Promise<ListBlueprintModulesResult>;
 }
+
+const PUBLISHED_VERIFIED_QUESTION_FILTER = {
+  reviewStatus: 'PUBLISHED' as const,
+  licenceStatus: { in: ['ORIGINAL_OWNED' as const, 'LICENSED_PARTNER' as const] },
+};
 
 /** Prisma-backed repository for public academic and product catalog queries. */
 export function createPrismaCatalogRepository(
-  prisma: Pick<PrismaClient, 'discipline' | 'institution' | 'product' | 'examSitting'>,
+  prisma: Pick<
+    PrismaClient,
+    'discipline' | 'institution' | 'product' | 'examSitting' | 'blueprint' | 'blueprintModule' | 'question'
+  >,
 ): CatalogRepository {
   return {
     async listDisciplines(
@@ -206,6 +237,53 @@ export function createPrismaCatalogRepository(
       }));
 
       return { products, sittings };
+    },
+
+    async listBlueprintModules(
+      filter: ListBlueprintModulesFilter,
+    ): Promise<ListBlueprintModulesResult> {
+      const blueprint = await prisma.blueprint.findFirst({
+        where: {
+          disciplineId: filter.disciplineId,
+          reviewStatus: 'PUBLISHED',
+        },
+        orderBy: [{ versionNumber: 'desc' }, { createdAt: 'desc' }],
+        select: { id: true },
+      });
+      if (blueprint === null) {
+        return { modules: [] };
+      }
+
+      const modules = await prisma.blueprintModule.findMany({
+        where: { blueprintId: blueprint.id },
+        orderBy: { sortOrder: 'asc' },
+        include: {
+          _count: {
+            select: {
+              questions: {
+                where: PUBLISHED_VERIFIED_QUESTION_FILTER,
+              },
+            },
+          },
+        },
+      });
+
+      return {
+        modules: modules.map((module) => {
+          const questionCount = (module as unknown as { readonly _count: { readonly questions: number } })
+            ._count.questions;
+          return {
+            id: module.id,
+            blueprintId: module.blueprintId,
+            code: module.code,
+            title: module.title,
+            amharicTitle: module.amharicTitle,
+            weightPercent: module.weightPercent,
+            sortOrder: module.sortOrder,
+            questionCount,
+          };
+        }),
+      };
     },
   };
 }

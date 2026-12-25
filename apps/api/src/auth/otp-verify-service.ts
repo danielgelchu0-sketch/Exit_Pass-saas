@@ -11,7 +11,7 @@ import type { TokenService } from './token-service.ts';
 export const DEFAULT_MAX_ACTIVE_DEVICES = 1;
 export const DEFAULT_VERIFY_RATE_WINDOW_SEC = 900;
 export const DEFAULT_VERIFY_MAX_PER_IP_WINDOW = 30;
-export const DEFAULT_VERIFY_MAX_PER_PHONE_WINDOW = 15;
+export const DEFAULT_VERIFY_MAX_PER_SUBJECT_WINDOW = 15;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SIX_DIGIT_CODE_PATTERN = /^\d{6}$/;
@@ -49,7 +49,7 @@ export interface OtpVerifyServiceDeps {
   readonly maxActiveDevices?: number | undefined;
   readonly deviceSwitchCooldownMs?: number | undefined;
   readonly ipRateLimiter?: VerifyRateLimiter | undefined;
-  readonly phoneRateLimiter?: VerifyRateLimiter | undefined;
+  readonly subjectRateLimiter?: VerifyRateLimiter | undefined;
   readonly now?: (() => Date) | undefined;
   readonly logger?: Logger | undefined;
 }
@@ -61,6 +61,13 @@ function constantTimeHexEquals(expectedHex: string, actualHex: string): boolean 
     return false;
   }
   return timingSafeEqual(expectedBuf, actualBuf);
+}
+
+function getChallengeSubject(challenge: OtpChallengeRecord): string | null {
+  if (challenge.targetEmail !== undefined && challenge.targetEmail !== null) {
+    return challenge.targetEmail;
+  }
+  return null;
 }
 
 export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifyService {
@@ -76,10 +83,10 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
       maxRequests: DEFAULT_VERIFY_MAX_PER_IP_WINDOW,
       windowSec: DEFAULT_VERIFY_RATE_WINDOW_SEC,
     });
-  const phoneRateLimiter =
-    deps.phoneRateLimiter ??
+  const subjectRateLimiter =
+    deps.subjectRateLimiter ??
     createSlidingWindowRateLimiter({
-      maxRequests: DEFAULT_VERIFY_MAX_PER_PHONE_WINDOW,
+      maxRequests: DEFAULT_VERIFY_MAX_PER_SUBJECT_WINDOW,
       windowSec: DEFAULT_VERIFY_RATE_WINDOW_SEC,
     });
 
@@ -119,19 +126,23 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
       throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
     }
 
-    const phoneLimit = phoneRateLimiter.consume(challenge.e164Phone, now);
-    if (!phoneLimit.allowed) {
+    const subject = getChallengeSubject(challenge);
+    if (subject === null) {
+      throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
+    }
+
+    const subjectLimit = subjectRateLimiter.consume(subject, now);
+    if (!subjectLimit.allowed) {
       deps.logger?.warn(
         {
-          event: 'otp_verify_phone_throttled',
+          event: 'otp_verify_subject_throttled',
           challengeId,
-          phone: challenge.e164Phone,
-          retryAfterSec: phoneLimit.retryAfterSec,
+          retryAfterSec: subjectLimit.retryAfterSec,
         },
-        'otp_verify_phone_throttled',
+        'otp_verify_subject_throttled',
       );
-      throw new AppError('RATE_LIMITED', 'Too many verification attempts for this phone number', {
-        retryAfterSec: phoneLimit.retryAfterSec,
+      throw new AppError('RATE_LIMITED', 'Too many verification attempts; please wait and try again', {
+        retryAfterSec: subjectLimit.retryAfterSec,
       });
     }
 
@@ -147,7 +158,6 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         {
           event: 'otp_challenge_locked',
           challengeId,
-          phone: challenge.e164Phone,
           attemptCount: challenge.attemptCount,
         },
         'otp_challenge_locked',
@@ -157,7 +167,7 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
 
     const expectedHash = hashOtpCode({
       challengeId: challenge.id,
-      e164Phone: challenge.e164Phone,
+      subject,
       code,
       pepper: deps.otpHashPepper,
     });
@@ -167,7 +177,6 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         {
           event: 'otp_verify_failed',
           challengeId,
-          phone: challenge.e164Phone,
           attemptCount: updated.attemptCount,
         },
         'otp_verify_failed',
@@ -202,7 +211,6 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         {
           event: 'signup_email_verified',
           challengeId: challenge.id,
-          phone: challenge.e164Phone,
         },
         'signup_email_verified',
       );
@@ -210,17 +218,9 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
     },
 
     async verifyOtp(input: VerifyOtpInput): Promise<VerifyOtpResult> {
-      const challengeId = input.challengeId.trim();
-      const code = input.code.trim();
       const deviceFingerprint = input.deviceFingerprint.trim();
       const platformLabel = input.platformLabel.trim();
 
-      if (!UUID_PATTERN.test(challengeId)) {
-        throw new AppError('VALIDATION_ERROR', 'Invalid challengeId format');
-      }
-      if (!SIX_DIGIT_CODE_PATTERN.test(code)) {
-        throw new AppError('VALIDATION_ERROR', 'Verification code must be 6 digits');
-      }
       if (deviceFingerprint.length === 0 || deviceFingerprint.length > 128) {
         throw new AppError('VALIDATION_ERROR', 'Invalid deviceFingerprint');
       }
@@ -231,99 +231,11 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         validatePasswordInput(input.password);
       }
 
-      const now = nowFn();
-      const ipHash = hashRequestIp(input.clientIp, deps.otpHashPepper);
-      const ipLimit = ipRateLimiter.consume(ipHash, now);
-      if (!ipLimit.allowed) {
-        deps.logger?.warn(
-          {
-            event: 'otp_verify_ip_throttled',
-            challengeId,
-            retryAfterSec: ipLimit.retryAfterSec,
-          },
-          'otp_verify_ip_throttled',
-        );
-        throw new AppError('RATE_LIMITED', 'Too many verification attempts from this network', {
-          retryAfterSec: ipLimit.retryAfterSec,
-        });
-      }
-
-      const challenge = await deps.otpRepository.findById(challengeId);
-      if (challenge === null) {
-        throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
-      }
-
-      const phoneLimit = phoneRateLimiter.consume(challenge.e164Phone, now);
-      if (!phoneLimit.allowed) {
-        deps.logger?.warn(
-          {
-            event: 'otp_verify_phone_throttled',
-            challengeId,
-            phone: challenge.e164Phone,
-            retryAfterSec: phoneLimit.retryAfterSec,
-          },
-          'otp_verify_phone_throttled',
-        );
-        throw new AppError('RATE_LIMITED', 'Too many verification attempts for this phone number', {
-          retryAfterSec: phoneLimit.retryAfterSec,
-        });
-      }
-
-      if (challenge.consumedAt !== null) {
-        throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
-      }
-
-      if (now.getTime() >= challenge.expiresAt.getTime()) {
-        throw new AppError('UNAUTHORIZED', 'Verification code has expired');
-      }
-
-      if (challenge.attemptCount >= challenge.maxAttempts) {
-        await deps.otpRepository.lockChallenge(challenge.id, now);
-        deps.logger?.warn(
-          {
-            event: 'otp_challenge_locked',
-            challengeId: challenge.id,
-            phone: challenge.e164Phone,
-            attemptCount: challenge.attemptCount,
-          },
-          'otp_challenge_locked',
-        );
-        throw new AppError('LOCKED', 'Too many failed verification attempts; request a new code');
-      }
-
-      const expectedHash = hashOtpCode({
-        challengeId: challenge.id,
-        e164Phone: challenge.e164Phone,
-        code,
-        pepper: deps.otpHashPepper,
+      const { challenge, now } = await checkChallengeCode({
+        challengeId: input.challengeId,
+        code: input.code,
+        clientIp: input.clientIp,
       });
-
-      if (!constantTimeHexEquals(challenge.codeHash, expectedHash)) {
-        const updated = await deps.otpRepository.incrementAttemptCount(challenge.id);
-        deps.logger?.warn(
-          {
-            event: 'otp_verify_failed',
-            challengeId: challenge.id,
-            phone: challenge.e164Phone,
-            attemptCount: updated.attemptCount,
-          },
-          'otp_verify_failed',
-        );
-        throw new AppError('UNAUTHORIZED', 'Invalid verification code');
-      }
-
-      if (challenge.purpose === 'signup') {
-        throw new AppError(
-          'VALIDATION_ERROR',
-          'Verify the email code before requesting a phone verification code.',
-        );
-      }
-      if (
-        challenge.purpose === 'signup_phone' &&
-        (challenge.channel !== 'SMS' || challenge.targetEmail === null)
-      ) {
-        throw new AppError('UNAUTHORIZED', 'Invalid or expired phone verification code');
-      }
 
       const passwordHash =
         input.password !== undefined ? await hashPassword(input.password) : undefined;
@@ -336,19 +248,13 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
       );
 
       const signupEmail =
-        challenge.targetEmail !== undefined &&
-        challenge.targetEmail !== null &&
-        (challenge.purpose === undefined ||
-          challenge.purpose === 'signup_phone' ||
-          challenge.channel === 'EMAIL')
+        challenge.targetEmail !== undefined && challenge.targetEmail !== null
           ? challenge.targetEmail
           : undefined;
-      const emailVerifiedAt =
-        challenge.channel === 'EMAIL' || challenge.purpose === 'signup_phone' ? now : undefined;
+      const emailVerifiedAt = challenge.channel === 'EMAIL' ? now : undefined;
 
       const sessionResult = await deps.authSessionRepository.completeOtpVerification({
         challengeId: challenge.id,
-        e164Phone: challenge.e164Phone,
         maxAttempts: challenge.maxAttempts,
         deviceFingerprint,
         platformLabel,
@@ -359,7 +265,6 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
         maxActiveDevices,
         ...(signupEmail !== undefined ? { signupEmail } : {}),
         ...(emailVerifiedAt !== undefined ? { emailVerifiedAt } : {}),
-        ...(challenge.purpose === 'signup_phone' ? { requireVerifiedSignupEmail: true } : {}),
         ...(passwordHash !== undefined ? { passwordHash } : {}),
         ...(input.transferDevice !== undefined ? { transferDevice: input.transferDevice } : {}),
         ...(deps.deviceSwitchCooldownMs !== undefined
@@ -380,7 +285,7 @@ export function createOtpVerifyService(deps: OtpVerifyServiceDeps): OtpVerifySer
           userId: sessionResult.user.id,
           deviceId: sessionResult.deviceId,
           sessionId: sessionResult.sessionId,
-          phone: sessionResult.user.phone,
+          channel: challenge.channel ?? 'EMAIL',
         },
         'otp_verify_succeeded',
       );

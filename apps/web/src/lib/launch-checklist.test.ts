@@ -47,19 +47,19 @@ test('P8-02 /help FAQ and @Exit_pass Telegram DM links are present across login,
   assert.ok(loginPage.includes('Sign in to Exit_Pass'));
   assert.ok(loginPage.includes('<AnimatedLogo'));
   assert.ok(loginPage.includes('Forgot password?'));
-  assert.ok(loginPage.includes('Changed your phone number?'));
-  assert.ok(loginPage.includes('One phone per account'));
+  assert.ok(loginPage.includes('Switched device?'));
+  assert.ok(loginPage.includes('One device per account'));
   assert.ok(loginPage.includes('Terms of use'));
-  assert.ok(loginPage.includes('Phone number or password is incorrect.'));
+  assert.ok(loginPage.includes('Email or password is incorrect.'));
   assert.ok(loginPage.includes('autoComplete="one-time-code"'));
-  assert.ok(loginPage.includes('Change number'));
+  assert.ok(loginPage.includes('Change email'));
   assert.ok(loginPage.includes('one timed mock and one full Practice mock for free.'));
 
   const helpPage = readWebFile('src/pages/HelpPage.tsx');
   assert.ok(helpPage.includes('4 Steps to Get Started'));
   assert.ok(
     helpPage.includes(
-      'We email you a code to verify your email, then text a code to verify your phone.',
+      'Enter your email address (phone is optional). We email you a 6-digit verification code.',
     ),
   );
   assert.ok(helpPage.includes('reset your password'));
@@ -173,17 +173,20 @@ test('P9-01/P9-02/P9-05 Play Store TWA Companion Mode, assetlinks, and /delete-a
   );
 });
 
-test('P10-05 account signup requires phone and email and recovery uses the saved email', () => {
+test('P10-05 account signup is email-first with no SMS OTP and optional contact phone', () => {
   const loginPage = readWebFile('src/pages/LoginPage.tsx');
+  const onboardingPage = readWebFile('src/pages/OnboardingPage.tsx');
   assert.ok(loginPage.includes('Email Address'));
-  assert.ok(loginPage.includes('0911234567 or 0711234567'));
+  assert.ok(!loginPage.includes('Contact Phone'));
+  assert.ok(onboardingPage.includes('Contact Phone (optional)'));
+  assert.ok(loginPage.includes('No SMS code is sent.'));
   assert.ok(loginPage.includes('<AnimatedLogo'));
   assert.ok(loginPage.includes('Check your email inbox and Spam folder'));
   assert.ok(
-    loginPage.includes('We will verify this email and use it if you need to reset your password.'),
+    loginPage.includes('We will verify this email and use it for password resets and Chapa receipts.'),
   );
-  assert.ok(loginPage.includes("{mode === 'signup' && ("));
-  assert.ok(loginPage.includes('purposeOverride ??'));
+  assert.ok(loginPage.includes("{mode !== 'signin' && ("));
+  assert.ok(loginPage.includes("const purpose = mode === 'recover' ? 'recover' : 'signup';"));
 
   const animatedLogo = readWebFile('src/components/AnimatedLogo.tsx');
   assert.ok(animatedLogo.includes('ep-logo-badge'));

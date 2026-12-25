@@ -180,21 +180,27 @@ function buildSearchWhere(input: ListAdminOrdersRepoInput): Prisma.OrderWhereInp
     if (input.normalizedPhone !== undefined) {
       orConditions.push({
         user: {
-          phoneIdentity: {
-            e164Phone: input.normalizedPhone,
-          },
+          contactPhone: input.normalizedPhone,
         },
       });
     } else {
-      orConditions.push({
-        user: {
-          phoneIdentity: {
-            e164Phone: {
+      orConditions.push(
+        {
+          user: {
+            email: {
+              contains: trimmedQuery,
+              mode: 'insensitive',
+            },
+          },
+        },
+        {
+          user: {
+            contactPhone: {
               contains: trimmedQuery,
             },
           },
         },
-      });
+      );
     }
 
     if (input.isUuidQuery) {
@@ -230,11 +236,7 @@ export function createPrismaAdminOrderRepository(
           user: {
             select: {
               displayName: true,
-              phoneIdentity: {
-                select: {
-                  e164Phone: true,
-                },
-              },
+              contactPhone: true,
             },
           },
           product: {
@@ -271,7 +273,7 @@ export function createPrismaAdminOrderRepository(
           orderId: row.id,
           userId: row.userId,
           customerDisplayName: row.user.displayName,
-          customerPhone: maskCustomerPhone(row.user.phoneIdentity?.e164Phone),
+          customerPhone: maskCustomerPhone(row.user.contactPhone),
           productId: row.productId,
           productCode: row.product.code,
           productName: row.product.name,
@@ -298,11 +300,7 @@ export function createPrismaAdminOrderRepository(
           user: {
             select: {
               displayName: true,
-              phoneIdentity: {
-                select: {
-                  e164Phone: true,
-                },
-              },
+              contactPhone: true,
             },
           },
           product: {
@@ -358,7 +356,7 @@ export function createPrismaAdminOrderRepository(
           id: row.id,
           userId: row.userId,
           customerDisplayName: row.user.displayName,
-          customerPhone: maskCustomerPhone(row.user.phoneIdentity?.e164Phone),
+          customerPhone: maskCustomerPhone(row.user.contactPhone),
           productId: row.productId,
           productCode: row.product.code,
           productName: row.product.name,

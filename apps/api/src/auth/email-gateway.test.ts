@@ -4,10 +4,9 @@ import { Writable } from 'node:stream';
 import { createLogger } from '../observability/logger.ts';
 import {
   createMockEmailGateway,
-  createSmtpEmailGateway,
+  createResendEmailGateway,
   maskEmail,
   type SendOtpEmailInput,
-  type SmtpMailTransport,
 } from './email-gateway.ts';
 
 function captureLogs(): { logger: ReturnType<typeof createLogger>; output: () => string } {
@@ -54,29 +53,38 @@ test('createMockEmailGateway dispatches without logging raw OTP code or full ema
   assert.ok(logs.includes('da***@gmail.com'));
 });
 
-test('createSmtpEmailGateway sends formatted email and never leaks OTP code or SMTP password in logs', async () => {
+test('createResendEmailGateway posts JSON and never leaks OTP code, API key, or full email in logs', async () => {
   const delivered: Array<{
-    from: string;
-    to: string;
-    subject: string;
-    text: string;
-    html: string;
+    authorization: string;
+    contentType: string;
+    body: {
+      from: string;
+      to: string[];
+      subject: string;
+      text: string;
+      html: string;
+    };
   }> = [];
-  const transport: SmtpMailTransport = {
-    async sendMail(mail) {
-      delivered.push(mail);
-      return { messageId: '<msg-123@exitpass.et>' };
-    },
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    delivered.push({
+      authorization: String(new Headers(init?.headers).get('authorization')),
+      contentType: String(new Headers(init?.headers).get('content-type')),
+      body: JSON.parse(String(init?.body)) as {
+        from: string;
+        to: string[];
+        subject: string;
+        text: string;
+        html: string;
+      },
+    });
+    return Response.json({ id: 'resend-123' });
   };
   const { logger, output } = captureLogs();
-  const gateway = createSmtpEmailGateway({
-    host: 'smtp.gmail.com',
-    port: 465,
-    secure: true,
-    user: 'exitpass@gmail.com',
-    pass: 'super_secret_app_password',
+  const gateway = createResendEmailGateway({
+    apiKey: 're_test_secret_123',
     from: 'Exit_Pass <exitpass@gmail.com>',
-    transport,
+    fetchImpl: fakeFetch,
+    retries: 0,
     logger,
   });
 
@@ -87,49 +95,41 @@ test('createSmtpEmailGateway sends formatted email and never leaks OTP code or S
     purpose: 'recover',
   });
 
-  assert.equal(res.provider, 'smtp');
-  assert.equal(res.messageId, '<msg-123@exitpass.et>');
+  assert.equal(res.provider, 'resend');
+  assert.equal(res.messageId, 'resend-123');
   assert.equal(delivered.length, 1);
-  assert.equal(delivered[0]?.to, 'abebe.kebede@gmail.com');
-  assert.ok(delivered[0]?.text.includes('987654'));
-  assert.ok(delivered[0]?.html.includes('987654'));
-  assert.equal(delivered[0]?.subject.includes('987654'), false);
+  assert.equal(delivered[0]?.authorization, 'Bearer re_test_secret_123');
+  assert.equal(delivered[0]?.contentType, 'application/json');
+  assert.equal(delivered[0]?.body.to[0], 'abebe.kebede@gmail.com');
+  assert.ok(delivered[0]?.body.text.includes('987654'));
+  assert.ok(delivered[0]?.body.html.includes('987654'));
+  assert.equal(delivered[0]?.body.subject.includes('987654'), false);
 
   const logs = output();
   assert.equal(logs.includes('987654'), false);
-  assert.equal(logs.includes('super_secret_app_password'), false);
+  assert.equal(logs.includes('re_test_secret_123'), false);
   assert.equal(logs.includes('abebe.kebede@gmail.com'), false);
   assert.ok(logs.includes('ab***@gmail.com'));
 });
 
-test('createSmtpEmailGateway rejects missing SMTP configuration and bubbles transport errors', async () => {
+test('createResendEmailGateway rejects missing configuration and bubbles HTTP errors without leaking secrets', async () => {
   assert.throws(
     () =>
-      createSmtpEmailGateway({
-        host: '',
-        port: 587,
-        secure: false,
-        user: 'u',
-        pass: 'p',
-        from: 'f',
+      createResendEmailGateway({
+        apiKey: '',
+        from: 'Exit_Pass <exitpass@gmail.com>',
       }),
     /must not be empty/,
   );
 
-  const failingTransport: SmtpMailTransport = {
-    async sendMail() {
-      throw new Error('535 Authentication failed');
-    },
-  };
+  const failingFetch: typeof fetch = async () =>
+    new Response('upstream unavailable', { status: 503 });
   const { logger, output } = captureLogs();
-  const gateway = createSmtpEmailGateway({
-    host: 'smtp.gmail.com',
-    port: 587,
-    secure: false,
-    user: 'exitpass@gmail.com',
-    pass: 'secret_pass_xyz',
+  const gateway = createResendEmailGateway({
+    apiKey: 're_test_secret_123',
     from: 'Exit_Pass <exitpass@gmail.com>',
-    transport: failingTransport,
+    fetchImpl: failingFetch,
+    retries: 0,
     logger,
   });
 
@@ -140,8 +140,8 @@ test('createSmtpEmailGateway rejects missing SMTP configuration and bubbles tran
         code: '112233',
         expiresInMinutes: 5,
       }),
-    /535 Authentication failed/,
+    /503/,
   );
-  assert.equal(output().includes('secret_pass_xyz'), false);
+  assert.equal(output().includes('re_test_secret_123'), false);
   assert.equal(output().includes('112233'), false);
 });

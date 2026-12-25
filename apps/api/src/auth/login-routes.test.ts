@@ -17,8 +17,8 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
 
   const loginService = createPasswordLoginService({
     repository: {
-      async findPasswordLoginIdentity(phone: string) {
-        if (phone !== '+251911223344') {
+      async findPasswordLoginIdentityByEmail(email: string) {
+        if (email !== 'dawit@example.com') {
           return null;
         }
         return {
@@ -32,6 +32,8 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
             freeMocksUsed: 0,
             dataSaverPref: false,
             phone: '+251911223344',
+            email,
+            emailVerified: true,
           },
           passwordHash: storedHash,
           activeDevices: [{ id: 'dev-1', deviceFingerprint: 'bound-fp-1' }],
@@ -52,6 +54,8 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
             freeMocksUsed: 0,
             dataSaverPref: false,
             phone: '+251911223344',
+            email: 'dawit@example.com',
+            emailVerified: true,
           },
           deviceId: 'dev-1',
           sessionId: 'sess-1',
@@ -73,7 +77,7 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
       method: 'POST',
       url: '/v1/auth/login',
       payload: {
-        phone: '0911223344',
+        email: 'dawit@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'bound-fp-1',
         platformLabel: 'Android Chrome',
@@ -89,7 +93,7 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
       method: 'POST',
       url: '/v1/auth/login',
       payload: {
-        phone: '0911223344',
+        email: 'dawit@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'other-fp-2',
         platformLabel: 'Desktop Chrome',
@@ -101,7 +105,7 @@ test('POST /v1/auth/login returns 200 with tokens for bound device and 403 for d
       method: 'POST',
       url: '/v1/auth/login',
       payload: {
-        phone: '0911223344',
+        email: 'dawit@example.com',
         password: 'Haramaya@2026',
         deviceFingerprint: 'other-fp-2',
         platformLabel: 'Desktop Chrome',
@@ -134,8 +138,8 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
 
   const loginService = createPasswordLoginService({
     repository: {
-      async findPasswordLoginIdentity(phone: string) {
-        if (phone === '+251911000001') {
+      async findPasswordLoginIdentityByEmail(email: string) {
+        if (email === 'founder@example.com') {
           return {
             user: {
               id: 'admin-1',
@@ -147,12 +151,14 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
               freeMocksUsed: 0,
               dataSaverPref: false,
               phone: '+251911000001',
+              email,
+              emailVerified: true,
             },
             passwordHash: storedHash,
             activeDevices: [{ id: 'dev-admin-1', deviceFingerprint: 'admin-fp-1' }],
           };
         }
-        if (phone === '+251911000002') {
+        if (email === 'ops@example.com') {
           return {
             user: {
               id: 'ops-1',
@@ -164,6 +170,8 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
               freeMocksUsed: 0,
               dataSaverPref: false,
               phone: '+251911000002',
+              email,
+              emailVerified: true,
             },
             passwordHash: storedHash,
             activeDevices: [{ id: 'dev-ops-1', deviceFingerprint: 'ops-fp-1' }],
@@ -182,7 +190,9 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
             institutionId: null,
             freeMocksUsed: 0,
             dataSaverPref: false,
-            phone: input.e164Phone,
+            phone: input.userId === 'admin-1' ? '+251911000001' : '+251911000002',
+            email: input.userId === 'admin-1' ? 'founder@example.com' : 'ops@example.com',
+            emailVerified: true,
           },
           deviceId: `dev-${input.deviceFingerprint}`,
           sessionId: 'sess-new',
@@ -204,7 +214,7 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
       method: 'POST',
       url: '/v1/auth/login',
       payload: {
-        phone: '0911000001',
+        email: 'founder@example.com',
         password: 'Admin@2026!!',
         deviceFingerprint: 'tunnel-fp-2',
         platformLabel: 'Mobile Chrome',
@@ -216,7 +226,7 @@ test('POST /v1/auth/login exempts SUPER_ADMIN and OPS_ADMIN from single-device l
       method: 'POST',
       url: '/v1/auth/login',
       payload: {
-        phone: '0911000002',
+        email: 'ops@example.com',
         password: 'Admin@2026!!',
         deviceFingerprint: 'laptop-fp-3',
         platformLabel: 'Linux Chrome',

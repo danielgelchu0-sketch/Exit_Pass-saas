@@ -347,6 +347,7 @@ test('createChapaHttpGateway supports Chapa v2 (api.chapa.global/v2) hosted chec
     returnUrl: 'https://app.exitpass.et/checkout/status',
     firstName: 'Daniel',
     lastName: 'Gelchu',
+    email: 'daniel@gmail.com',
     phoneNumber: '+251938890630',
     productTitle: 'Season Pass',
   });
@@ -362,7 +363,7 @@ test('createChapaHttpGateway supports Chapa v2 (api.chapa.global/v2) hosted chec
   assert.deepEqual(requests[0]?.body?.['customer'], {
     first_name: 'Daniel',
     last_name: 'Gelchu',
-    email: 'learner@exitpass.et',
+    email: 'daniel@gmail.com',
     phone_number: '251938890630',
   });
 

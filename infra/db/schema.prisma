@@ -207,6 +207,8 @@ model User {
   displayName            String?    @map("display_name") @db.VarChar(120)
   email                  String?    @unique @db.VarChar(254)
   emailVerifiedAt        DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  passwordHash           String?    @map("password_hash") @db.VarChar(255)
+  contactPhone           String?    @map("contact_phone") @db.VarChar(20)
   disciplineId           String?    @map("discipline_id") @db.Uuid
   disciplineSelectedAt   DateTime?  @map("discipline_selected_at") @db.Timestamptz(3)
   disciplineSwitchesUsed Int        @default(0) @map("discipline_switches_used")
@@ -222,7 +224,6 @@ model User {
 
   discipline         Discipline?        @relation(fields: [disciplineId], references: [id])
   institution        Institution?       @relation(fields: [institutionId], references: [id])
-  phoneIdentity      PhoneIdentity?
   devices            Device[]
   sessions           Session[]
   attempts           Attempt[]
@@ -247,24 +248,9 @@ model User {
   @@map("users")
 }
 
-model PhoneIdentity {
-  id           String    @id @default(uuid()) @db.Uuid
-  userId       String    @unique @map("user_id") @db.Uuid
-  e164Phone    String    @unique @map("e164_phone") @db.VarChar(20)
-  passwordHash String?   @map("password_hash") @db.VarChar(255)
-  verifiedAt   DateTime? @map("verified_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@map("phone_identities")
-}
-
 model OtpChallenge {
   id            String     @id @default(uuid()) @db.Uuid
-  e164Phone     String     @map("e164_phone") @db.VarChar(20)
-  channel       OtpChannel @default(SMS)
+  channel       OtpChannel @default(EMAIL)
   targetEmail   String?    @map("target_email") @db.VarChar(254)
   purpose       String     @default("signup") @db.VarChar(20)
   codeHash      String     @map("code_hash") @db.VarChar(128)
@@ -275,7 +261,7 @@ model OtpChallenge {
   consumedAt    DateTime? @map("consumed_at") @db.Timestamptz(3)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  @@index([e164Phone, createdAt])
+  @@index([targetEmail, createdAt])
   @@index([expiresAt])
   @@map("otp_challenges")
 }

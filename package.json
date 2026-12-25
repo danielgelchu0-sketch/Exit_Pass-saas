@@ -24,7 +24,8 @@
     "build": "npm run build --workspace=@exit-pass/web",
     "budget": "node scripts/check-bundle-budget.mjs",
     "db:seed": "node --experimental-strip-types apps/api/src/catalog/seed-catalog.ts",
-    "db:import-dept": "node --experimental-strip-types apps/api/src/catalog/import-department-bundle.ts"
+    "db:import-dept": "node --experimental-strip-types apps/api/src/catalog/import-department-bundle.ts",
+    "start:api": "node --experimental-strip-types apps/api/src/index.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

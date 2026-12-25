@@ -149,14 +149,14 @@ export function AdminOrdersPanel(props: AdminOrdersPanelProps): React.JSX.Elemen
             Order Lookup &amp; Chapa Verification
           </h2>
           <p className="mt-1 text-[0.875rem] text-muted">
-            Search by student phone (e.g. 0911234567 or +251911234567), Chapa tx_ref, or Order ID to
+            Search by student email, optional phone (e.g. 0911234567), Chapa tx_ref, or Order ID to
             inspect PaymentEvents and manually re-verify stuck payments.
           </p>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-[1fr_200px_auto]">
           <label className="block space-y-1 text-[0.875rem]">
-            <span className="font-medium text-text">Phone, tx_ref, or Order ID</span>
+            <span className="font-medium text-text">Email, phone, tx_ref, or Order ID</span>
             <input
               type="text"
               value={searchQuery}

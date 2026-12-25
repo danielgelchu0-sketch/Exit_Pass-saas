@@ -96,12 +96,14 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
           </h2>
           <dl className="grid gap-3 sm:grid-cols-2 text-[0.9375rem]">
             <div>
-              <dt className="text-[0.875rem] text-muted">Mobile Number</dt>
-              <dd className="font-semibold text-text">{props.user.phone}</dd>
+              <dt className="text-[0.875rem] text-muted">Email Address</dt>
+              <dd className="font-semibold text-text">{props.user.email ?? 'Not linked yet'}</dd>
             </div>
             <div>
-              <dt className="text-[0.875rem] text-muted">Recovery Email</dt>
-              <dd className="font-semibold text-text">{props.user.email ?? 'Not linked yet'}</dd>
+              <dt className="text-[0.875rem] text-muted">Contact Phone (optional)</dt>
+              <dd className="font-semibold text-text">
+                {props.user.phone || 'Not provided'}
+              </dd>
             </div>
           </dl>
         </section>

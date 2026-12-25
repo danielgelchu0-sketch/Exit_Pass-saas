@@ -74,6 +74,7 @@ const MOCKS_RESPONSE_SCHEMA = {
           title: { type: 'string' },
           examYear: { type: ['number', 'null'] },
           isFreeEligible: { type: 'boolean' },
+          isFreeExit: { type: 'boolean' },
           durationMinutes: { type: 'number' },
           questionCount: { type: 'number' },
         },

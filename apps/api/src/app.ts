@@ -229,7 +229,7 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
   }
 
   if (deps.catalogService !== undefined) {
-    registerCatalogRoutes(app, deps.catalogService);
+    registerCatalogRoutes(app, deps.catalogService, deps.tokenService);
   }
 
   if (deps.profileService !== undefined && deps.tokenService !== undefined) {

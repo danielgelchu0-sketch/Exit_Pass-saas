@@ -1,5 +1,5 @@
 import type { Logger } from 'pino';
-import { AppError, normalizeEthiopianPhone } from '@exit-pass/shared';
+import { AppError } from '@exit-pass/shared';
 import type { AuthenticatedUserView } from '../auth/auth-repository.ts';
 import { normalizeEmailAddress } from '../auth/otp-service.ts';
 import { createSlidingWindowRateLimiter, type VerifyRateLimiter } from '../auth/rate-limiter.ts';
@@ -36,7 +36,7 @@ export interface ProfileService {
   exportUserData(userId: string): Promise<UserDataExportPayload>;
   requestAccountErasure(input: {
     readonly userId: string;
-    readonly confirmationPhone: string;
+    readonly confirmationEmail?: string | undefined;
   }): Promise<EraseUserAccountResult>;
 }
 
@@ -187,7 +187,7 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
 
     async requestAccountErasure(input: {
       readonly userId: string;
-      readonly confirmationPhone: string;
+      readonly confirmationEmail?: string | undefined;
     }): Promise<EraseUserAccountResult> {
       const now = nowFn();
       const rateCheck = erasureRateLimiter.consume(input.userId, now);
@@ -197,15 +197,24 @@ export function createProfileService(deps: ProfileServiceDeps): ProfileService {
         });
       }
 
-      const normalizedPhone = normalizeEthiopianPhone(input.confirmationPhone);
-      if (normalizedPhone === null) {
+      let confirmationEmail: string;
+      if (input.confirmationEmail !== undefined && input.confirmationEmail.trim().length > 0) {
+        const normalizedEmail = normalizeEmailAddress(input.confirmationEmail);
+        if (normalizedEmail === null) {
+          throw new AppError(
+            'VALIDATION_ERROR',
+            'Enter your valid email address to confirm account deletion.',
+          );
+        }
+        confirmationEmail = normalizedEmail;
+      } else {
         throw new AppError(
           'VALIDATION_ERROR',
-          'Enter your valid Ethiopian mobile number to confirm account deletion.',
+          'Enter your email address to confirm account deletion.',
         );
       }
 
-      const result = await deps.repository.eraseUserAccount(input.userId, normalizedPhone, now);
+      const result = await deps.repository.eraseUserAccount(input.userId, confirmationEmail, now);
       deps.logger?.info(
         {
           event: 'user_account_erased',

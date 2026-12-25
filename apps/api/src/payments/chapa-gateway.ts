@@ -11,6 +11,7 @@ export interface ChapaInitializeInput {
   readonly returnUrl: string;
   readonly firstName: string;
   readonly lastName: string;
+  readonly email?: string | undefined;
   readonly phoneNumber?: string | undefined;
   readonly productTitle: string;
 }
@@ -256,7 +257,7 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
             customer: {
               first_name: input.firstName,
               last_name: input.lastName,
-              email: 'learner@exitpass.et',
+              email: input.email?.trim() || 'learner@exitpass.et',
               ...(formatChapaV2PhoneNumber(input.phoneNumber) !== undefined
                 ? { phone_number: formatChapaV2PhoneNumber(input.phoneNumber) }
                 : {}),
@@ -279,6 +280,9 @@ export function createChapaHttpGateway(options: ChapaHttpGatewayOptions): ChapaG
                 description: formatChapaDescription(input.productTitle),
               },
             };
+            if (input.email !== undefined && input.email.trim().length > 0) {
+              v1Body['email'] = input.email.trim();
+            }
             if (input.phoneNumber !== undefined && input.phoneNumber.length > 0) {
               v1Body['phone_number'] = input.phoneNumber;
             }

@@ -4,7 +4,7 @@ import type { PasswordLoginService } from './login-service.ts';
 import type { VerifyOtpResult } from './otp-verify-service.ts';
 
 interface PasswordLoginBody {
-  readonly phone: string;
+  readonly email: string;
   readonly password: string;
   readonly deviceFingerprint: string;
   readonly platformLabel: string;
@@ -13,10 +13,10 @@ interface PasswordLoginBody {
 
 const PASSWORD_LOGIN_BODY_SCHEMA = {
   type: 'object',
-  required: ['phone', 'password', 'deviceFingerprint', 'platformLabel'],
+  required: ['email', 'password', 'deviceFingerprint', 'platformLabel'],
   additionalProperties: false,
   properties: {
-    phone: { type: 'string', minLength: 1, maxLength: 32 },
+    email: { type: 'string', minLength: 1, maxLength: 254 },
     password: { type: 'string', minLength: 1, maxLength: 128 },
     deviceFingerprint: { type: 'string', minLength: 1, maxLength: 128 },
     platformLabel: { type: 'string', minLength: 1, maxLength: 80 },
@@ -79,7 +79,7 @@ export function registerLoginRoutes(app: ApiAppInstance, loginService: PasswordL
       reply: FastifyReply,
     ): Promise<VerifyOtpResult> => {
       const result = await loginService.loginWithPassword({
-        phone: request.body.phone,
+        ...(request.body.email !== undefined ? { email: request.body.email } : {}),
         password: request.body.password,
         deviceFingerprint: request.body.deviceFingerprint,
         platformLabel: request.body.platformLabel,

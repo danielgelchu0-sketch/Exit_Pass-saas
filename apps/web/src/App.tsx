@@ -2,8 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   AlertTriangle,
   BookCheck,
+  BookOpen,
   CheckCircle2,
-  Clock,
   CreditCard,
   Download,
   Play,
@@ -19,6 +19,8 @@ import {
   type UpgradePromptReason,
 } from './components/SeasonPassUpgradeCard.tsx';
 import { SwUpdateBanner } from './components/SwUpdateBanner.tsx';
+import { ExamCatalogCard } from './components/ExamCatalogCard.tsx';
+import { PracticeSetCard } from './components/PracticeSetCard.tsx';
 import {
   ClientRequestError,
   createApiClient,
@@ -31,6 +33,7 @@ import {
   type DisciplineItem,
   type EntitlementItem,
   type ExamAttemptMode,
+  type BlueprintModuleItem,
   type MockExamItem,
   type ReadinessMeResponse,
 } from './lib/api-client.ts';
@@ -41,7 +44,16 @@ import {
 } from './lib/checkout-helpers.ts';
 import { isAdminRole } from './lib/admin-helpers.ts';
 import { resolvePostAuthRoute } from './lib/auth-navigation.ts';
-import { groupDepartmentExams } from './lib/exam-catalog.ts';
+import {
+  countExitExams,
+  countFreeEligibleExams,
+  countModelExams,
+  countPaidExams,
+  groupDepartmentExams,
+  isFreeExitMock,
+  selectFreePreviewMock,
+  totalQuestionCount,
+} from './lib/exam-catalog.ts';
 import {
   buildReadinessViewModel,
   loadStoredReadinessSnapshot,
@@ -178,11 +190,11 @@ export function App(): React.JSX.Element {
   const [showcaseOpen, setShowcaseOpen] = useState<boolean>(false);
   const [theme, setTheme] = useState<ThemeMode>(() => resolveInitialTheme());
   const [selectedDiscipline, setSelectedDiscipline] = useState<DisciplineItem | null>(null);
+  const [catalogTab, setCatalogTab] = useState<'all' | 'exit' | 'model'>('all');
 
   const [mocks, setMocks] = useState<readonly MockExamItem[]>([]);
-  const [expandedExamGroups, setExpandedExamGroups] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  const [blueprintModules, setBlueprintModules] = useState<readonly BlueprintModuleItem[]>([]);
+  const [lockedExamTitle, setLockedExamTitle] = useState<string | null>(null);
   const [freeMocksRemaining, setFreeMocksRemaining] = useState<number>(1);
   const [freeTutorRemaining, setFreeTutorRemaining] = useState<number>(1);
   const [hasActivePass, setHasActivePass] = useState<boolean>(false);
@@ -246,10 +258,8 @@ export function App(): React.JSX.Element {
   }, []);
 
   const examCatalog = useMemo(() => groupDepartmentExams(mocks), [mocks]);
-
-  useEffect(() => {
-    setExpandedExamGroups(new Set());
-  }, [session?.user.disciplineId]);
+  const exitExamCount = countExitExams(mocks);
+  const modelExamCount = countModelExams(mocks);
 
   const navigate = useCallback((nextRoute: AppRoute, replaceCurrent = false): void => {
     const currentRoute = currentRouteRef.current;
@@ -448,13 +458,17 @@ export function App(): React.JSX.Element {
     setMocksLoaded(false);
     setMocksError(null);
     try {
-      const [mocksResponse, entitlementsResponse] = await withTokenRefresh((token) =>
+      const [mocksResponse, entitlementsResponse, blueprintModulesResponse] = await withTokenRefresh((token) =>
         Promise.all([
           apiClient.listMocks(token, session.user.disciplineId ?? undefined),
           apiClient.getMyEntitlements(token),
+          session.user.disciplineId !== null
+            ? apiClient.listBlueprintModules(token, session.user.disciplineId)
+            : Promise.resolve({ modules: [] as readonly BlueprintModuleItem[] }),
         ]),
       );
       setMocks(mocksResponse.mocks);
+      setBlueprintModules(blueprintModulesResponse.modules);
       setMocksLoaded(true);
       setFreeMocksRemaining(entitlementsResponse.freeMocksRemaining);
       setFreeTutorRemaining(entitlementsResponse.freeTutorRemaining);
@@ -643,6 +657,18 @@ export function App(): React.JSX.Element {
       cancelled = true;
     };
   }, [apiClient, loadMocks, loadOfflineState, loadReadiness, session]);
+
+  useEffect(() => {
+    if (session === null || activeAttempt !== null || requestedRoute !== 'exam') return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get('mockId') ?? params.get('examId');
+    if (targetId === null) return;
+    const target = mocks.find((mock) => mock.id === targetId);
+    if (target === undefined || hasActivePass || isFreeExitMock(target)) return;
+    setLockedExamTitle(target.title);
+    navigate('checkout');
+  }, [activeAttempt, hasActivePass, mocks, navigate, requestedRoute, session]);
 
   const withCheckoutToken = useCallback(
     async <T,>(fn: (accessToken: string) => Promise<T>): Promise<T> => {
@@ -892,6 +918,13 @@ export function App(): React.JSX.Element {
       } catch (err: unknown) {
         if (err instanceof ClientRequestError) {
           if (err.code === 'ENTITLEMENT_REQUIRED') {
+            const lockedMock =
+              mockExamId !== undefined ? mocks.find((mock) => mock.id === mockExamId) : undefined;
+            if (lockedMock !== undefined && !hasActivePass && !isFreeExitMock(lockedMock)) {
+              setLockedExamTitle(lockedMock.title);
+              navigate('checkout');
+              return;
+            }
             setUpgradePrompt({
               reason: mode === 'TUTOR' ? 'practice_mode' : 'free_limit',
               message: err.userMessage,
@@ -938,6 +971,16 @@ export function App(): React.JSX.Element {
       offlineSnapshot,
       withTokenRefresh,
     ],
+  );
+
+  const openExamCheckout = useCallback(
+    (mock: MockExamItem): void => {
+      setUpgradePrompt(null);
+      setAttemptError(null);
+      setLockedExamTitle(mock.title);
+      navigate('checkout');
+    },
+    [navigate],
   );
 
   const handleAttemptCompleted = useCallback(
@@ -1080,18 +1123,19 @@ export function App(): React.JSX.Element {
       }),
     [session?.user.dataSaverPref],
   );
-  const freeTrialSummary =
-    freeMocksRemaining === 0 && freeTutorRemaining === 0
-      ? 'No free trials remaining'
-      : `${freeMocksRemaining} free timed mock${freeMocksRemaining === 1 ? '' : 's'} · ${freeTutorRemaining} free Practice mock${freeTutorRemaining === 1 ? '' : 's'}`;
+  const freeTrialSummary = '1 free Exit Mock (timed + practice)';
   const publishedExamSetCount =
     !mocksLoading && mocksLoaded && mocksError === null ? mocks.length : undefined;
-  const firstFreeMock = mocks.find((mock) => mock.isFreeEligible);
-  const firstStudyMode: ExamAttemptMode = freeMocksRemaining > 0 ? 'TIMED' : 'TUTOR';
-  const canStartFreeStudy =
-    !hasActivePass &&
-    firstFreeMock !== undefined &&
-    (firstStudyMode === 'TIMED' ? freeMocksRemaining > 0 : freeTutorRemaining > 0);
+  const examsHaveLoaded = mocksLoaded && mocksError === null;
+  const totalQuestions = examsHaveLoaded ? totalQuestionCount(mocks) : null;
+  const firstFreeMock = examsHaveLoaded ? (selectFreePreviewMock(mocks) ?? undefined) : undefined;
+  const firstStudyMode: ExamAttemptMode = 'TIMED';
+  const canStartFreeStudy = !hasActivePass && firstFreeMock !== undefined && activeAttempt === null;
+
+  const freeTrialGuidance =
+    firstFreeMock !== undefined
+      ? `Your department includes 1 free Exit Mock Exam (${firstFreeMock.questionCount} questions). Try it in timed or Practice Mode; every other exam unlocks with Full Access.`
+      : 'Your free Exit Mock preview is not available for this department yet. Pay once to unlock every exam and Practice Mode.';
 
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
   const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
@@ -1118,62 +1162,6 @@ export function App(): React.JSX.Element {
           deviceFingerprint,
         }
       : undefined;
-
-  const renderMockCard = (mock: MockExamItem): React.JSX.Element => {
-    const canTryTimedFree = !hasActivePass && freeMocksRemaining > 0 && mock.isFreeEligible;
-    const canTryPracticeFree = !hasActivePass && freeTutorRemaining > 0 && mock.isFreeEligible;
-
-    return (
-      <li key={mock.id} className="rounded-md border border-border bg-surface-alt p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h4 className="text-[1rem] font-semibold text-text">{mock.title}</h4>
-            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.875rem] text-muted">
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                <span>{mock.durationMinutes} min</span>
-              </span>
-              <span>{mock.questionCount} questions</span>
-              <span>
-                {hasActivePass
-                  ? 'Full Access'
-                  : mock.isFreeEligible
-                    ? 'Free try available'
-                    : 'Paid access needed'}
-              </span>
-            </p>
-          </div>
-
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <button
-              type="button"
-              disabled={startingAttempt}
-              onClick={() => void handleStartAttempt('TIMED', mock.id, mock.title)}
-              className="ep-btn-primary px-4 text-[0.875rem]"
-            >
-              <Play className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span>
-                {hasActivePass ? 'Start Exam' : canTryTimedFree ? 'Try Free Mock' : 'Unlock Exam'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={startingAttempt}
-              onClick={() => void handleStartAttempt('TUTOR', mock.id, mock.title)}
-              className="ep-btn-secondary text-[0.875rem]"
-            >
-              {hasActivePass
-                ? 'Practice'
-                : canTryPracticeFree
-                  ? 'Try Practice Free'
-                  : 'Unlock Practice'}
-            </button>
-          </div>
-        </div>
-      </li>
-    );
-  };
 
   return (
     <AppShell
@@ -1338,6 +1326,7 @@ export function App(): React.JSX.Element {
                 session?.user.disciplineId ?? transientCheckoutAuth?.disciplineId ?? null
               }
               hasActivePass={hasActivePass}
+              lockedExamTitle={lockedExamTitle}
               withTokenRefresh={withCheckoutToken}
               onCheckoutAuthenticated={(accessToken, disciplineId) => {
                 saveTransientCheckoutToken(accessToken);
@@ -1467,6 +1456,17 @@ export function App(): React.JSX.Element {
                 )}
               </p>
               <div className="flex flex-wrap items-center gap-2 text-[0.875rem] text-muted">
+                {publishedExamSetCount !== undefined && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-alt px-2 py-0.5 font-semibold text-text">
+                    <BookOpen
+                      className="h-3.5 w-3.5 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    {publishedExamSetCount} {publishedExamSetCount === 1 ? 'exam' : 'exams'}{' '}
+                    available
+                  </span>
+                )}
                 <span>{selectedDiscipline?.name ?? 'Your Department'}</span>
                 <button
                   type="button"
@@ -1520,6 +1520,40 @@ export function App(): React.JSX.Element {
             )}
           </section>
 
+          {!hasActivePass && examsHaveLoaded && mocks.length > 0 && (
+            <section
+              aria-labelledby="department-value-heading"
+              className="rounded-xl border border-primary bg-[var(--ep-color-info-bg)] p-4 sm:p-5"
+            >
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[0.75rem] font-bold uppercase tracking-wide text-primary">
+                    Department value
+                  </p>
+                  <h2
+                    id="department-value-heading"
+                    className="mt-1 text-[1.125rem] font-semibold text-text"
+                  >
+                    {exitExamCount} Exit Exams · {modelExamCount} Model Exams · {totalQuestions}{' '}
+                    practice questions
+                  </h2>
+                  <p className="mt-1 text-[0.875rem] text-text">
+                    Your department subscription includes every Exit and Model exam below. One Exit
+                    Mock Exam is free to try in timed and Practice Mode.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('checkout')}
+                  className="ep-btn-primary w-full shrink-0 sm:w-auto"
+                >
+                  <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>Unlock All Exams</span>
+                </button>
+              </div>
+            </section>
+          )}
+
           {mocksLoaded &&
             mocksError === null &&
             canStartFreeStudy &&
@@ -1531,41 +1565,52 @@ export function App(): React.JSX.Element {
               >
                 <div className="min-w-0">
                   <p className="text-[0.8125rem] font-bold uppercase tracking-wide text-primary">
-                    Start here · Free
+                    Start here · Free Exit Mock
                   </p>
                   <h2
                     id="start-studying-heading"
                     className="mt-1 text-[1.125rem] font-semibold text-text"
                   >
-                    {firstStudyMode === 'TIMED' ? 'Try a timed mock' : 'Try Practice mode'}
+                    Try your department free sample
                   </h2>
                   <p className="mt-1 text-[0.9375rem] text-text">
                     {firstFreeMock.title} · {firstFreeMock.questionCount} questions ·{' '}
                     {firstFreeMock.durationMinutes} minutes
                   </p>
                   <p className="mt-1 text-[0.875rem] text-muted">
-                    {firstStudyMode === 'TIMED'
-                      ? 'Your first timed mock is free. Review your answers when you finish.'
-                      : 'Your free Practice mock shows answers and explanations as you go.'}
+                    This is your department’s free Exit Mock. Launch it in timed exam mode or
+                    Practice Mode to see answers and explanations. Every other exam unlocks with
+                    Full Access.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={startingAttempt}
-                  onClick={() =>
-                    void handleStartAttempt(firstStudyMode, firstFreeMock.id, firstFreeMock.title)
-                  }
-                  className="ep-btn-primary w-full shrink-0 sm:w-auto"
-                >
-                  <Play className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                  <span>
-                    {startingAttempt
-                      ? 'Starting...'
-                      : firstStudyMode === 'TIMED'
-                        ? 'Start free timed mock'
-                        : 'Start free Practice mock'}
-                  </span>
-                </button>
+                <div className="flex flex-col gap-2 sm:flex-row sm:shrink-0">
+                  <button
+                    type="button"
+                    disabled={startingAttempt}
+                    onClick={() =>
+                      void handleStartAttempt(firstStudyMode, firstFreeMock.id, firstFreeMock.title)
+                    }
+                    className="ep-btn-primary w-full sm:w-auto"
+                  >
+                    <Play className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{startingAttempt ? 'Starting...' : 'Start free timed exam'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={startingAttempt}
+                    onClick={() =>
+                      void handleStartAttempt('TUTOR', firstFreeMock.id, firstFreeMock.title)
+                    }
+                    className="ep-btn-secondary w-full sm:w-auto"
+                  >
+                    <BookCheck
+                      className="h-5 w-5 shrink-0 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>{startingAttempt ? 'Starting...' : 'Practice mode (free)'}</span>
+                  </button>
+                </div>
               </section>
             )}
 
@@ -1636,32 +1681,72 @@ export function App(): React.JSX.Element {
             }
           >
             <section aria-labelledby="mock-exams-heading" className="ep-card">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 id="mock-exams-heading" className="text-[1.25rem] font-semibold text-text">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                <div className="min-w-0">
+                  <p className="text-[0.75rem] font-bold uppercase tracking-wide text-primary">
+                    Your department catalog
+                  </p>
+                  <h2
+                    id="mock-exams-heading"
+                    className="mt-1 text-[1.25rem] font-semibold text-text"
+                  >
                     Exams &amp; Practice
                   </h2>
+                  <p className="mt-2 text-[0.9375rem] font-semibold text-text">
+                    {examsHaveLoaded
+                      ? `${mocks.length} ${mocks.length === 1 ? 'exam is' : 'exams are'} available in ${
+                          selectedDiscipline?.name ?? 'your department'
+                        } — ${totalQuestions} ${totalQuestions === 1 ? 'question' : 'questions'} in total`
+                      : mocksError !== null
+                        ? 'Could not load your department exams.'
+                        : 'Loading your department exams...'}
+                  </p>
+                  {examsHaveLoaded && mocks.length > 0 && (
+                    <p className="mt-0.5 text-[0.8125rem] text-muted">
+                      {countFreeEligibleExams(mocks)} free preview · {countPaidExams(mocks)} locked
+                      with Full Access
+                    </p>
+                  )}
                   <p className="mt-1 text-[0.875rem] text-muted">
-                    Try one timed mock and one full mock in Practice for free. Timed mocks help you
-                    practice answering within the exam time limit. In timed exams, see answers after
-                    you finish. In Practice, see each answer as you go. Other exams and topic
-                    practice need paid access.
+                    {mocksError !== null
+                      ? 'Check your connection and tap Retry below to try again.'
+                      : !examsHaveLoaded
+                        ? 'Checking which exams are available for your department.'
+                        : hasActivePass
+                          ? 'Full Access is active. Every exam and Practice Mode is unlocked.'
+                          : freeTrialGuidance}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={startingAttempt}
-                  onClick={() => void handleStartAttempt('TUTOR')}
-                  className="ep-btn-secondary w-full text-[0.875rem] sm:w-auto"
-                >
-                  <BookCheck
-                    className="h-5 w-5 shrink-0 text-primary"
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                  <span>Practice Questions</span>
-                </button>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4 min-w-0 flex-1">
+                    <div className="rounded-lg border border-border bg-surface-alt px-4 py-3 sm:flex-none flex-1">
+                      <p className="text-[1.75rem] font-bold leading-none text-text">
+                        {examsHaveLoaded ? mocks.length : '—'}
+                      </p>
+                      <p className="mt-1 text-[0.8125rem] text-muted">exams available</p>
+                    </div>
+                    <div className="rounded-lg border border-border bg-surface-alt px-4 py-3 sm:flex-none flex-1">
+                      <p className="text-[1.75rem] font-bold leading-none text-text">
+                        {examsHaveLoaded ? totalQuestions : '—'}
+                      </p>
+                      <p className="mt-1 text-[0.8125rem] text-muted">questions total</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={startingAttempt}
+                    onClick={() => void handleStartAttempt('TUTOR')}
+                    className="ep-btn-secondary w-full text-[0.875rem] sm:w-auto"
+                  >
+                    <BookCheck
+                      className="h-5 w-5 shrink-0 text-primary"
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                    <span>Practice Questions</span>
+                  </button>
+                </div>
               </div>
 
               {mocksLoading && (
@@ -1697,72 +1782,137 @@ export function App(): React.JSX.Element {
 
               {!mocksLoading && mocksError === null && mocks.length > 0 && (
                 <div className="mt-5 space-y-6">
+                  <div
+                    role="tablist"
+                    aria-label="Filter exams by type"
+                    className="flex flex-wrap gap-1 rounded-lg border border-border bg-surface-alt p-1"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: 'All', count: mocks.length },
+                        { id: 'exit', label: 'Exit Exams', count: exitExamCount },
+                        { id: 'model', label: 'Model Exams', count: modelExamCount },
+                      ] as const
+                    ).map((tab) => {
+                      const isActive = catalogTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => setCatalogTab(tab.id)}
+                          className={`min-h-[40px] flex-1 rounded-md px-3 text-[0.875rem] font-semibold transition-colors sm:flex-none ${
+                            isActive
+                              ? 'bg-surface text-primary shadow-sm'
+                              : 'text-muted hover:text-text'
+                          }`}
+                        >
+                          {tab.label}
+                          <span className="ml-1 text-[0.75rem] font-bold">{tab.count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
                   {[
                     { id: 'exit-exams', title: 'Exit Exams', groups: examCatalog.exitExams },
                     { id: 'model-exams', title: 'Model Exams', groups: examCatalog.modelExams },
-                  ].map((section) => (
-                    <section key={section.id} aria-labelledby={`${section.id}-heading`}>
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <h3
-                          id={`${section.id}-heading`}
-                          className="text-[1.125rem] font-semibold text-text"
-                        >
-                          {section.title}
-                        </h3>
-                        <span className="text-[0.8125rem] text-muted">
-                          {section.groups.reduce((count, group) => count + group.mocks.length, 0)}{' '}
-                          exams
-                        </span>
-                      </div>
-                      {section.groups.length === 0 ? (
-                        <p className="mt-2 text-[0.875rem] text-muted">
-                          No {section.title.toLowerCase()} are available for this department yet.
-                        </p>
-                      ) : (
-                        <div className="mt-2 space-y-2">
-                          {section.groups.map((group) => {
-                            const yearLabel =
-                              group.year === null ? 'Year not specified' : group.year;
-                            const groupKey = `${section.id}:${group.year ?? 'unspecified'}`;
-                            return (
-                              <details
-                                key={groupKey}
-                                open={expandedExamGroups.has(groupKey)}
-                                onToggle={(event) => {
-                                  const isOpen = event.currentTarget.open;
-                                  setExpandedExamGroups((previous) => {
-                                    if (previous.has(groupKey) === isOpen) return previous;
-                                    const next = new Set(previous);
-                                    if (isOpen) {
-                                      next.add(groupKey);
-                                    } else {
-                                      next.delete(groupKey);
-                                    }
-                                    return next;
-                                  });
-                                }}
-                                className="rounded-md border border-border bg-surface-alt"
-                              >
-                                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-md p-3 font-semibold text-text hover:bg-surface">
-                                  <span>{yearLabel}</span>
-                                  <span className="text-[0.8125rem] font-normal text-muted">
-                                    {group.mocks.length}{' '}
-                                    {group.mocks.length === 1 ? 'exam' : 'exams'} · View exams
-                                  </span>
-                                </summary>
-                                <ul className="space-y-3 px-3 pb-3">
-                                  {group.mocks.map(renderMockCard)}
-                                </ul>
-                              </details>
-                            );
-                          })}
+                  ]
+                    .filter(
+                      (section) =>
+                        catalogTab === 'all' ||
+                        (catalogTab === 'exit' && section.id === 'exit-exams') ||
+                        (catalogTab === 'model' && section.id === 'model-exams'),
+                    )
+                    .map((section) => (
+                      <section key={section.id} aria-labelledby={`${section.id}-heading`}>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <h3
+                            id={`${section.id}-heading`}
+                            className="text-[1.125rem] font-semibold text-text"
+                          >
+                            {section.title}
+                          </h3>
+                          <span className="text-[0.8125rem] text-muted">
+                            {section.groups.reduce((count, group) => count + group.mocks.length, 0)}{' '}
+                            {section.groups.reduce(
+                              (count, group) => count + group.mocks.length,
+                              0,
+                            ) === 1
+                              ? 'exam'
+                              : 'exams'}
+                          </span>
                         </div>
-                      )}
-                    </section>
-                  ))}
+                        {section.groups.length === 0 ? (
+                          <p className="mt-2 text-[0.875rem] text-muted">
+                            No {section.title.toLowerCase()} are available for this department yet.
+                          </p>
+                        ) : (
+                          <div className="mt-2 space-y-2">
+                            {section.groups.map((group) => {
+                              const yearLabel =
+                                group.year === null ? 'Year not specified' : String(group.year);
+                              return (
+                                <section key={yearLabel} className="mt-3 space-y-2">
+                                  <h4 className="text-[0.9375rem] font-semibold text-text">
+                                    {yearLabel}
+                                  </h4>
+                                  <ul className="mt-1 space-y-3">
+                                    {group.mocks.map((mock) => (
+                                      <ExamCatalogCard
+                                        key={mock.id}
+                                        mock={mock}
+                                        context={{
+                                          hasActivePass,
+                                          freeMocksRemaining,
+                                          freeTutorRemaining,
+                                        }}
+                                        starting={startingAttempt}
+                                        onStart={(mode, exam) =>
+                                          void handleStartAttempt(mode, exam.id, exam.title)
+                                        }
+                                        onUnlock={openExamCheckout}
+                                      />
+                                    ))}
+                                  </ul>
+                                </section>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+                    ))}
                 </div>
               )}
             </section>
+
+            {!mocksLoading && blueprintModules.length > 0 && (
+              <section aria-labelledby="practice-sets-heading" className="ep-card mt-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 id="practice-sets-heading" className="text-[1.125rem] font-semibold text-text">
+                    Practice Sets
+                  </h2>
+                  <span className="text-[0.8125rem] text-muted">
+                    {blueprintModules.length} topic{blueprintModules.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <ul className="mt-3 space-y-3">
+                  {blueprintModules.map((module) => (
+                    <PracticeSetCard
+                      key={module.id}
+                      module={module}
+                      hasActivePass={hasActivePass}
+                      starting={startingAttempt}
+                      onStartPractice={(m) => {
+                        void handleStartAttempt('TUTOR', undefined, `Practice: ${m.title}`, m.id);
+                      }}
+                      onUnlock={() => navigate('checkout')}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <div className="space-y-4 sm:space-y-6">
               <section aria-labelledby="offline-study-heading" className="ep-card">

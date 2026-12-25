@@ -32,7 +32,6 @@ interface StoredUser {
   institutionId: string | null;
   freeMocksUsed: number;
   dataSaverPref: boolean;
-  e164Phone: string;
   email: string | null;
   emailVerified: boolean;
   passwordHash: string | null;
@@ -66,7 +65,6 @@ interface InMemoryAuthHarness {
   readonly sessions: StoredSession[];
   seedChallenge(opts?: {
     id?: string;
-    e164Phone?: string;
     code?: string;
     channel?: OtpChannel;
     targetEmail?: string | null;
@@ -85,17 +83,15 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
   const sessions: StoredSession[] = [];
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string): Promise<Date | null> {
+    async findLatestCreatedAtByEmail(email: string, channel?: string): Promise<Date | null> {
       const matching = challenges
-        .filter(
-          (r) => r.e164Phone === e164Phone && (channel === undefined || r.channel === channel),
-        )
+        .filter((r) => r.targetEmail === email && (channel === undefined || r.channel === channel))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return matching[0]?.createdAt ?? null;
     },
-    async countRecentByPhone(e164Phone: string, since: Date): Promise<number> {
+    async countRecentByEmail(email: string, since: Date): Promise<number> {
       return challenges.filter(
-        (r) => r.e164Phone === e164Phone && r.createdAt.getTime() >= since.getTime(),
+        (r) => r.targetEmail === email && r.createdAt.getTime() >= since.getTime(),
       ).length;
     },
     async countRecentByIpHash(requestIpHash: string, since: Date): Promise<number> {
@@ -115,24 +111,6 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
     },
     async findById(id: string): Promise<OtpChallengeRecord | null> {
       return challenges.find((r) => r.id === id) ?? null;
-    },
-    async findRecentVerifiedSignupEmail(
-      e164Phone: string,
-      email: string,
-      since: Date,
-    ): Promise<OtpChallengeRecord | null> {
-      return (
-        challenges.find(
-          (r) =>
-            r.e164Phone === e164Phone &&
-            r.channel === 'EMAIL' &&
-            r.targetEmail === email &&
-            r.purpose === 'signup' &&
-            r.consumedAt !== null &&
-            r.createdAt.getTime() >= since.getTime() &&
-            r.attemptCount < r.maxAttempts,
-        ) ?? null
-      );
     },
     async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
       const idx = challenges.findIndex((r) => r.id === id);
@@ -179,23 +157,10 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
       ) {
         throw new AppError('UNAUTHORIZED', 'Invalid or expired verification code');
       }
-      if (
-        input.requireVerifiedSignupEmail === true &&
-        !challenges.some(
-          (candidate) =>
-            candidate.e164Phone === input.e164Phone &&
-            candidate.channel === 'EMAIL' &&
-            candidate.targetEmail === input.signupEmail &&
-            candidate.purpose === 'signup' &&
-            candidate.consumedAt !== null &&
-            candidate.attemptCount < candidate.maxAttempts &&
-            candidate.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
-        )
-      ) {
-        throw new AppError('UNAUTHORIZED', 'Email verification required');
-      }
-
-      let user = users.find((u) => u.e164Phone === input.e164Phone);
+      let user =
+        (input.signupEmail !== undefined && input.signupEmail !== null
+          ? users.find((u) => u.email === input.signupEmail)
+          : undefined);
       if (user !== undefined) {
         if (user.status !== 'ACTIVE') {
           throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
@@ -213,7 +178,6 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           institutionId: null,
           freeMocksUsed: 0,
           dataSaverPref: false,
-          e164Phone: input.e164Phone,
           email: input.signupEmail ?? null,
           emailVerified: input.emailVerifiedAt !== undefined && input.emailVerifiedAt !== null,
           passwordHash: input.passwordHash ?? null,
@@ -309,7 +273,7 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
           institutionId: user.institutionId,
           freeMocksUsed: user.freeMocksUsed,
           dataSaverPref: user.dataSaverPref,
-          phone: user.e164Phone,
+          phone: user.email ?? '',
           email: user.email,
           emailVerified: user.emailVerified,
         },
@@ -328,15 +292,14 @@ function createHarness(nowFn: () => Date): InMemoryAuthHarness {
     sessions,
     seedChallenge(opts = {}): OtpChallengeRecord {
       const id = opts.id ?? randomUUID();
-      const e164Phone = opts.e164Phone ?? '+251911234567';
       const code = opts.code ?? '483921';
+      const subject = opts.targetEmail ?? 'student@example.com';
       const record: OtpChallengeRecord = {
         id,
-        e164Phone,
         channel: opts.channel,
-        targetEmail: opts.targetEmail,
+        targetEmail: subject,
         purpose: opts.purpose,
-        codeHash: hashOtpCode({ challengeId: id, e164Phone, code, pepper: TEST_PEPPER }),
+        codeHash: hashOtpCode({ challengeId: id, subject, code, pepper: TEST_PEPPER }),
         attemptCount: opts.attemptCount ?? 0,
         maxAttempts: opts.maxAttempts ?? 5,
         requestIpHash: 'ip-hash',
@@ -421,10 +384,10 @@ test('verifyOtp upserts user/device, issues 15m JWT + hashed refresh token, and 
   assert.ok(!logs.includes(result.accessToken));
   assert.ok(!logs.includes(result.refreshToken));
   assert.ok(!logs.includes('+251911234567'));
-  assert.ok(logs.includes('+2519****4567'));
+  assert.ok(logs.includes('otp_verify_succeeded'));
 });
 
-test('signup requires a verified email OTP before the phone OTP can create an account', async () => {
+test('email-first signup creates verified user directly from email OTP challenge', async () => {
   const now = new Date('2026-12-11T10:00:00.000Z');
   const harness = createHarness(() => now);
   const emailChallenge = harness.seedChallenge({
@@ -442,37 +405,9 @@ test('signup requires a verified email OTP before the phone OTP can create an ac
     now: () => now,
   });
 
-  await assert.rejects(
-    () =>
-      service.verifyOtp({
-        challengeId: emailChallenge.id,
-        code: '483921',
-        deviceFingerprint: 'fp-android-1',
-        platformLabel: 'Android Chrome',
-        clientIp: '196.188.10.20',
-      }),
-    (err: unknown) => err instanceof AppError && err.statusCode === 400,
-  );
-  assert.equal(harness.users.length, 0);
-
-  const emailResult = await service.verifySignupEmailOtp({
+  const session = await service.verifyOtp({
     challengeId: emailChallenge.id,
     code: '483921',
-    clientIp: '196.188.10.20',
-  });
-  assert.deepEqual(emailResult, { verified: true });
-  assert.equal(harness.users.length, 0);
-  assert.equal(harness.sessions.length, 0);
-
-  const phoneChallenge = harness.seedChallenge({
-    code: '112233',
-    channel: 'SMS',
-    targetEmail: 'student@example.com',
-    purpose: 'signup_phone',
-  });
-  const session = await service.verifyOtp({
-    challengeId: phoneChallenge.id,
-    code: '112233',
     deviceFingerprint: 'fp-android-1',
     platformLabel: 'Android Chrome',
     clientIp: '196.188.10.20',
@@ -484,14 +419,14 @@ test('signup requires a verified email OTP before the phone OTP can create an ac
   assert.equal(harness.sessions.length, 1);
 });
 
-test('signup phone OTP cannot create an account without a recent verified email challenge', async () => {
+test('verifySignupEmailOtp marks email challenge consumed without creating session', async () => {
   const now = new Date('2026-12-11T10:00:00.000Z');
   const harness = createHarness(() => now);
-  const phoneChallenge = harness.seedChallenge({
+  const emailChallenge = harness.seedChallenge({
     code: '112233',
-    channel: 'SMS',
+    channel: 'EMAIL',
     targetEmail: 'student@example.com',
-    purpose: 'signup_phone',
+    purpose: 'signup',
   });
   const service = createOtpVerifyService({
     otpRepository: harness.otpRepo,
@@ -501,22 +436,16 @@ test('signup phone OTP cannot create an account without a recent verified email 
     now: () => now,
   });
 
-  await assert.rejects(
-    () =>
-      service.verifyOtp({
-        challengeId: phoneChallenge.id,
-        code: '112233',
-        deviceFingerprint: 'fp-android-1',
-        platformLabel: 'Android Chrome',
-        clientIp: '196.188.10.20',
-        password: 'ValidPassword123!',
-      }),
-    (err: unknown) => err instanceof AppError && err.statusCode === 401,
-  );
+  const result = await service.verifySignupEmailOtp({
+    challengeId: emailChallenge.id,
+    code: '112233',
+    clientIp: '196.188.10.20',
+  });
+  assert.deepEqual(result, { verified: true });
   assert.equal(harness.users.length, 0);
   assert.equal(harness.sessions.length, 0);
-  assert.equal(
-    harness.challenges.find((entry) => entry.id === phoneChallenge.id)?.consumedAt,
+  assert.notEqual(
+    harness.challenges.find((entry) => entry.id === emailChallenge.id)?.consumedAt,
     null,
   );
 });
@@ -624,7 +553,7 @@ test('verifyOtp enforces max 1 active device, allows revoked slot reuse, and enf
     transferDevice: true,
     clientIp: '127.0.0.1',
   });
-  assert.equal(okTransfer.user.phone, '+251911234567');
+  assert.equal(okTransfer.user.email, 'student@example.com');
   assert.ok(harness.devices.find((d) => d.deviceFingerprint === 'fp-1')?.revokedAt !== null);
 
   // Switching again inside 30 days is blocked with 403.
@@ -653,7 +582,7 @@ test('verifyOtp enforces max 1 active device, allows revoked slot reuse, and enf
     transferDevice: true,
     clientIp: '127.0.0.1',
   });
-  assert.equal(afterCooldown.user.phone, '+251911234567');
+  assert.equal(afterCooldown.user.email, 'student@example.com');
 
   // Revoking active device directly also frees the single slot without cooldown.
   const c4 = harness.seedChallenge({ code: '123456' });
@@ -667,7 +596,7 @@ test('verifyOtp enforces max 1 active device, allows revoked slot reuse, and enf
     platformLabel: 'Android',
     clientIp: '127.0.0.1',
   });
-  assert.equal(reused.user.phone, '+251911234567');
+  assert.equal(reused.user.email, 'student@example.com');
 });
 
 test('verifyOtp rejects weak passwords before consuming challenge', async () => {
@@ -697,7 +626,7 @@ test('verifyOtp rejects weak passwords before consuming challenge', async () => 
   assert.equal(harness.challenges[0]?.consumedAt, null);
 });
 
-test('verifyOtp enforces IP and phone rate throttling with 429', async () => {
+test('verifyOtp enforces IP and subject rate throttling with 429', async () => {
   const now = new Date('2026-12-11T10:00:00.000Z');
   const harness = createHarness(() => now);
   const service = createOtpVerifyService({
@@ -706,11 +635,11 @@ test('verifyOtp enforces IP and phone rate throttling with 429', async () => {
     tokenService: createTokenService({ jwtSecret: TEST_JWT_SECRET }),
     otpHashPepper: TEST_PEPPER,
     ipRateLimiter: createSlidingWindowRateLimiter({ maxRequests: 4, windowSec: 900 }),
-    phoneRateLimiter: createSlidingWindowRateLimiter({ maxRequests: 2, windowSec: 900 }),
+    subjectRateLimiter: createSlidingWindowRateLimiter({ maxRequests: 2, windowSec: 900 }),
     now: () => now,
   });
 
-  const c1 = harness.seedChallenge({ code: '111111', e164Phone: '+251911000001' });
+  const c1 = harness.seedChallenge({ code: '111111', targetEmail: 'rate1@example.com' });
   await assert.rejects(
     () =>
       service.verifyOtp({
@@ -734,7 +663,7 @@ test('verifyOtp enforces IP and phone rate throttling with 429', async () => {
     (err: unknown) => err instanceof AppError && err.statusCode === 401,
   );
 
-  // 3rd attempt for same phone across any IP hits phone throttle.
+  // 3rd attempt for same subject hits subject throttle.
   await assert.rejects(
     () =>
       service.verifyOtp({
@@ -747,21 +676,25 @@ test('verifyOtp enforces IP and phone rate throttling with 429', async () => {
     (err: unknown) => err instanceof AppError && err.statusCode === 429,
   );
 
-  // IP throttle hits on 5th call from same IP across different phones.
-  const c2 = harness.seedChallenge({ code: '222222', e164Phone: '+251911000002' });
-  const c3 = harness.seedChallenge({ code: '333333', e164Phone: '+251911000003' });
-  const c4 = harness.seedChallenge({ code: '444444', e164Phone: '+251911000004' });
-  const c5 = harness.seedChallenge({ code: '555555', e164Phone: '+251911000005' });
-  for (const ch of [c2, c3, c4]) {
+  // IP throttle hits on 5th call from same IP across different subjects.
+  const c2 = harness.seedChallenge({ code: '222222', targetEmail: 'rate2@example.com' });
+  const c3 = harness.seedChallenge({ code: '333333', targetEmail: 'rate3@example.com' });
+  const c4 = harness.seedChallenge({ code: '444444', targetEmail: 'rate4@example.com' });
+  const c5 = harness.seedChallenge({ code: '555555', targetEmail: 'rate5@example.com' });
+  const c6 = harness.seedChallenge({ code: '666666', targetEmail: 'rate6@example.com' });
+  for (const [challenge, code] of [
+    [c2, '222222'],
+    [c3, '333333'],
+    [c4, '444444'],
+  ] as const) {
     await service.verifyOtp({
-      challengeId: ch.id,
-      code: ch.id === c2.id ? '222222' : ch.id === c3.id ? '333333' : '444444',
+      challengeId: challenge.id,
+      code,
       deviceFingerprint: 'fp-1',
       platformLabel: 'Android',
       clientIp: '196.188.99.99',
     });
   }
-  const c6 = harness.seedChallenge({ code: '666666', e164Phone: '+251911000006' });
   await service.verifyOtp({
     challengeId: c6.id,
     code: '666666',
@@ -818,15 +751,14 @@ test('verifyOtp rejects expired challenges, suspended accounts, and malformed in
     institutionId: null,
     freeMocksUsed: 0,
     dataSaverPref: false,
-    e164Phone: '+251911999999',
-    email: null,
+    email: 'suspended@example.com',
     emailVerified: false,
     passwordHash: null,
     lastDeviceSwitchAt: null,
   });
   const suspendedChallenge = harness.seedChallenge({
     code: '654321',
-    e164Phone: '+251911999999',
+    targetEmail: 'suspended@example.com',
   });
   await assert.rejects(
     () =>

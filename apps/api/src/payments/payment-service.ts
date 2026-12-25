@@ -403,6 +403,7 @@ export function createPaymentService(deps: PaymentServiceDeps): PaymentService {
           returnUrl,
           firstName: reserved.customerFirstName,
           lastName: reserved.customerLastName,
+          ...(reserved.email !== undefined ? { email: reserved.email } : {}),
           ...(reserved.phoneNumber !== undefined ? { phoneNumber: reserved.phoneNumber } : {}),
           productTitle: reserved.productName,
         });

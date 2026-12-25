@@ -15,11 +15,9 @@ test('loadApiConfig parses valid environment and applies safe defaults', () => {
   assert.deepEqual(cfg.cspConnectSrc, []);
   assert.equal(cfg.otpTtlSec, 300);
   assert.equal(cfg.otpCooldownSec, 60);
-  assert.equal(cfg.smsProvider, 'mock');
   assert.equal(cfg.emailProvider, 'mock');
-  assert.equal(cfg.smtpPort, 587);
-  assert.equal(cfg.smtpSecure, false);
-  assert.equal(cfg.authRecoveryOtpChannel, 'email');
+  assert.equal(cfg.resendApiKey, undefined);
+  assert.equal(cfg.emailFrom, undefined);
   assert.ok(cfg.otpHashPepper.length > 0);
   assert.ok(cfg.jwtSecret.length > 0);
   assert.equal(cfg.accessTokenTtlSec, 900);
@@ -42,6 +40,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
     OTP_HASH_PEPPER: 'prod_pepper_secret_value',
     OTP_TTL_SEC: '240',
     OTP_COOLDOWN_SEC: '90',
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_placeholder',
+    EMAIL_FROM: 'Exit_Pass <exitpass@gmail.com>',
     JWT_SECRET: 'prod_jwt_secret_value_32_bytes_min',
     ACCESS_TOKEN_TTL_SEC: '600',
     REFRESH_TOKEN_TTL_SEC: '604800',
@@ -65,6 +66,9 @@ test('loadApiConfig normalizes CORS and CSP origins and respects explicit port',
   assert.equal(cfg.chapaBaseUrl, 'https://api.chapa.co/v1');
   assert.equal(cfg.chapaSecretKey, 'CHASECK_TEST-placeholder');
   assert.equal(cfg.chapaTimeoutMs, 5000);
+  assert.equal(cfg.emailProvider, 'resend');
+  assert.equal(cfg.resendApiKey, 're_test_placeholder');
+  assert.equal(cfg.emailFrom, 'Exit_Pass <exitpass@gmail.com>');
 });
 
 test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omission', () => {
@@ -101,33 +105,44 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
         NODE_ENV: 'production',
         CORS_ALLOWED_ORIGINS: 'https://exitpass.et',
       }),
-    /OTP_HASH_PEPPER is required in production/,
+    /EMAIL_PROVIDER=resend is required in production/,
   );
   assert.throws(
     () =>
       loadApiConfig({
         DATABASE_URL: 'postgresql://localhost:5432/db',
-        SMS_PROVIDER: 'afromessage',
+        EMAIL_PROVIDER: 'sendgrid',
       }),
-    /Unsupported SMS_PROVIDER/,
+    /Unsupported EMAIL_PROVIDER/,
   );
   assert.throws(
     () =>
       loadApiConfig({
         DATABASE_URL: 'postgresql://localhost:5432/db',
-        SMS_PROVIDER: 'smsethiopia',
+        EMAIL_PROVIDER: 'resend',
       }),
-    /SMSETHIOPIA_API_KEY is required/,
+    /RESEND_API_KEY is required/,
   );
-  const smsCfg = loadApiConfig({
+  assert.throws(
+    () =>
+      loadApiConfig({
+        DATABASE_URL: 'postgresql://localhost:5432/db',
+        EMAIL_PROVIDER: 'resend',
+        RESEND_API_KEY: 're_test_placeholder',
+      }),
+    /EMAIL_FROM is required/,
+  );
+
+  const resendCfg = loadApiConfig({
     DATABASE_URL: 'postgresql://localhost:5432/db',
-    SMS_PROVIDER: 'smsethiopia',
-    SMSETHIOPIA_API_KEY: 'sms_test_key_placeholder',
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_key_placeholder',
+    EMAIL_FROM: 'Exit_Pass <exitpass@gmail.com>',
   });
-  assert.equal(smsCfg.smsProvider, 'smsethiopia');
-  assert.equal(smsCfg.smsEthiopiaBaseUrl, 'https://smsethiopia.com');
-  assert.equal(smsCfg.smsEthiopiaApiKey, 'sms_test_key_placeholder');
-  assert.equal(smsCfg.smsTimeoutMs, 8000);
+  assert.equal(resendCfg.emailProvider, 'resend');
+  assert.equal(resendCfg.resendApiKey, 're_test_key_placeholder');
+  assert.equal(resendCfg.emailFrom, 'Exit_Pass <exitpass@gmail.com>');
+
   assert.throws(
     () =>
       loadApiConfig({
@@ -143,6 +158,9 @@ test('loadApiConfig rejects invalid DATABASE_URL, port, or production CORS omiss
         NODE_ENV: 'production',
         CORS_ALLOWED_ORIGINS: 'https://exitpass.et',
         OTP_HASH_PEPPER: 'prod_pepper',
+        EMAIL_PROVIDER: 'resend',
+        RESEND_API_KEY: 're_test_placeholder',
+        EMAIL_FROM: 'Exit_Pass <exitpass@gmail.com>',
       }),
     /JWT_SECRET is required in production/,
   );
@@ -212,45 +230,28 @@ test('loadApiConfig parses offline pack storage defaults and explicit S3 options
   assert.equal(s3Cfg.s3Bucket, 'exitpass-local');
 });
 
-test('loadApiConfig validates SMTP settings and recovery OTP channel', () => {
+test('loadApiConfig validates Resend settings and production email provider', () => {
   assert.throws(
     () =>
       loadApiConfig({
         DATABASE_URL: 'postgresql://localhost:5432/db',
-        EMAIL_PROVIDER: 'sendgrid',
+        EMAIL_PROVIDER: 'resend',
+        RESEND_API_KEY: 're_test_placeholder',
       }),
-    /Unsupported EMAIL_PROVIDER/,
-  );
-  assert.throws(
-    () =>
-      loadApiConfig({
-        DATABASE_URL: 'postgresql://localhost:5432/db',
-        EMAIL_PROVIDER: 'smtp',
-      }),
-    /SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM are required/,
-  );
-  assert.throws(
-    () =>
-      loadApiConfig({
-        DATABASE_URL: 'postgresql://localhost:5432/db',
-        AUTH_RECOVERY_OTP_CHANNEL: 'whatsapp',
-      }),
-    /Unsupported AUTH_RECOVERY_OTP_CHANNEL/,
+    /EMAIL_FROM is required/,
   );
 
-  const smtpCfg = loadApiConfig({
+  const cfg = loadApiConfig({
     DATABASE_URL: 'postgresql://localhost:5432/db',
-    EMAIL_PROVIDER: 'smtp',
-    SMTP_HOST: 'smtp.gmail.com',
-    SMTP_PORT: '465',
-    SMTP_USER: 'exitpass@gmail.com',
-    SMTP_PASS: 'app_password_16_chars',
-    SMTP_FROM: 'Exit_Pass <exitpass@gmail.com>',
-    AUTH_RECOVERY_OTP_CHANNEL: 'auto',
+    NODE_ENV: 'production',
+    CORS_ALLOWED_ORIGINS: 'https://exitpass.et',
+    OTP_HASH_PEPPER: 'prod_pepper',
+    JWT_SECRET: 'prod_jwt_secret_value_32_bytes_min',
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_placeholder',
+    EMAIL_FROM: 'Exit_Pass <exitpass@gmail.com>',
   });
-  assert.equal(smtpCfg.emailProvider, 'smtp');
-  assert.equal(smtpCfg.smtpHost, 'smtp.gmail.com');
-  assert.equal(smtpCfg.smtpPort, 465);
-  assert.equal(smtpCfg.smtpSecure, true);
-  assert.equal(smtpCfg.authRecoveryOtpChannel, 'auto');
+  assert.equal(cfg.emailProvider, 'resend');
+  assert.equal(cfg.resendApiKey, 're_test_placeholder');
+  assert.equal(cfg.emailFrom, 'Exit_Pass <exitpass@gmail.com>');
 });

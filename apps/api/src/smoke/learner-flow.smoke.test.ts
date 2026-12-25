@@ -28,7 +28,6 @@ import type {
 import { createOtpChallengeService } from '../auth/otp-service.ts';
 import { createOtpVerifyService } from '../auth/otp-verify-service.ts';
 import { createMockEmailGateway } from '../auth/email-gateway.ts';
-import { createMockSmsGateway } from '../auth/sms-gateway.ts';
 import { createTokenService } from '../auth/token-service.ts';
 import type { CatalogRepository } from '../catalog/catalog-repository.ts';
 import { createCatalogService } from '../catalog/catalog-service.ts';
@@ -219,7 +218,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
     string,
     {
       id: string;
-      phone: string;
+      email: string;
       role: 'LEARNER';
       status: UserStatus;
       displayName: string | null;
@@ -342,18 +341,18 @@ function createSmokeHarness(): SmokeSmokeHarness {
     );
 
   const otpRepo: OtpChallengeRepository = {
-    async findLatestCreatedAtByPhone(e164Phone: string, channel?: string) {
+    async findLatestCreatedAtByEmail(email: string, channel?: string) {
       return (
         otpChallenges
           .filter(
-            (c) => c.e164Phone === e164Phone && (channel === undefined || c.channel === channel),
+            (c) => c.targetEmail === email && (channel === undefined || c.channel === channel),
           )
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]?.createdAt ?? null
       );
     },
-    async countRecentByPhone(e164Phone: string, since: Date) {
+    async countRecentByEmail(email: string, since: Date) {
       return otpChallenges.filter(
-        (c) => c.e164Phone === e164Phone && c.createdAt.getTime() >= since.getTime(),
+        (c) => c.targetEmail === email && c.createdAt.getTime() >= since.getTime(),
       ).length;
     },
     async countRecentByIpHash(requestIpHash: string, since: Date) {
@@ -373,20 +372,6 @@ function createSmokeHarness(): SmokeSmokeHarness {
     },
     async findById(id: string) {
       return otpChallenges.find((c) => c.id === id) ?? null;
-    },
-    async findRecentVerifiedSignupEmail(e164Phone: string, email: string, since: Date) {
-      return (
-        otpChallenges.find(
-          (c) =>
-            c.e164Phone === e164Phone &&
-            c.channel === 'EMAIL' &&
-            c.targetEmail === email &&
-            c.purpose === 'signup' &&
-            c.consumedAt !== null &&
-            c.createdAt.getTime() >= since.getTime() &&
-            c.attemptCount < c.maxAttempts,
-        ) ?? null
-      );
     },
     async consumeChallenge(id: string, now: Date, maxAttempts: number) {
       const idx = otpChallenges.findIndex((c) => c.id === id);
@@ -428,27 +413,13 @@ function createSmokeHarness(): SmokeSmokeHarness {
       if (challenge === undefined || challenge.consumedAt !== null) {
         throw new AppError('UNAUTHORIZED', 'Invalid challenge');
       }
-      if (
-        input.requireVerifiedSignupEmail === true &&
-        !otpChallenges.some(
-          (candidate) =>
-            candidate.e164Phone === input.e164Phone &&
-            candidate.channel === 'EMAIL' &&
-            candidate.targetEmail === input.signupEmail &&
-            candidate.purpose === 'signup' &&
-            candidate.consumedAt !== null &&
-            candidate.attemptCount < candidate.maxAttempts &&
-            candidate.createdAt.getTime() >= input.now.getTime() - 15 * 60 * 1000,
-        )
-      ) {
-        throw new AppError('UNAUTHORIZED', 'Email verification required');
-      }
       otpChallenges[idx] = { ...challenge, consumedAt: input.now };
-      let user = [...users.values()].find((u) => u.phone === input.e164Phone);
+      const resolvedEmail = input.signupEmail ?? '';
+      let user = [...users.values()].find((u) => u.email === resolvedEmail && resolvedEmail !== '');
       if (user === undefined) {
         user = {
           id: randomUUID(),
-          phone: input.e164Phone,
+          email: resolvedEmail,
           role: 'LEARNER',
           status: 'ACTIVE',
           displayName: null,
@@ -471,7 +442,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
         institutionId: user.institutionId,
         freeMocksUsed: user.freeMocksUsed,
         dataSaverPref: user.dataSaverPref,
-        phone: user.phone,
+        phone: user.email ?? '',
       };
       return {
         user: userView,
@@ -545,6 +516,9 @@ function createSmokeHarness(): SmokeSmokeHarness {
         ],
       };
     },
+    async listBlueprintModules() {
+      return { modules: [] };
+    },
   };
 
   const profileRepo: ProfileRepository = {
@@ -570,7 +544,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
         institutionId: user.institutionId,
         freeMocksUsed: user.freeMocksUsed,
         dataSaverPref: user.dataSaverPref,
-        phone: user.phone,
+        phone: user.email ?? '',
       };
     },
     async exportUserData(userId, now = new Date()) {
@@ -587,18 +561,18 @@ function createSmokeHarness(): SmokeSmokeHarness {
           institutionId: user.institutionId,
           freeMocksUsed: user.freeMocksUsed,
           dataSaverPref: user.dataSaverPref,
-          phone: user.phone,
+phone: user.email ?? '',
         },
         attempts: [],
         orders: [],
         entitlements: [],
       };
     },
-    async eraseUserAccount(userId, confirmationE164Phone, now = new Date()) {
+    async eraseUserAccount(userId, confirmationEmail, now = new Date()) {
       const user = users.get(userId);
       if (user === undefined) throw new AppError('NOT_FOUND', 'User not found');
-      if (user.phone !== confirmationE164Phone) {
-        throw new AppError('VALIDATION_ERROR', 'Confirmation phone mismatch');
+      if (user.email !== confirmationEmail) {
+        throw new AppError('VALIDATION_ERROR', 'Confirmation email mismatch');
       }
       user.status = 'ERASED';
       return {
@@ -984,7 +958,7 @@ function createSmokeHarness(): SmokeSmokeHarness {
         productName: 'Computer Science Season Pass',
         customerFirstName: 'Abebe',
         customerLastName: 'Kebede',
-        phoneNumber: users.get(input.userId)?.phone,
+        phoneNumber: users.get(input.userId)?.email ?? '',
       };
     },
     async saveCheckoutUrl(paymentId, checkoutUrl) {
@@ -1426,13 +1400,8 @@ function createSmokeHarness(): SmokeSmokeHarness {
     config,
     checkDbHealth: async () => true,
     tokenService,
-    otpService: createOtpChallengeService({
+otpService: createOtpChallengeService({
       repository: otpRepo,
-      smsGateway: createMockSmsGateway({
-        onSend: (msg) => {
-          latestOtpCode = msg.code;
-        },
-      }),
       emailGateway: createMockEmailGateway({
         onSend: (msg) => {
           latestOtpCode = msg.code;
@@ -1489,39 +1458,14 @@ test('P8-02 end-to-end learner flow: OTP login -> free timed mock and full-pract
     const healthRes = await app.inject({ method: 'GET', url: '/health' });
     assert.equal(healthRes.statusCode, 200);
 
-    // 2. OTP Login
+    // 2. Email-first OTP Login (zero SMS required)
     const otpReqRes = await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
-      payload: { phone: '0911234567', email: 'smoke.student@gmail.com', consentAccepted: true },
+      payload: { email: 'smoke.student@gmail.com', consentAccepted: true },
     });
     assert.equal(otpReqRes.statusCode, 202);
-    const emailChallengeId = otpReqRes.json<{ challengeId: string }>().challengeId;
-    const emailCode = harness.getLatestOtpCode();
-    assert.ok(emailCode !== undefined && /^\d{6}$/.test(emailCode));
-
-    const emailVerifyRes = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/otp/verify-email',
-      payload: {
-        challengeId: emailChallengeId,
-        code: emailCode,
-      },
-    });
-    assert.equal(emailVerifyRes.statusCode, 200);
-
-    const phoneReqRes = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/otp/request',
-      payload: {
-        phone: '0911234567',
-        email: 'smoke.student@gmail.com',
-        purpose: 'signup_phone',
-        consentAccepted: true,
-      },
-    });
-    assert.equal(phoneReqRes.statusCode, 202);
-    const { challengeId } = phoneReqRes.json<{ challengeId: string }>();
+    const { challengeId } = otpReqRes.json<{ challengeId: string }>();
     const otpCode = harness.getLatestOtpCode();
     assert.ok(otpCode !== undefined && /^\d{6}$/.test(otpCode));
 

@@ -1,11 +1,9 @@
 import type { OtpChannel, PrismaClient } from '@prisma/client';
 
-export type OtpPurpose = 'signup' | 'signup_phone' | 'recover' | 'delete';
-export const SIGNUP_EMAIL_PROOF_TTL_MS = 15 * 60 * 1000;
+export type OtpPurpose = 'signup' | 'recover' | 'delete';
 
 export interface CreateOtpChallengeInput {
   readonly id: string;
-  readonly e164Phone: string;
   readonly channel?: OtpChannel | undefined;
   readonly targetEmail?: string | null | undefined;
   readonly purpose?: OtpPurpose | undefined;
@@ -17,7 +15,6 @@ export interface CreateOtpChallengeInput {
 
 export interface OtpChallengeRecord {
   readonly id: string;
-  readonly e164Phone: string;
   readonly channel?: OtpChannel | undefined;
   readonly targetEmail?: string | null | undefined;
   readonly purpose?: string | undefined;
@@ -38,24 +35,19 @@ export interface OtpAccountSummary {
 }
 
 export interface OtpAccountLookupRepository {
-  findByPhone(e164Phone: string): Promise<OtpAccountSummary | null>;
-  isEmailRegisteredToOtherPhone(email: string, e164Phone: string): Promise<boolean>;
+  findByEmail(email: string): Promise<OtpAccountSummary | null>;
 }
 
 export interface OtpChallengeRepository {
-  findLatestCreatedAtByPhone(e164Phone: string, channel?: OtpChannel): Promise<Date | null>;
-  countRecentByPhone(e164Phone: string, since: Date): Promise<number>;
+  findLatestCreatedAtByEmail(email: string, channel?: OtpChannel): Promise<Date | null>;
+  countRecentByEmail(email: string, since: Date): Promise<number>;
   countRecentByIpHash(requestIpHash: string, since: Date): Promise<number>;
   create(input: CreateOtpChallengeInput): Promise<OtpChallengeRecord>;
   findById(id: string): Promise<OtpChallengeRecord | null>;
-  findRecentVerifiedSignupEmail(
-    e164Phone: string,
-    email: string,
-    since: Date,
-  ): Promise<OtpChallengeRecord | null>;
   consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean>;
   incrementAttemptCount(id: string): Promise<OtpChallengeRecord>;
   lockChallenge(id: string, lockedAt: Date): Promise<void>;
+  deleteById?(id: string): Promise<void>;
 }
 
 /** Prisma-backed repository for `otp_challenges`. */
@@ -63,22 +55,19 @@ export function createPrismaOtpChallengeRepository(
   prisma: Pick<PrismaClient, 'otpChallenge'>,
 ): OtpChallengeRepository {
   return {
-    async findLatestCreatedAtByPhone(
-      e164Phone: string,
-      channel?: OtpChannel,
-    ): Promise<Date | null> {
+    async findLatestCreatedAtByEmail(email: string, channel?: OtpChannel): Promise<Date | null> {
       const latest = await prisma.otpChallenge.findFirst({
-        where: { e164Phone, ...(channel !== undefined ? { channel } : {}) },
+        where: { targetEmail: email, ...(channel !== undefined ? { channel } : {}) },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       });
       return latest?.createdAt ?? null;
     },
 
-    async countRecentByPhone(e164Phone: string, since: Date): Promise<number> {
+    async countRecentByEmail(email: string, since: Date): Promise<number> {
       return prisma.otpChallenge.count({
         where: {
-          e164Phone,
+          targetEmail: email,
           createdAt: { gte: since },
         },
       });
@@ -97,8 +86,7 @@ export function createPrismaOtpChallengeRepository(
       return prisma.otpChallenge.create({
         data: {
           id: input.id,
-          e164Phone: input.e164Phone,
-          channel: input.channel ?? 'SMS',
+          channel: input.channel ?? 'EMAIL',
           targetEmail: input.targetEmail ?? null,
           purpose: input.purpose ?? 'signup',
           codeHash: input.codeHash,
@@ -113,25 +101,6 @@ export function createPrismaOtpChallengeRepository(
       return prisma.otpChallenge.findUnique({
         where: { id },
       });
-    },
-
-    async findRecentVerifiedSignupEmail(
-      e164Phone: string,
-      email: string,
-      since: Date,
-    ): Promise<OtpChallengeRecord | null> {
-      const candidates = await prisma.otpChallenge.findMany({
-        where: {
-          e164Phone,
-          channel: 'EMAIL',
-          targetEmail: email,
-          purpose: 'signup',
-          consumedAt: { not: null },
-          createdAt: { gte: since },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      return candidates.find((candidate) => candidate.attemptCount < candidate.maxAttempts) ?? null;
     },
 
     async consumeChallenge(id: string, now: Date, maxAttempts: number): Promise<boolean> {
@@ -160,48 +129,39 @@ export function createPrismaOtpChallengeRepository(
         data: { consumedAt: lockedAt },
       });
     },
+
+    async deleteById(id: string): Promise<void> {
+      await prisma.otpChallenge.deleteMany({
+        where: { id },
+      });
+    },
   };
 }
 
-/** Prisma-backed account lookup for hybrid OTP channel routing and registered-email recovery. */
+/** Prisma-backed account lookup for email-first OTP auth. */
 export function createPrismaOtpAccountLookupRepository(
-  prisma: Pick<PrismaClient, 'phoneIdentity' | 'user'>,
+  prisma: Pick<PrismaClient, 'user'>,
 ): OtpAccountLookupRepository {
   return {
-    async findByPhone(e164Phone: string): Promise<OtpAccountSummary | null> {
-      const identity = await prisma.phoneIdentity.findUnique({
-        where: { e164Phone },
-        select: {
-          user: {
-            select: {
-              id: true,
-              status: true,
-              email: true,
-              emailVerifiedAt: true,
-            },
-          },
-        },
-      });
-      if (identity === null) {
-        return null;
-      }
-      return {
-        userId: identity.user.id,
-        status: identity.user.status,
-        email: identity.user.email,
-        emailVerifiedAt: identity.user.emailVerifiedAt,
-      };
-    },
-
-    async isEmailRegisteredToOtherPhone(email: string, e164Phone: string): Promise<boolean> {
-      const existing = await prisma.user.findUnique({
+    async findByEmail(email: string): Promise<OtpAccountSummary | null> {
+      const user = await prisma.user.findUnique({
         where: { email },
         select: {
           id: true,
-          phoneIdentity: { select: { e164Phone: true } },
+          status: true,
+          email: true,
+          emailVerifiedAt: true,
         },
       });
-      return existing !== null && existing.phoneIdentity?.e164Phone !== e164Phone;
+      if (user === null) {
+        return null;
+      }
+      return {
+        userId: user.id,
+        status: user.status,
+email: user.email,
+        emailVerifiedAt: user.emailVerifiedAt,
+      };
     },
   };
 }

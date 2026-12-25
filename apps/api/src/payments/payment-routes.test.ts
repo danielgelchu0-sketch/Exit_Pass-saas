@@ -109,7 +109,7 @@ function createPaymentTestSetup(options?: {
       id: string;
       status: UserStatus;
       displayName: string | null;
-      phoneIdentity: { e164Phone: string } | null;
+      contactPhone: string | null;
     }
   >([
     [
@@ -118,7 +118,7 @@ function createPaymentTestSetup(options?: {
         id: USER_ID,
         status: 'ACTIVE',
         displayName: 'Abebe Bikila',
-        phoneIdentity: { e164Phone: '+251911223344' },
+        contactPhone: '+251911223344',
       },
     ],
     [
@@ -127,7 +127,7 @@ function createPaymentTestSetup(options?: {
         id: OTHER_USER_ID,
         status: 'ACTIVE',
         displayName: 'Kebede Tesfaye',
-        phoneIdentity: { e164Phone: '+251922334455' },
+        contactPhone: '+251922334455',
       },
     ],
   ]);

@@ -1,8 +1,6 @@
 export type NodeEnv = 'development' | 'test' | 'production';
 export type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
-export type SmsProvider = 'mock' | 'smsethiopia';
-export type EmailProvider = 'mock' | 'smtp';
-export type RecoveryOtpChannel = 'email' | 'sms' | 'auto';
+export type EmailProvider = 'mock' | 'resend';
 export type OfflinePackStorageMode = 'local' | 's3';
 
 const DEV_ONLY_OTP_PEPPER = 'dev_only_otp_pepper_not_for_production';
@@ -12,14 +10,19 @@ export const DEV_ONLY_OFFLINE_PACK_MASTER_KEY =
 export const DEFAULT_OFFLINE_PACK_STORAGE_DIR = '.data/offline-packs';
 export const DEFAULT_ACCESS_TOKEN_TTL_SEC = 900;
 export const DEFAULT_REFRESH_TOKEN_TTL_SEC = 2_592_000;
-export const DEFAULT_SMSETHIOPIA_BASE_URL = 'https://smsethiopia.com';
-export const DEFAULT_SMS_TIMEOUT_MS = 8000;
-export const DEFAULT_SMTP_PORT = 587;
 export const DEFAULT_CHAPA_BASE_URL = 'https://api.chapa.co/v1';
 export const DEFAULT_CHAPA_TIMEOUT_MS = 8000;
+export const DEFAULT_DB_CONNECTION_LIMIT = 5;
+export const DEFAULT_DB_POOL_TIMEOUT_SEC = 30;
+export const DEFAULT_DB_MAX_RETRIES = 5;
+export const DEFAULT_DB_RETRY_BASE_DELAY_MS = 2000;
 
 export interface ApiConfig {
   readonly databaseUrl: string;
+  readonly dbConnectionLimit: number;
+  readonly dbPoolTimeoutSec: number;
+  readonly dbMaxRetries: number;
+  readonly dbRetryBaseDelayMs: number;
   readonly port: number;
   readonly host: string;
   readonly nodeEnv: NodeEnv;
@@ -29,18 +32,9 @@ export interface ApiConfig {
   readonly otpTtlSec: number;
   readonly otpCooldownSec: number;
   readonly otpHashPepper: string;
-  readonly smsProvider: SmsProvider;
-  readonly smsEthiopiaBaseUrl: string;
-  readonly smsEthiopiaApiKey: string | undefined;
-  readonly smsTimeoutMs: number;
   readonly emailProvider: EmailProvider;
-  readonly smtpHost: string | undefined;
-  readonly smtpPort: number;
-  readonly smtpUser: string | undefined;
-  readonly smtpPass: string | undefined;
-  readonly smtpFrom: string | undefined;
-  readonly smtpSecure: boolean;
-  readonly authRecoveryOtpChannel: RecoveryOtpChannel;
+  readonly resendApiKey: string | undefined;
+  readonly emailFrom: string | undefined;
   readonly jwtSecret: string;
   readonly accessTokenTtlSec: number;
   readonly refreshTokenTtlSec: number;
@@ -87,6 +81,77 @@ function parseDatabaseUrl(raw: string | undefined): string {
   }
 
   return value;
+}
+
+function parseDbConnectionLimit(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (value === undefined || value.length === 0) {
+    return DEFAULT_DB_CONNECTION_LIMIT;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid DB_CONNECTION_LIMIT: "${raw}"`);
+  }
+  const limit = Number(value);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
+    throw new Error(`DB_CONNECTION_LIMIT out of range (1-1000): "${raw}"`);
+  }
+  return limit;
+}
+
+function parseDbPoolTimeoutSec(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (value === undefined || value.length === 0) {
+    return DEFAULT_DB_POOL_TIMEOUT_SEC;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid DB_POOL_TIMEOUT_SEC: "${raw}"`);
+  }
+  const timeout = Number(value);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300) {
+    throw new Error(`DB_POOL_TIMEOUT_SEC out of range (1-300): "${raw}"`);
+  }
+  return timeout;
+}
+
+function parseDbMaxRetries(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (value === undefined || value.length === 0) {
+    return DEFAULT_DB_MAX_RETRIES;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid DB_MAX_RETRIES: "${raw}"`);
+  }
+  const retries = Number(value);
+  if (!Number.isInteger(retries) || retries < 0 || retries > 20) {
+    throw new Error(`DB_MAX_RETRIES out of range (0-20): "${raw}"`);
+  }
+  return retries;
+}
+
+function parseDbRetryBaseDelayMs(raw: string | undefined): number {
+  const value = raw?.trim();
+  if (value === undefined || value.length === 0) {
+    return DEFAULT_DB_RETRY_BASE_DELAY_MS;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid DB_RETRY_BASE_DELAY_MS: "${raw}"`);
+  }
+  const delay = Number(value);
+  if (!Number.isInteger(delay) || delay < 100 || delay > 60000) {
+    throw new Error(`DB_RETRY_BASE_DELAY_MS out of range (100-60000): "${raw}"`);
+  }
+  return delay;
+}
+
+function appendConnectionPoolParams(
+  databaseUrl: string,
+  connectionLimit: number,
+  poolTimeoutSec: number,
+): string {
+  const url = new URL(databaseUrl);
+  url.searchParams.set('connection_limit', String(connectionLimit));
+  url.searchParams.set('pool_timeout', String(poolTimeoutSec));
+  return url.toString();
 }
 
 function parsePort(raw: string | undefined): number {
@@ -172,56 +237,14 @@ function parseJwtSecret(raw: string | undefined, nodeEnv: NodeEnv): string {
   return DEV_ONLY_JWT_SECRET;
 }
 
-function parseSmsProvider(raw: string | undefined): SmsProvider {
-  const value = raw?.trim().toLowerCase() || 'mock';
-  if (value !== 'mock' && value !== 'smsethiopia') {
-    throw new Error(
-      `Unsupported SMS_PROVIDER "${raw}": supported providers are "mock" and "smsethiopia"`,
-    );
-  }
-  return value;
-}
-
 function parseEmailProvider(raw: string | undefined): EmailProvider {
   const value = raw?.trim().toLowerCase() || 'mock';
-  if (value !== 'mock' && value !== 'smtp') {
+  if (value !== 'mock' && value !== 'resend') {
     throw new Error(
-      `Unsupported EMAIL_PROVIDER "${raw}": supported providers are "mock" and "smtp"`,
+      `Unsupported EMAIL_PROVIDER "${raw}": supported providers are "mock" and "resend"`,
     );
   }
   return value;
-}
-
-function parseRecoveryOtpChannel(raw: string | undefined): RecoveryOtpChannel {
-  const value = raw?.trim().toLowerCase() || 'email';
-  if (value !== 'email' && value !== 'sms' && value !== 'auto') {
-    throw new Error(
-      `Unsupported AUTH_RECOVERY_OTP_CHANNEL "${raw}": supported channels are "email", "sms", and "auto"`,
-    );
-  }
-  return value;
-}
-
-function parseOptionalBoolean(
-  raw: string | undefined,
-  defaultValue: boolean,
-  varName: string,
-): boolean {
-  const trimmed = raw?.trim().toLowerCase();
-  if (trimmed === undefined || trimmed.length === 0) {
-    return defaultValue;
-  }
-  if (trimmed === 'true' || trimmed === '1' || trimmed === 'yes') {
-    return true;
-  }
-  if (trimmed === 'false' || trimmed === '0' || trimmed === 'no') {
-    return false;
-  }
-  throw new Error(`Invalid boolean for ${varName}: "${raw}"`);
-}
-
-function parseSmsEthiopiaBaseUrl(raw: string | undefined): string {
-  return parseOptionalHttpUrl(raw, 'SMSETHIOPIA_BASE_URL') ?? DEFAULT_SMSETHIOPIA_BASE_URL;
 }
 
 function parseChapaBaseUrl(raw: string | undefined): string {
@@ -297,35 +320,39 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
           })()
         : ['http://localhost:5173'];
 
-  const smsProvider = parseSmsProvider(env['SMS_PROVIDER']);
-  const smsEthiopiaApiKey = parseOptionalSecret(env['SMSETHIOPIA_API_KEY']);
-  if (smsProvider === 'smsethiopia' && smsEthiopiaApiKey === undefined) {
-    throw new Error('SMSETHIOPIA_API_KEY is required when SMS_PROVIDER=smsethiopia');
-  }
-
   const emailProvider = parseEmailProvider(env['EMAIL_PROVIDER']);
-  const smtpHost = parseOptionalSecret(env['SMTP_HOST']);
-  const smtpPort = parsePositiveInt(env['SMTP_PORT'], DEFAULT_SMTP_PORT, 'SMTP_PORT', 1, 65535);
-  const smtpUser = parseOptionalSecret(env['SMTP_USER']);
-  const smtpPass = parseOptionalSecret(env['SMTP_PASS']);
-  const smtpFrom = parseOptionalSecret(env['SMTP_FROM']);
-  const smtpSecure = parseOptionalBoolean(env['SMTP_SECURE'], smtpPort === 465, 'SMTP_SECURE');
-  if (
-    emailProvider === 'smtp' &&
-    (smtpHost === undefined ||
-      smtpUser === undefined ||
-      smtpPass === undefined ||
-      smtpFrom === undefined)
-  ) {
-    throw new Error(
-      'SMTP_HOST, SMTP_USER, SMTP_PASS, and SMTP_FROM are required when EMAIL_PROVIDER=smtp',
-    );
+  const resendApiKey = parseOptionalSecret(env['RESEND_API_KEY']);
+  const emailFrom = parseOptionalSecret(env['EMAIL_FROM']);
+
+  if (emailProvider === 'resend') {
+    if (resendApiKey === undefined) {
+      throw new Error('RESEND_API_KEY is required when EMAIL_PROVIDER=resend');
+    }
+    if (emailFrom === undefined) {
+      throw new Error('EMAIL_FROM is required when EMAIL_PROVIDER=resend');
+    }
+  }
+  if (nodeEnv === 'production' && emailProvider !== 'resend') {
+    throw new Error('EMAIL_PROVIDER=resend is required in production');
   }
 
-  const authRecoveryOtpChannel = parseRecoveryOtpChannel(env['AUTH_RECOVERY_OTP_CHANNEL']);
+  const dbConnectionLimit = parseDbConnectionLimit(env['DB_CONNECTION_LIMIT']);
+  const dbPoolTimeoutSec = parseDbPoolTimeoutSec(env['DB_POOL_TIMEOUT_SEC']);
+  const dbMaxRetries = parseDbMaxRetries(env['DB_MAX_RETRIES']);
+  const dbRetryBaseDelayMs = parseDbRetryBaseDelayMs(env['DB_RETRY_BASE_DELAY_MS']);
+
+  const databaseUrl = appendConnectionPoolParams(
+    parseDatabaseUrl(env['DATABASE_URL']),
+    dbConnectionLimit,
+    dbPoolTimeoutSec,
+  );
 
   return {
-    databaseUrl: parseDatabaseUrl(env['DATABASE_URL']),
+    databaseUrl,
+    dbConnectionLimit,
+    dbPoolTimeoutSec,
+    dbMaxRetries,
+    dbRetryBaseDelayMs,
     port: parsePort(env['API_PORT']),
     host: env['API_HOST']?.trim() || '0.0.0.0',
     nodeEnv,
@@ -335,24 +362,9 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     otpTtlSec: parsePositiveInt(env['OTP_TTL_SEC'], 300, 'OTP_TTL_SEC', 60, 1800),
     otpCooldownSec: parsePositiveInt(env['OTP_COOLDOWN_SEC'], 60, 'OTP_COOLDOWN_SEC', 10, 600),
     otpHashPepper: parseOtpHashPepper(env['OTP_HASH_PEPPER'], nodeEnv),
-    smsProvider,
-    smsEthiopiaBaseUrl: parseSmsEthiopiaBaseUrl(env['SMSETHIOPIA_BASE_URL']),
-    smsEthiopiaApiKey,
-    smsTimeoutMs: parsePositiveInt(
-      env['SMS_TIMEOUT_MS'],
-      DEFAULT_SMS_TIMEOUT_MS,
-      'SMS_TIMEOUT_MS',
-      1000,
-      30_000,
-    ),
     emailProvider,
-    smtpHost,
-    smtpPort,
-    smtpUser,
-    smtpPass,
-    smtpFrom,
-    smtpSecure,
-    authRecoveryOtpChannel,
+    resendApiKey,
+    emailFrom,
     jwtSecret: parseJwtSecret(env['JWT_SECRET'], nodeEnv),
     accessTokenTtlSec: parsePositiveInt(
       env['ACCESS_TOKEN_TTL_SEC'],

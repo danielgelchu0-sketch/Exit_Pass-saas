@@ -184,8 +184,7 @@ test('validateSeedCatalogBundle validates the Wave-1 catalog JSON file and rejec
   const validated = validateSeedCatalogBundle(raw);
 
   assert.equal(validated.disciplines.length, 98);
-  assert.equal(validated.institutions.length, 7);
-  assert.equal(validated.institutions[0]?.name, 'Haramaya University');
+  assert.equal(validated.institutions.length, 0);
   assert.equal(validated.examSittings.length, 1);
   assert.equal(validated.blueprints.length, 8);
   assert.equal(validated.products.length, 1);

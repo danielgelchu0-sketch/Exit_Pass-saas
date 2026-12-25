@@ -1,7 +1,10 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ApiAppInstance } from '../app.ts';
+import { authenticateRequest } from '../auth/auth-guard.ts';
+import type { TokenService } from '../auth/token-service.ts';
 import type {
   CatalogService,
+  ListBlueprintModulesResult,
   ListDisciplinesResult,
   ListInstitutionsResult,
   ListProductsResult,
@@ -179,8 +182,54 @@ const PRODUCTS_RESPONSE_SCHEMA = {
   },
 } as const;
 
-/** Register public `GET /v1/catalog/disciplines` and `GET /v1/catalog/institutions` routes. */
-export function registerCatalogRoutes(app: ApiAppInstance, catalogService: CatalogService): void {
+const BLUEPRINT_MODULES_QUERY_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['disciplineId'],
+  properties: {
+    disciplineId: { type: 'string', minLength: 1, maxLength: 64 },
+  },
+} as const;
+
+const BLUEPRINT_MODULES_RESPONSE_SCHEMA = {
+  type: 'object',
+  required: ['modules'],
+  properties: {
+    modules: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: [
+          'id',
+          'blueprintId',
+          'code',
+          'title',
+          'amharicTitle',
+          'weightPercent',
+          'sortOrder',
+          'questionCount',
+        ],
+        properties: {
+          id: { type: 'string' },
+          blueprintId: { type: 'string' },
+          code: { type: 'string' },
+          title: { type: 'string' },
+          amharicTitle: { type: ['string', 'null'] },
+          weightPercent: { type: 'integer' },
+          sortOrder: { type: 'integer' },
+          questionCount: { type: 'integer' },
+        },
+      },
+    },
+  },
+} as const;
+
+/** Register catalog routes. `blueprint-modules` requires authentication when a token service is configured. */
+export function registerCatalogRoutes(
+  app: ApiAppInstance,
+  catalogService: CatalogService,
+  tokenService?: TokenService | undefined,
+): void {
   app.get<{ Querystring: DisciplinesQuery }>(
     '/v1/catalog/disciplines',
     {
@@ -242,6 +291,43 @@ export function registerCatalogRoutes(app: ApiAppInstance, catalogService: Catal
       reply: FastifyReply,
     ): Promise<ListProductsResult> => {
       const result = await catalogService.listProducts({
+        disciplineId: request.query.disciplineId,
+        clientIp: request.ip,
+      });
+      void reply.code(200);
+      return result;
+    },
+  );
+
+  interface BlueprintModulesQuery {
+    readonly disciplineId: string;
+  }
+
+  const authenticateBlueprintModules =
+    tokenService !== undefined
+      ? async (request: FastifyRequest): Promise<void> => {
+          authenticateRequest(request, tokenService);
+        }
+      : undefined;
+
+  app.get<{ Querystring: BlueprintModulesQuery }>(
+    '/v1/catalog/blueprint-modules',
+    {
+      schema: {
+        querystring: BLUEPRINT_MODULES_QUERY_SCHEMA,
+        response: {
+          200: BLUEPRINT_MODULES_RESPONSE_SCHEMA,
+        },
+      },
+      ...(authenticateBlueprintModules !== undefined
+        ? { preValidation: authenticateBlueprintModules }
+        : {}),
+    },
+    async (
+      request: FastifyRequest<{ Querystring: BlueprintModulesQuery }>,
+      reply: FastifyReply,
+    ): Promise<ListBlueprintModulesResult> => {
+      const result = await catalogService.listBlueprintModules({
         disciplineId: request.query.disciplineId,
         clientIp: request.ip,
       });

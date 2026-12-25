@@ -52,7 +52,9 @@ function createTestProfileSetup(maxPerMin = 30) {
     institutionId: null,
     freeMocksUsed: 0,
     dataSaverPref: false,
-    phone: '+251911234567',
+    phone: '',
+    email: 'dawit@example.com',
+    emailVerified: true,
   };
 
   const repository: ProfileRepository = {
@@ -90,17 +92,17 @@ function createTestProfileSetup(maxPerMin = 30) {
         entitlements: [],
       };
     },
-    async eraseUserAccount(userId: string, confirmationE164Phone: string, now = new Date()) {
+    async eraseUserAccount(userId: string, confirmationEmail: string, now = new Date()) {
       if (userId !== currentUser.id) {
         throw new AppError('NOT_FOUND', 'User profile not found');
       }
       if (currentUser.status === 'ERASED') {
         throw new AppError('CONFLICT', 'Account has already been deleted');
       }
-      if (currentUser.phone !== confirmationE164Phone) {
+      if (currentUser.email !== confirmationEmail) {
         throw new AppError(
           'VALIDATION_ERROR',
-          'Confirmation phone number does not match this account.',
+          'Confirmation email does not match this account.',
         );
       }
       currentUser = {
@@ -110,6 +112,7 @@ function createTestProfileSetup(maxPerMin = 30) {
         disciplineId: null,
         institutionId: null,
         phone: '',
+        email: null,
       };
       return {
         ticketId: 'audit-erasure-1',
@@ -300,7 +303,7 @@ test('PATCH /v1/me/profile enforces 30/min rate limit with 429', async () => {
   }
 });
 
-test('GET /v1/me/export and POST /v1/me/erasure-request export data and wipe PII on matching phone', async () => {
+test('GET /v1/me/export and POST /v1/me/erasure-request export data and wipe PII on matching email', async () => {
   const { appPromise, tokenService } = createTestProfileSetup();
   const app = await appPromise;
 
@@ -319,19 +322,19 @@ test('GET /v1/me/export and POST /v1/me/erasure-request export data and wipe PII
     assert.equal(exportRes.statusCode, 200);
     assert.equal(exportRes.json<{ profile: { id: string } }>().profile.id, USER_ID);
 
-    const wrongPhoneRes = await app.inject({
+    const wrongEmailRes = await app.inject({
       method: 'POST',
       url: '/v1/me/erasure-request',
       headers: { authorization: `Bearer ${accessToken}` },
-      payload: { confirmationPhone: '0999887766' },
+      payload: { confirmationEmail: 'wrong@example.com' },
     });
-    assert.equal(wrongPhoneRes.statusCode, 400);
+    assert.equal(wrongEmailRes.statusCode, 400);
 
     const okEraseRes = await app.inject({
       method: 'POST',
       url: '/v1/me/erasure-request',
       headers: { authorization: `Bearer ${accessToken}` },
-      payload: { confirmationPhone: '0911234567' },
+      payload: { confirmationEmail: 'dawit@example.com' },
     });
     assert.equal(okEraseRes.statusCode, 202);
     const eraseBody = okEraseRes.json<{ ticketId: string; status: string }>();

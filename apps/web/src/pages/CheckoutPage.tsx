@@ -7,7 +7,7 @@ import {
   MessageCircle,
   RefreshCw,
 } from 'lucide-react';
-import { formatEtb, normalizeEthiopianPhone } from '@exit-pass/shared';
+import { formatEtb } from '@exit-pass/shared';
 import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
@@ -29,6 +29,7 @@ export interface CheckoutPageProps {
   readonly isAuthenticated: boolean;
   readonly disciplineId: string | null;
   readonly hasActivePass: boolean;
+  readonly lockedExamTitle?: string | null | undefined;
   readonly withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
   readonly onCheckoutAuthenticated?:
     ((accessToken: string, disciplineId: string | null) => void) | undefined;
@@ -41,15 +42,32 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const [sittings, setSittings] = useState<readonly ExamSittingItem[]>([]);
   const [pendingOrder, setPendingOrder] = useState<MyOrderItem | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const lockedExamTitle = props.lockedExamTitle ?? null;
+  const lockedExamNotice =
+    lockedExamTitle === null ? null : (
+      <section
+        role="status"
+        className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-4"
+      >
+        <p className="text-[0.75rem] font-bold uppercase tracking-wide text-primary">
+          Exam selected
+        </p>
+        <p className="mt-1 text-[1rem] font-semibold text-text">{lockedExamTitle}</p>
+        <p className="mt-1 text-[0.875rem] text-muted">
+          This exam opens with Full Access. Pay once to unlock this exam and every other exam in
+          your department.
+        </p>
+      </section>
+    );
   const [availableExamCount, setAvailableExamCount] = useState<number | null>(null);
   const [availableExamTitles, setAvailableExamTitles] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [authPhone, setAuthPhone] = useState<string>('');
+  const [authEmail, setAuthEmail] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
-  const [authPhoneError, setAuthPhoneError] = useState<string | null>(null);
+  const [authEmailError, setAuthEmailError] = useState<string | null>(null);
   const [authPasswordError, setAuthPasswordError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -180,10 +198,11 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
     }
   };
 
-  const validateCheckoutPhone = (raw: string): string | null => {
-    if (raw.trim().length === 0) return 'Enter your Ethiopian mobile number.';
-    if (normalizeEthiopianPhone(raw) === null) {
-      return 'Enter a valid Ethiopian mobile number (09... or 07...).';
+  const validateCheckoutEmail = (raw: string): string | null => {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed.length === 0) return 'Enter your email address.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) {
+      return 'Enter a valid email address (for example, yourname@gmail.com).';
     }
     return null;
   };
@@ -197,22 +216,21 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
     event.preventDefault();
     if (authSubmitting) return;
 
-    const pErr = validateCheckoutPhone(authPhone);
+    const eErr = validateCheckoutEmail(authEmail);
     const pwErr = validateCheckoutPassword(authPassword);
-    if (pErr !== null || pwErr !== null) {
-      setAuthPhoneError(pErr);
+    if (eErr !== null || pwErr !== null) {
+      setAuthEmailError(eErr);
       setAuthPasswordError(pwErr);
       return;
     }
 
-    const canonicalPhone = normalizeEthiopianPhone(authPhone);
-    if (canonicalPhone === null) return;
+    const canonicalEmail = authEmail.trim().toLowerCase();
 
     setAuthSubmitting(true);
     setAuthError(null);
     try {
       const result = await props.apiClient.loginWithPassword({
-        phone: canonicalPhone,
+        email: canonicalEmail,
         password: authPassword,
         deviceFingerprint: getOrCreateDeviceFingerprint(),
         platformLabel: getPlatformLabel(),
@@ -221,7 +239,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
       props.onCheckoutAuthenticated?.(result.accessToken, result.user.disciplineId);
     } catch (err: unknown) {
       if (err instanceof ClientRequestError && (err.status === 401 || err.status === 403)) {
-        setAuthError('Phone number or password is incorrect.');
+        setAuthError('Email or password is incorrect.');
       } else if (err instanceof ClientRequestError && err.status === 429) {
         setAuthError(err.userMessage);
       } else {
@@ -234,7 +252,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
 
   if (!props.isAuthenticated) {
     const canSubmitCheckoutAuth =
-      validateCheckoutPhone(authPhone) === null && validateCheckoutPassword(authPassword) === null;
+      validateCheckoutEmail(authEmail) === null && validateCheckoutPassword(authPassword) === null;
 
     return (
       <div className="mx-auto w-full max-w-[480px] space-y-6">
@@ -258,6 +276,8 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
           </button>
         </div>
 
+        {lockedExamNotice}
+
         <section className="ep-card">
           <form onSubmit={(e) => void handleCheckoutLogin(e)} className="space-y-4" noValidate>
             <p className="text-[0.875rem] text-muted">
@@ -276,37 +296,37 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
 
             <div>
               <label
-                htmlFor="checkout-phone"
+                htmlFor="checkout-email"
                 className="block text-[0.9375rem] font-semibold text-text"
               >
-                Ethiopian Mobile Number <span className="text-danger">*</span>
+                Email Address <span className="text-danger">*</span>
               </label>
               <input
-                id="checkout-phone"
-                type="tel"
-                inputMode="tel"
-                autoComplete="tel"
+                id="checkout-email"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
                 required
-                aria-invalid={authPhoneError !== null}
-                aria-describedby={authPhoneError !== null ? 'checkout-phone-error' : undefined}
-                value={authPhone}
+                aria-invalid={authEmailError !== null}
+                aria-describedby={authEmailError !== null ? 'checkout-email-error' : undefined}
+                value={authEmail}
                 onChange={(e) => {
-                  setAuthPhone(e.target.value);
-                  if (authPhoneError !== null) {
-                    setAuthPhoneError(validateCheckoutPhone(e.target.value));
+                  setAuthEmail(e.target.value);
+                  if (authEmailError !== null) {
+                    setAuthEmailError(validateCheckoutEmail(e.target.value));
                   }
                 }}
-                onBlur={() => setAuthPhoneError(validateCheckoutPhone(authPhone))}
-                placeholder="0911234567 or 0711234567"
+                onBlur={() => setAuthEmailError(validateCheckoutEmail(authEmail))}
+                placeholder="yourname@gmail.com"
                 disabled={authSubmitting}
-                className={`ep-input mt-2 ${authPhoneError !== null ? 'ep-input-error' : ''}`}
+                className={`ep-input mt-2 ${authEmailError !== null ? 'ep-input-error' : ''}`}
               />
-              {authPhoneError !== null && (
+              {authEmailError !== null && (
                 <p
-                  id="checkout-phone-error"
+                  id="checkout-email-error"
                   className="mt-1.5 text-[0.875rem] font-medium text-danger"
                 >
-                  {authPhoneError}
+                  {authEmailError}
                 </p>
               )}
             </div>
@@ -361,7 +381,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               </button>
               {!authSubmitting && !canSubmitCheckoutAuth && (
                 <p className="text-[0.875rem] text-muted">
-                  Enter your mobile number and password to continue.
+                  Enter your email address and password to continue.
                 </p>
               )}
             </div>
@@ -399,6 +419,8 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
           <span>Back to Home</span>
         </button>
       </div>
+
+      {lockedExamNotice}
 
       {props.hasActivePass && (
         <section

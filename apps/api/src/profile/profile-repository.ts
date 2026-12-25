@@ -158,7 +158,7 @@ export interface ProfileRepository {
   exportUserData(userId: string, now?: Date): Promise<UserDataExportPayload>;
   eraseUserAccount(
     userId: string,
-    confirmationE164Phone: string,
+    confirmationEmail: string,
     now?: Date,
   ): Promise<EraseUserAccountResult>;
 }
@@ -196,10 +196,9 @@ export function createPrismaProfileRepository(
       data: UpdateLearnerProfileData,
       now: Date = new Date(),
     ): Promise<AuthenticatedUserView> {
-      const existing = await prisma.user.findUnique({
-        where: { id: userId },
-        include: { phoneIdentity: true },
-      });
+const existing = await prisma.user.findUnique({
+          where: { id: userId },
+        });
 
       if (existing === null) {
         throw new AppError('NOT_FOUND', 'User profile not found');
@@ -283,7 +282,6 @@ export function createPrismaProfileRepository(
           : await prisma.user.update({
               where: { id: userId },
               data: updatePayload,
-              include: { phoneIdentity: true },
             });
 
       return {
@@ -297,17 +295,16 @@ export function createPrismaProfileRepository(
         institutionId: updated.institutionId,
         freeMocksUsed: updated.freeMocksUsed,
         dataSaverPref: updated.dataSaverPref,
-        phone: updated.phoneIdentity?.e164Phone ?? '',
+        phone: updated.contactPhone ?? '',
         email: updated.email,
         emailVerified: updated.emailVerifiedAt !== null,
       };
     },
 
     async exportUserData(userId: string, now: Date = new Date()): Promise<UserDataExportPayload> {
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        include: { phoneIdentity: true },
-      });
+const user = await prisma.user.findUnique({
+          where: { id: userId },
+        });
       if (user === null) {
         throw new AppError('NOT_FOUND', 'User profile not found');
       }
@@ -370,7 +367,7 @@ export function createPrismaProfileRepository(
           institutionId: user.institutionId,
           freeMocksUsed: user.freeMocksUsed,
           dataSaverPref: user.dataSaverPref,
-          phone: user.phoneIdentity?.e164Phone ?? '',
+          phone: user.contactPhone ?? '',
           email: user.email,
           emailVerified: user.emailVerifiedAt !== null,
         },
@@ -403,13 +400,12 @@ export function createPrismaProfileRepository(
 
     async eraseUserAccount(
       userId: string,
-      confirmationE164Phone: string,
+      confirmationEmail: string,
       now: Date = new Date(),
     ): Promise<EraseUserAccountResult> {
       return prisma.$transaction(async (tx) => {
         const user = await tx.user.findUnique({
           where: { id: userId },
-          include: { phoneIdentity: true },
         });
         if (user === null) {
           throw new AppError('NOT_FOUND', 'User profile not found');
@@ -420,10 +416,13 @@ export function createPrismaProfileRepository(
         if (user.status !== 'ACTIVE') {
           throw new AppError('FORBIDDEN', 'Account is suspended or unavailable');
         }
-        if (user.phoneIdentity === null || user.phoneIdentity.e164Phone !== confirmationE164Phone) {
+        const normalizedConfirm = confirmationEmail.trim().toLowerCase();
+        const matchesEmail =
+          user.email !== null && user.email.trim().toLowerCase() === normalizedConfirm;
+        if (!matchesEmail) {
           throw new AppError(
             'VALIDATION_ERROR',
-            'Confirmation phone number does not match this account.',
+            'Confirmation email does not match this account.',
           );
         }
 
@@ -439,9 +438,6 @@ export function createPrismaProfileRepository(
           where: { userId, revokedAt: null },
           data: { revokedAt: now },
         });
-        await tx.phoneIdentity.deleteMany({
-          where: { userId },
-        });
         await tx.user.update({
           where: { id: userId },
           data: {
@@ -449,8 +445,13 @@ export function createPrismaProfileRepository(
             displayName: null,
             email: null,
             emailVerifiedAt: null,
+            passwordHash: null,
+            contactPhone: null,
             disciplineId: null,
             institutionId: null,
+            disciplineSelectedAt: null,
+            disciplineSwitchesUsed: 0,
+            lastDisciplineSwitchAt: null,
             consentAt: null,
           },
         });

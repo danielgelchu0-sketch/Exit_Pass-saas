@@ -5,9 +5,8 @@ import type { OtpChallengeService, RequestOtpResult } from './otp-service.ts';
 import type { OtpVerifyService, VerifyOtpResult } from './otp-verify-service.ts';
 
 interface OtpRequestBody {
-  readonly phone: string;
+  readonly email: string;
   readonly consentAccepted: boolean;
-  readonly email?: string | undefined;
   readonly purpose?: OtpPurpose | undefined;
 }
 
@@ -22,13 +21,12 @@ interface OtpVerifyBody {
 
 const OTP_REQUEST_BODY_SCHEMA = {
   type: 'object',
-  required: ['phone', 'consentAccepted'],
+  required: ['email', 'consentAccepted'],
   additionalProperties: false,
   properties: {
-    phone: { type: 'string', minLength: 1, maxLength: 32 },
+    email: { type: 'string', minLength: 1, maxLength: 254 },
     consentAccepted: { type: 'boolean' },
-    email: { type: 'string', maxLength: 254 },
-    purpose: { type: 'string', enum: ['signup', 'signup_phone', 'recover', 'delete'] },
+    purpose: { type: 'string', enum: ['signup', 'recover', 'delete'] },
   },
 } as const;
 
@@ -39,7 +37,7 @@ const OTP_REQUEST_RESPONSE_SCHEMA = {
     challengeId: { type: 'string' },
     expiresAt: { type: 'string' },
     resendAfterSec: { type: 'number' },
-    channel: { type: 'string', enum: ['SMS', 'EMAIL'] },
+    channel: { type: 'string', enum: ['EMAIL'] },
     destinationHint: { type: 'string' },
   },
 } as const;
@@ -126,10 +124,9 @@ export function registerOtpRoutes(
       reply: FastifyReply,
     ): Promise<RequestOtpResult> => {
       const result = await otpService.requestOtp({
-        phone: request.body.phone,
+        email: request.body.email,
         consentAccepted: request.body.consentAccepted,
         clientIp: request.ip,
-        ...(request.body.email !== undefined ? { email: request.body.email } : {}),
         ...(request.body.purpose !== undefined ? { purpose: request.body.purpose } : {}),
       });
       void reply.code(202);

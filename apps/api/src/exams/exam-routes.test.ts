@@ -149,7 +149,7 @@ function createExamTestSetup(options?: {
       id: FREE_MOCK_1_ID,
       disciplineId: DISCIPLINE_ID,
       blueprintId: BLUEPRINT_ID,
-      title: 'Mock Exam 1 (Free)',
+      title: 'Exit Exam 1 (Free)',
       isFreeEligible: true,
       durationMinutes: 120,
       questionCount: 100,
@@ -1048,7 +1048,7 @@ test('GET /v1/exams/mocks enforces auth, returns published mocks and freeMocksRe
   }
 });
 
-test('POST /v1/exams/attempts grants one free timed mock and one full mock practice, then requires a Season Pass', async () => {
+test('POST /v1/exams/attempts grants the free Exit Mock and locks every other exam without a pass', async () => {
   const now = new Date('2026-12-11T10:00:00Z');
   const { appPromise, accessToken, questions, q1Id } = createExamTestSetup({ now: () => now });
   const app = await appPromise;
@@ -1169,7 +1169,7 @@ test('POST /v1/exams/attempts grants one free timed mock and one full mock pract
     assert.equal(resume1Res.statusCode, 201);
     assert.equal(resume1Res.json<{ attemptId: string }>().attemptId, attempt1.attemptId);
 
-    // A second free timed mock is blocked.
+    // Additional exams are locked even when they were flagged free-eligible.
     const mock2Res = await app.inject({
       method: 'POST',
       url: '/v1/exams/attempts',
@@ -1179,12 +1179,19 @@ test('POST /v1/exams/attempts grants one free timed mock and one full mock pract
     assert.equal(mock2Res.statusCode, 403);
     assert.equal(mock2Res.json<{ error: { code: string } }>().error.code, 'ENTITLEMENT_REQUIRED');
 
+    // The designated free Exit Mock does not consume the global free-trial quota.
     const mocksAfterQuota = await app.inject({
       method: 'GET',
       url: `/v1/exams/mocks?disciplineId=${DISCIPLINE_ID}`,
       headers: { authorization: `Bearer ${accessToken}` },
     });
-    assert.equal(mocksAfterQuota.json<{ freeMocksRemaining: number }>().freeMocksRemaining, 0);
+    assert.equal(mocksAfterQuota.json<{ freeMocksRemaining: number }>().freeMocksRemaining, 1);
+    assert.equal(
+      mocksAfterQuota
+        .json<{ mocks: Array<{ id: string; isFreeExit: boolean }> }>()
+        .mocks.find((mock) => mock.id === FREE_MOCK_1_ID)?.isFreeExit,
+      true,
+    );
   } finally {
     await app.close();
   }
@@ -1469,16 +1476,18 @@ test('GET /v1/exams/attempts/:attemptId/items delivers answers in TUTOR mode onl
     assert.equal(tutorBody.items[0]?.explanation?.rationaleMarkdown, '3 squared equals 9.');
     assert.equal(tutorBody.items[0]?.explanation?.amharicConceptNotes, '3 በራሱ ሲባዛ 9 ይሆናል።');
 
-    // Advance time past pass validUntil -> answers & explanations must be omitted
+    // Advance time past pass validUntil -> an expired user is blocked from the items
     now = new Date('2026-12-11T12:05:00Z');
     const expiredPassRes = await app.inject({
       method: 'GET',
       url: `/v1/exams/attempts/${attemptId}/items`,
       headers: { authorization: `Bearer ${accessToken}` },
     });
-    assert.equal(expiredPassRes.statusCode, 200);
-    assert.equal(expiredPassRes.body.includes('isCorrect'), false);
-    assert.equal(expiredPassRes.body.includes('explanation'), false);
+    assert.equal(expiredPassRes.statusCode, 403);
+    assert.equal(
+      expiredPassRes.json<{ error: { code: string } }>().error.code,
+      'ENTITLEMENT_REQUIRED',
+    );
 
     // 2nd call within the 1-minute window hits 429 RATE_LIMITED
     const rateLimitedRes = await app.inject({
@@ -1528,7 +1537,7 @@ test('PUT /v1/exams/attempts/:attemptId/responses upserts atomically within expi
       headers: { authorization: `Bearer ${accessToken}` },
       payload: { mode: 'TIMED', mockExamId: FREE_MOCK_1_ID },
     });
-    assert.equal(startRes.statusCode, 201);
+    assert.equal(startRes.statusCode, 201, JSON.stringify(startRes.body));
     const { attemptId, expiresAt } = startRes.json<{ attemptId: string; expiresAt: string }>();
     const expiresMs = Date.parse(expiresAt);
 

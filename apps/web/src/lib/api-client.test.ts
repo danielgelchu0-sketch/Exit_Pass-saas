@@ -860,7 +860,7 @@ test('createApiClient supports password login and OTP password/transfer flags wi
 
   const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
   const loginRes = await client.loginWithPassword({
-    phone: '0911223344',
+    email: 'dawit@gmail.com',
     password: 'MyPassword123',
     deviceFingerprint: 'fp-1',
     platformLabel: 'Android',
@@ -892,14 +892,14 @@ test('createApiClient supports password login and OTP password/transfer flags wi
     (err: unknown) =>
       err instanceof ClientRequestError &&
       err.reason === 'DEVICE_LIMIT_REACHED' &&
-      err.userMessage.includes('1 phone is allowed'),
+      err.userMessage.includes('1 device is allowed'),
   );
 
   mode = 'device-not-bound';
   await assert.rejects(
     () =>
       client.loginWithPassword({
-        phone: '0911223344',
+        email: 'dawit@gmail.com',
         password: 'MyPassword123',
         deviceFingerprint: 'fp-2',
         platformLabel: 'Android',
@@ -907,7 +907,7 @@ test('createApiClient supports password login and OTP password/transfer flags wi
     (err: unknown) =>
       err instanceof ClientRequestError &&
       err.reason === 'DEVICE_NOT_BOUND' &&
-      err.userMessage.includes('another phone'),
+      err.userMessage.includes('another device'),
   );
 });
 
@@ -1021,7 +1021,6 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
 
   const client = createApiClient({ baseUrl: 'https://api.example.test', fetchFn: mockFetch });
   const res = await client.requestOtp({
-    phone: '0911223344',
     email: 'dawit@gmail.com',
     purpose: 'signup',
     consentAccepted: true,
@@ -1034,7 +1033,6 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
   await assert.rejects(
     () =>
       client.requestOtp({
-        phone: '0911223344',
         email: 'dawit@gmail.com',
         purpose: 'signup',
         consentAccepted: true,
@@ -1046,7 +1044,7 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
   await assert.rejects(
     () =>
       client.requestOtp({
-        phone: '0911223344',
+        email: 'dawit@gmail.com',
         purpose: 'recover',
         consentAccepted: true,
       }),
@@ -1057,14 +1055,14 @@ test('createApiClient sends hybrid email OTP request fields and maps recovery/si
   await assert.rejects(
     () =>
       client.requestOtp({
-        phone: '0911223344',
-        purpose: 'signup_phone',
+        email: 'dawit@gmail.com',
+        purpose: 'signup',
         consentAccepted: true,
       }),
     (err: unknown) =>
       err instanceof ClientRequestError &&
       err.reason === 'SIGNUP_EMAIL_NOT_VERIFIED' &&
-      err.userMessage.includes('Verify your email again'),
+      err.userMessage.includes('email verification expired'),
   );
 });
 

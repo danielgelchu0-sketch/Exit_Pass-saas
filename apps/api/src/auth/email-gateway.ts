@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import nodemailer from 'nodemailer';
 import type { Logger } from 'pino';
 
 export type OtpEmailPurpose = 'signup' | 'recover' | 'delete';
@@ -20,27 +19,6 @@ export interface EmailSendResult {
 export interface EmailGateway {
   readonly providerName: string;
   sendOtp(input: SendOtpEmailInput): Promise<EmailSendResult>;
-}
-
-export interface SmtpMailTransport {
-  sendMail(mail: {
-    readonly from: string;
-    readonly to: string;
-    readonly subject: string;
-    readonly text: string;
-    readonly html: string;
-  }): Promise<{ readonly messageId?: string | undefined }>;
-}
-
-export interface SmtpEmailGatewayOptions {
-  readonly host: string;
-  readonly port: number;
-  readonly secure: boolean;
-  readonly user: string;
-  readonly pass: string;
-  readonly from: string;
-  readonly logger?: Logger | undefined;
-  readonly transport?: SmtpMailTransport | undefined;
 }
 
 export interface MockEmailGatewayOptions {
@@ -68,7 +46,7 @@ function buildOtpEmailContent(input: SendOtpEmailInput): {
 } {
   const actionLabel =
     input.purpose === 'recover'
-      ? 'reset your password or switch your phone'
+      ? 'reset your password'
       : input.purpose === 'delete'
         ? 'confirm deleting your account'
         : 'finish creating your Exit_Pass account';
@@ -93,88 +71,117 @@ function buildOtpEmailContent(input: SendOtpEmailInput): {
   return { subject, text, html };
 }
 
+export interface ResendEmailGatewayOptions {
+  readonly apiKey: string;
+  readonly from: string;
+  readonly timeoutMs?: number | undefined;
+  readonly retries?: number | undefined;
+  readonly fetchImpl?: typeof fetch | undefined;
+  readonly logger?: Logger | undefined;
+}
+
+const DEFAULT_RESEND_TIMEOUT_MS = 10_000;
+const DEFAULT_RESEND_RETRIES = 2;
+
+function resendRetryDelay(attempt: number): number {
+  return Math.min(1000, 250 * 2 ** attempt);
+}
+
 /**
- * Standard SMTP Email OTP adapter (supports Gmail App Passwords, Brevo, Zoho, AWS SES, Mailpit).
- * Never logs raw OTP codes, full email addresses, or SMTP credentials.
+ * Resend HTTP API adapter (HTTPS only; no SMTP). Retries transient 429/5xx responses.
+ * Never logs raw OTP codes, full email addresses, or API keys.
  */
-export function createSmtpEmailGateway(options: SmtpEmailGatewayOptions): EmailGateway {
-  const host = options.host.trim();
-  const user = options.user.trim();
+export function createResendEmailGateway(options: ResendEmailGatewayOptions): EmailGateway {
+  const apiKey = options.apiKey.trim();
   const from = options.from.trim();
-  if (
-    host.length === 0 ||
-    user.length === 0 ||
-    options.pass.trim().length === 0 ||
-    from.length === 0
-  ) {
-    throw new Error('SMTP host, user, password, and from address must not be empty');
+  if (apiKey.length === 0 || from.length === 0) {
+    throw new Error('RESEND_API_KEY and EMAIL_FROM must not be empty');
   }
 
-  const transport: SmtpMailTransport =
-    options.transport ??
-    nodemailer.createTransport({
-      host,
-      port: options.port,
-      secure: options.secure,
-      auth: {
-        user,
-        pass: options.pass,
-      },
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-    });
+  const timeoutMs = options.timeoutMs ?? DEFAULT_RESEND_TIMEOUT_MS;
+  const retries = options.retries ?? DEFAULT_RESEND_RETRIES;
+  const fetchFn = options.fetchImpl ?? fetch;
 
   return {
-    providerName: 'smtp',
+    providerName: 'resend',
     async sendOtp(input: SendOtpEmailInput): Promise<EmailSendResult> {
       const acceptedAt = new Date().toISOString();
       const content = buildOtpEmailContent(input);
       const emailMasked = maskEmail(input.toEmail);
+      let lastError: unknown = undefined;
 
-      try {
-        const result = await transport.sendMail({
-          from,
-          to: input.toEmail.trim().toLowerCase(),
-          subject: content.subject,
-          text: content.text,
-          html: content.html,
-        });
-        const messageId =
-          typeof result.messageId === 'string' && result.messageId.length > 0
-            ? result.messageId
-            : randomUUID();
+      for (let attempt = 0; attempt <= retries; attempt += 1) {
+        try {
+          const response = await fetchFn('https://api.resend.com/email', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              from,
+              to: [input.toEmail.trim().toLowerCase()],
+              subject: content.subject,
+              text: content.text,
+              html: content.html,
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+          });
 
-        options.logger?.info(
-          {
-            event: 'email_otp_dispatched',
-            provider: 'smtp',
-            emailMasked,
-            purpose: input.purpose ?? 'signup',
-            expiresInMinutes: input.expiresInMinutes,
-            messageId,
-          },
-          'email_otp_dispatched',
-        );
+          if (response.ok) {
+            const payload = (await response.json().catch(() => null)) as
+              | { id?: unknown }
+              | null;
+            const messageId =
+              typeof payload?.id === 'string' && payload.id.length > 0
+                ? payload.id
+                : randomUUID();
 
-        return {
-          provider: 'smtp',
-          messageId,
-          acceptedAt,
-        };
-      } catch (err: unknown) {
-        options.logger?.error(
-          {
-            event: 'email_gateway_smtp_error',
-            provider: 'smtp',
-            emailMasked,
-            errName: err instanceof Error ? err.name : 'UnknownError',
-            errMessage: err instanceof Error ? err.message.slice(0, 200) : 'UnknownError',
-          },
-          'email_gateway_smtp_error',
-        );
-        throw err instanceof Error ? err : new Error('Failed to deliver email verification code');
+            options.logger?.info(
+              {
+                event: 'email_otp_dispatched',
+                provider: 'resend',
+                emailMasked,
+                purpose: input.purpose ?? 'signup',
+                expiresInMinutes: input.expiresInMinutes,
+                messageId,
+              },
+              'email_otp_dispatched',
+            );
+
+            return { provider: 'resend', messageId, acceptedAt };
+          }
+
+          const body = (await response.text().catch(() => '')).slice(0, 200);
+          lastError = new Error(`Resend request failed with HTTP ${response.status}: ${body}`);
+          const retryable = response.status === 429 || response.status >= 500;
+          if (!retryable || attempt === retries) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, resendRetryDelay(attempt)));
+        } catch (err: unknown) {
+          lastError = err;
+          if (attempt === retries) {
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, resendRetryDelay(attempt)));
+        }
       }
+
+      options.logger?.error(
+        {
+          event: 'email_gateway_resend_error',
+          provider: 'resend',
+          emailMasked,
+          errName: lastError instanceof Error ? lastError.name : 'UnknownError',
+          errMessage:
+            lastError instanceof Error ? lastError.message.slice(0, 200) : 'UnknownError',
+        },
+        'email_gateway_resend_error',
+      );
+      throw lastError instanceof Error
+        ? lastError
+        : new Error('Failed to deliver email verification code');
     },
   };
 }
