@@ -194,6 +194,13 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
     },
   );
 
+  app.get(
+    '/ping',
+    async (_request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+      void reply.code(200).send({ ok: true });
+    },
+  );
+
   if (deps.isDeviceActive !== undefined && deps.tokenService !== undefined) {
     const checkDeviceActive = deps.isDeviceActive;
     const tokenService = deps.tokenService;
