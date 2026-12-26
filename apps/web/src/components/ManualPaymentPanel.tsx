@@ -36,48 +36,52 @@ export function ManualPaymentPanel(props: {
 
   async function handleSubmit() {
     try {
-      await props.withTokenRefresh((token) => submitManualPayment(token, {
-        disciplineId: props.disciplineId,
-        method,
-        transactionRef: ref,
-        amountEtb: amount,
-      }));
+      await props.withTokenRefresh((token) =>
+        submitManualPayment(token, {
+          disciplineId: props.disciplineId,
+          method,
+          transactionRef: ref,
+          amountEtb: amount,
+        }),
+      );
       setMessage('Reference Submitted — verified within 15–60 minutes');
     } catch {
       setMessage('Duplicate or invalid reference');
     }
   }
 
-  const mp = config?.manualPayment ?? {};
+  const mp = (config?.manualPayment ?? {}) as unknown;
+
+  if (!config) return <div className="rounded-xl border p-6">Loading payment details...</div>;
 
   return (
-    <div className="rounded-xl border p-4 space-y-4">
-      <div className="text-sm">
+    <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+      <div className="text-sm space-y-1">
         <div>Telebirr: {mp.telebirrNumber} ({mp.telebirrName})</div>
         <div>CBE: {mp.cbeAccount} ({mp.cbeName})</div>
         <a href={mp.supportTelegram}>Support</a>
       </div>
       <div className="flex gap-2">
-        <button onClick={() => setTab('code')}>Redeem Access Code</button>
-        <button onClick={() => setTab('ref')}>Submit Reference</button>
+        <button onClick={() => setTab('code')} className="px-3 py-1 border rounded">Redeem Access Code</button>
+        <button onClick={() => setTab('ref')} className="px-3 py-1 border rounded">Submit Reference</button>
       </div>
       {tab === 'code' ? (
         <div className="space-y-2">
-          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="EP-XXXX-XXXX" />
-          <button onClick={handleRedeem}>Unlock Immediately</button>
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="EP-XXXX-XXXX" className="border p-2 w-full" />
+          <button onClick={handleRedeem} className="bg-emerald-600 text-white px-4 py-2 rounded">Unlock Immediately</button>
         </div>
       ) : (
         <div className="space-y-2">
-          <select value={method} onChange={(e) => setMethod(e.target.value as 'TELEBIRR' | 'CBE')}>
+          <select value={method} onChange={(e) => setMethod(e.target.value as 'TELEBIRR' | 'CBE')} className="border p-2 w-full">
             <option value="TELEBIRR">TELEBIRR</option>
             <option value="CBE">CBE</option>
           </select>
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Transaction reference" />
-          <button onClick={handleSubmit}>Submit for Verification</button>
+          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Transaction reference" className="border p-2 w-full" />
+          <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit for Verification</button>
         </div>
       )}
       {message && <div className="text-sm">{message}</div>}
-      <div className="text-xs">
+      <div className="text-xs text-slate-500">
         <div>MoE Blueprint-weighted domains</div>
         <div>17,730+ questions with step-by-step explanations</div>
         <div>Pass-readiness analytics</div>
