@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
-  CheckCircle2,
+  BookOpen,
   Eye,
   EyeOff,
+  GraduationCap,
   HelpCircle,
   Loader2,
   Lock,
   Mail,
   MessageCircle,
+  MessageCircleText,
   RefreshCw,
   ShieldCheck,
+  TrendingUp,
 } from 'lucide-react';
 import { AnimatedLogo, AnimatedWordmark } from '../components/AnimatedLogo.tsx';
 import {
@@ -43,25 +46,96 @@ interface FieldErrors {
   readonly consent?: string | undefined;
 }
 
-const APP_FEATURES = [
+const HERO_HEADLINE =
+  'Prepare Smarter for the Ethiopian Exit Exam — Built on Official MoE Blueprints';
+const SUBHEADLINE =
+  '17,730+ curated questions across 44 departments. Start with 1 full mock exam free.';
+const FOUNDING_PRICING_NOTE =
+  'Start free • Full season access from 129–249 ETB one-time (169 ETB/student for 5+ group bundles).';
+
+const FEATURE_PREVIEW = [
   {
-    title: 'Practice Under a Timer',
-    detail: 'Timed mock exams help you practice pacing and answering within the exam time limit.',
+    title: '1 Full Mock Exam Free (0 ETB)',
+    detail: 'Try a complete department mock exam immediately before paying anything.',
+    icon: GraduationCap,
   },
   {
-    title: 'Past-Year Questions + Explanations',
-    detail:
-      'Practice real past-year exit exam questions and university model exams. See the correct answer and explanation in Practice Mode.',
+    title: 'MoE Blueprint Topic Drills',
+    detail: 'Practice by official Ministry of Education exam domains and percentage weights.',
+    icon: BookOpen,
   },
   {
-    title: 'Study Without Internet',
-    detail: 'Download exams on campus Wi-Fi and sync your results automatically later.',
+    title: 'Step-by-Step Explanations',
+    detail: 'Learn why each answer is right or wrong with clear explanations in Practice Mode.',
+    icon: MessageCircleText,
   },
   {
-    title: 'Track Your Study Progress',
-    detail: 'See your scores by topic and choose what to practice next.',
+    title: 'Pass-Readiness Analytics',
+    detail: 'Spot your weak blueprint domains early and track your readiness score.',
+    icon: TrendingUp,
   },
 ] as const;
+
+interface WhatsIncludedSectionProps {
+  readonly isDesktop: boolean;
+}
+
+function WhatsIncludedSection(props: WhatsIncludedSectionProps): React.JSX.Element {
+  return (
+    <section
+      aria-label="What's Included Inside Exit_Pass"
+      className="w-full rounded-xl border border-border bg-surface p-5 sm:p-6"
+    >
+      <div className="flex items-center gap-3">
+        <div className="shrink-0 rounded-lg border border-border bg-surface-alt p-1.5">
+          <AnimatedLogo className="h-9 w-9" />
+        </div>
+        <div className="min-w-0">
+          <AnimatedWordmark className="h-5 w-auto" />
+          <p className="text-[0.6875rem] font-bold uppercase tracking-[0.08em] text-primary">
+            What&apos;s Included Inside Exit_Pass
+          </p>
+        </div>
+      </div>
+
+      <h1 className="mt-4 text-[1.375rem] font-bold leading-[1.25] text-text sm:text-[1.75rem]">
+        {HERO_HEADLINE}
+      </h1>
+      <p className="mt-2 text-[0.9375rem] leading-[1.5] text-muted">{SUBHEADLINE}</p>
+
+      <div className={`mt-4 grid gap-3 ${props.isDesktop ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        {FEATURE_PREVIEW.map((feature) => {
+          const Icon = feature.icon;
+          return (
+            <div
+              key={feature.title}
+              className="flex gap-2.5 rounded-lg border border-border bg-surface-alt p-3"
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary text-on-primary">
+                <Icon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[0.875rem] font-semibold leading-[1.3] text-text">
+                  {feature.title}
+                </p>
+                <p className="mt-0.5 text-[0.8125rem] leading-[1.45] text-muted">
+                  {feature.detail}
+                </p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="mt-4 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3.5">
+        <p className="text-[0.6875rem] font-bold uppercase tracking-[0.08em] text-primary">
+          Founding pricing
+        </p>
+        <p className="mt-1 text-[0.8125rem] leading-[1.5] text-text">{FOUNDING_PRICING_NOTE}</p>
+      </div>
+    </section>
+  );
+}
 
 function isValidClientEmail(raw: string): boolean {
   const trimmed = raw.trim().toLowerCase();
@@ -342,7 +416,10 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
     if (submitting) return;
     const codeErr = validateCodeValue(codeInput);
     const passwordErr = validateNewPasswordValue(passwordInput);
-    const confirmErr = mode === 'recover' ? validateConfirmPasswordValue(passwordInput, confirmPasswordInput) : undefined;
+    const confirmErr =
+      mode === 'recover'
+        ? validateConfirmPasswordValue(passwordInput, confirmPasswordInput)
+        : undefined;
 
     if (codeErr !== undefined || passwordErr !== undefined || confirmErr !== undefined) {
       setFieldErrors((prev) => ({
@@ -411,8 +488,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       ? 'Enter your email address and password to sign in.'
       : null;
 
-  const step1Ready =
-    validateEmailValue(emailInput) === undefined && consentAccepted;
+  const step1Ready = validateEmailValue(emailInput) === undefined && consentAccepted;
   const step1DisabledReason = submitting
     ? 'Sending verification code, please wait...'
     : !step1Ready
@@ -444,8 +520,7 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
 
   const isSignup = mode === 'signup';
   const progressTotal = isSignup ? 3 : 2;
-  const progressStep =
-    otpStep === 'email' ? 1 : otpStep === 'createPassword' ? 3 : 2;
+  const progressStep = otpStep === 'email' ? 1 : otpStep === 'createPassword' ? 3 : 2;
   const progressPercent = Math.round((progressStep / progressTotal) * 100);
 
   const cardTitle =
@@ -470,72 +545,16 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       className={
         isDesktop
           ? 'mx-auto grid w-full max-w-5xl grid-cols-[1fr_420px] items-start gap-12'
-          : 'mx-auto w-full max-w-[440px] space-y-4'
+          : 'mx-auto w-full max-w-[440px] space-y-5'
       }
     >
-      {/* Desktop Left Showcase Column (> 900px and non-phone mobile UA) */}
-      {isDesktop && (
-        <aside className="flex flex-col gap-6 pt-4">
-          <div className="flex items-center gap-4">
-            <div className="shrink-0 rounded-2xl border border-border bg-surface p-2">
-              <AnimatedLogo
-                key={`desktop-${mode === 'signup' ? 'signup' : 'signin'}`}
-                className="h-14 w-14"
-              />
-            </div>
-            <div>
-              <p className="leading-[1.2] text-text">
-                <AnimatedWordmark
-                  key={`desktop-wordmark-${mode === 'signup' ? 'signup' : 'signin'}`}
-                  className="h-9 w-auto"
-                />
-              </p>
-              <p className="text-[1rem] text-muted">National Exit Exam Preparation</p>
-            </div>
-          </div>
-
-          <p className="max-w-lg text-[1.0625rem] leading-[1.6] text-text">
-            Prepare with real past-year exit exam questions and model exams from different Ethiopian
-            universities. Timed mocks help you practice answering within the exam time limit.
-            Exit_Pass supports students across 98 departments, with availability varying by
-            department.
-          </p>
-
-          <ul className="space-y-4">
-            {APP_FEATURES.map((feature) => (
-              <li key={feature.title} className="flex items-start gap-3">
-                <CheckCircle2
-                  className="mt-1 h-5 w-5 shrink-0 text-primary"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-[1rem] font-semibold text-text">{feature.title}</p>
-                  <p className="text-[0.9375rem] leading-[1.5] text-muted">{feature.detail}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </aside>
-      )}
+      <WhatsIncludedSection isDesktop={isDesktop} />
 
       {/* Auth Form Card Column (440px mobile/tablet framed card, 420px desktop) */}
       <div className={isDesktop ? 'w-full max-w-[420px] space-y-4' : 'w-full space-y-4'}>
         <section className="w-full overflow-hidden rounded-xl border border-border bg-surface p-5 sm:p-6">
           <div className="space-y-2 pb-4">
-            {!isDesktop && (
-              <div className="flex items-center gap-2.5">
-                <AnimatedLogo
-                  key={`compact-${mode === 'signup' ? 'signup' : 'signin'}`}
-                  className="h-9 w-9 shrink-0"
-                />
-                <AnimatedWordmark
-                  key={`compact-wordmark-${mode === 'signup' ? 'signup' : 'signin'}`}
-                  className="h-6 w-auto"
-                />
-              </div>
-            )}
-            <h1 className="text-[1.375rem] font-bold leading-[1.25] text-text">{cardTitle}</h1>
+            <h2 className="text-[1.375rem] font-bold leading-[1.25] text-text">{cardTitle}</h2>
             <p className="text-[0.9375rem] leading-[1.5] text-muted">
               {mode === 'signin'
                 ? 'Sign in to continue preparing. New accounts can try one timed mock and one full Practice mock for free.'
@@ -763,7 +782,8 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                     </p>
                   )}
                   <p className="mt-1 text-[0.8125rem] text-muted">
-                    Enter the Exit_Pass password you created during signup (not your Gmail password).
+                    Enter the Exit_Pass password you created during signup (not your Gmail
+                    password).
                   </p>
                 </div>
 
@@ -969,9 +989,17 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                 noValidate
               >
                 <div className="space-y-3">
-                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">Step 3 of 3: Create an Exit_Pass Password</h2>
-                  <div className="mt-3 rounded-lg border border-info bg-[var(--ep-color-info-bg)] p-4 text-[0.9375rem] leading-[1.5] text-info" role="status">
-                    <p>Create a brand-new password just for Exit_Pass. Do NOT enter your Gmail or email account password.</p>
+                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">
+                    Step 3 of 3: Create an Exit_Pass Password
+                  </h2>
+                  <div
+                    className="mt-3 rounded-lg border border-info bg-[var(--ep-color-info-bg)] p-4 text-[0.9375rem] leading-[1.5] text-info"
+                    role="status"
+                  >
+                    <p>
+                      Create a brand-new password just for Exit_Pass. Do NOT enter your Gmail or
+                      email account password.
+                    </p>
                   </div>
                   <div>
                     <label
@@ -1083,15 +1111,14 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                 </div>
               </form>
             ) : mode === 'signup' ? (
-              <form
-                onSubmit={continueToPassword}
-                className="mt-3.5 space-y-3.5"
-                noValidate
-              >
+              <form onSubmit={continueToPassword} className="mt-3.5 space-y-3.5" noValidate>
                 <div className="space-y-3">
-                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">Step 2 of 3: Verify Your Email</h2>
+                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">
+                    Step 2 of 3: Verify Your Email
+                  </h2>
                   <p className="text-[0.9375rem] leading-[1.5] text-muted">
-                    We sent a 6-digit verification code to {emailInput.trim().toLowerCase()}. Check your Inbox or Spam folder.
+                    We sent a 6-digit verification code to {emailInput.trim().toLowerCase()}. Check
+                    your Inbox or Spam folder.
                   </p>
                   <div>
                     <label
@@ -1128,7 +1155,10 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                           }
                         }}
                         onBlur={() =>
-                          setFieldErrors((prev) => ({ ...prev, code: validateCodeValue(codeInput) }))
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            code: validateCodeValue(codeInput),
+                          }))
                         }
                         disabled={submitting}
                         className={`ep-input pl-10 tracking-[0.2em] ${fieldErrors.code !== undefined ? 'ep-input-error' : ''}`}
