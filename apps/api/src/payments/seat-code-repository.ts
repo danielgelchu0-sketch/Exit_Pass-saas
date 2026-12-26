@@ -18,7 +18,8 @@ export interface SeatCodeBatchResult {
 }
 
 export class SeatCodeRepository {
-  constructor(private readonly prisma: PrismaDb) {}
+  private readonly prisma: PrismaDb;
+  constructor(prisma: PrismaDb) { this.prisma = prisma; }
 
   async findDefaultExamSitting() {
     return (this.prisma as PrismaClient).examSitting.findFirst({ orderBy: { createdAt: 'desc' } });

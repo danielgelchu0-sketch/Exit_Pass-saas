@@ -11,7 +11,8 @@ export interface SubmitManualPaymentInput {
 }
 
 export class ManualPaymentRepository {
-  constructor(private readonly prisma: PrismaClient | Prisma.TransactionClient) {}
+  private readonly prisma: PrismaClient | Prisma.TransactionClient;
+  constructor(prisma: PrismaClient | Prisma.TransactionClient) { this.prisma = prisma; }
 
   async submitManualPayment(input: SubmitManualPaymentInput) {
     const transactionRef = input.transactionRef.trim().toUpperCase();
