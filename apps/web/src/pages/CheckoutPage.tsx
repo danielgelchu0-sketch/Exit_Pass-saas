@@ -735,7 +735,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             )}
           </section>
         )}
-      <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} />
+      <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} examCount={availableExamCount ?? undefined} />
     </div>
   );
 }
