@@ -64,6 +64,14 @@ export function SeasonPassShowcaseModal(
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
   const noAvailableExams = props.publishedExamSetCount === 0;
+  const departmentPrice =
+    props.publishedExamSetCount === undefined
+      ? null
+      : props.publishedExamSetCount >= 10
+        ? { priceEtb: 249, regularEtb: 450 }
+        : props.publishedExamSetCount >= 4
+          ? { priceEtb: 199, regularEtb: 350 }
+          : { priceEtb: 129, regularEtb: 200 };
   const paymentSteps =
     props.isAuthenticated === false
       ? [
@@ -170,7 +178,17 @@ export function SeasonPassShowcaseModal(
               : 'Available exams differ by department, and more are added over time. You can check the exam titles before you pay.'}
         </p>
 
-        {!noAvailableExams && offer !== null ? (
+        {!noAvailableExams && departmentPrice !== null ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] px-4 py-3">
+            <p className="text-[0.875rem] font-semibold text-text">Pay once • No monthly fees</p>
+            <span className="flex flex-wrap items-center gap-2 text-[1.25rem] font-bold text-primary">
+              <span className="text-[0.9375rem] font-medium text-muted line-through">
+                {departmentPrice.regularEtb}.00 ETB
+              </span>
+              <span>{departmentPrice.priceEtb}.00 ETB</span>
+            </span>
+          </div>
+        ) : !noAvailableExams && offer !== null ? (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] px-4 py-3">
             <p className="text-[0.875rem] font-semibold text-text">Pay once • No monthly fees</p>
             <span className="text-[1.25rem] font-bold text-primary">
@@ -250,12 +268,16 @@ export function SeasonPassShowcaseModal(
               <CreditCard className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span>
                 {props.isAuthenticated === false
-                  ? offer !== null
-                    ? `Create Account, Then Pay — ${formatEtb(offer.amountMinor)}`
-                    : 'Create Account, Then Pay'
-                  : offer !== null
-                    ? `Pay & Unlock — ${formatEtb(offer.amountMinor)}`
-                    : 'Pay & Unlock'}
+                  ? departmentPrice !== null
+                    ? `Create Account, Then Pay — ${departmentPrice.priceEtb}.00 ETB`
+                    : offer !== null
+                      ? `Create Account, Then Pay — ${formatEtb(offer.amountMinor)}`
+                      : 'Create Account, Then Pay'
+                  : departmentPrice !== null
+                    ? `Pay & Unlock — ${departmentPrice.priceEtb}.00 ETB`
+                    : offer !== null
+                      ? `Pay & Unlock — ${formatEtb(offer.amountMinor)}`
+                      : 'Pay & Unlock'}
               </span>
             </button>
           )}

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Banknote,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { AdminOrdersPanel } from '../components/AdminOrdersPanel.tsx';
+import { AdminPaymentsPage } from './AdminPaymentsPage.tsx';
 import { MathContent } from '../components/MathContent.tsx';
 import {
   ClientRequestError,
@@ -51,7 +53,14 @@ import {
 } from '../lib/admin-helpers.ts';
 
 type AdminTab =
-  'disciplines' | 'blueprints' | 'questions' | 'mocks' | 'sittings' | 'pricing' | 'orders';
+  | 'disciplines'
+  | 'blueprints'
+  | 'questions'
+  | 'mocks'
+  | 'sittings'
+  | 'pricing'
+  | 'orders'
+  | 'payments';
 
 export interface AdminPageProps {
   readonly apiClient: ExitPassApiClient;
@@ -253,6 +262,10 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
         </button>
       </section>
     );
+  }
+
+  if (window.location.pathname === '/admin/payments') {
+    return <AdminPaymentsPage withTokenRefresh={props.withTokenRefresh} />;
   }
 
   async function runMutation(action: () => Promise<void>, successMessage: string): Promise<void> {
@@ -875,6 +888,7 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
               { id: 'sittings', label: 'Exam Sittings', Icon: Calendar },
               { id: 'pricing', label: 'ETB Pricing', Icon: Coins },
               { id: 'orders', label: 'Orders & Chapa', Icon: Receipt },
+              { id: 'payments', label: 'Manual Payments & Vouchers', Icon: Banknote },
             ] as const
           ).map(({ id, label, Icon }) => (
             <button
@@ -922,6 +936,10 @@ export function AdminPage(props: AdminPageProps): React.JSX.Element {
           onError={setError}
           onNotice={setNotice}
         />
+      )}
+
+      {tab === 'payments' && (
+        <AdminPaymentsPage withTokenRefresh={props.withTokenRefresh} />
       )}
 
       {tab === 'disciplines' && (

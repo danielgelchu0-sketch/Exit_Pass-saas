@@ -10,7 +10,7 @@ export function ManualPaymentPanel(props: {
 }) {
   const [config, setConfig] = useState<unknown>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [tab, setTab] = useState<'code' | 'ref'>('code');
+  const [tab, setTab] = useState<'ref' | 'code'>('ref');
   const [code, setCode] = useState('');
   const [method, setMethod] = useState<'TELEBIRR' | 'CBE'>('TELEBIRR');
   const [ref, setRef] = useState('');
@@ -107,11 +107,11 @@ export function ManualPaymentPanel(props: {
         </a>
       </div>
       <div className="flex gap-2">
+        <button onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
+          Submit Reference (Manual Payment)
+        </button>
         <button onClick={() => setTab('code')} className={`px-3 py-1 rounded ${tab === 'code' ? 'bg-emerald-600 text-white' : 'border'}`}>
           Redeem Access Code
-        </button>
-        <button onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
-          Submit Reference
         </button>
       </div>
       {tab === 'code' ? (
