@@ -59,7 +59,9 @@ export function ManualPaymentPanel(props: {
           amountEtb: priceEtb,
         } as never),
       );
-      setMessage('Reference Submitted — verified within 15–60 minutes');
+      setMessage(
+        'Reference Submitted! Verification takes 1–3 hours (or first thing in the morning for late-night transfers). Nothing is wrong while pending—your access unlocks automatically once verified. Need help? Contact @Exit_pass.',
+      );
     } catch {
       setMessage('Duplicate or invalid reference');
     }
@@ -126,6 +128,10 @@ export function ManualPaymentPanel(props: {
             <option value="CBE">CBE</option>
           </select>
           <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Transaction reference" className="border p-2 w-full" />
+          <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
+            Manual verification usually takes 1–3 hours between classes (late-night transfers are approved first
+            thing in the morning). Nothing is wrong while your reference is pending—your payment is completely safe.
+          </div>
           <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit for Verification</button>
         </div>
       )}
