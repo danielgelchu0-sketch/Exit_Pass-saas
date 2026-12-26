@@ -154,7 +154,7 @@ test('buildReadinessViewModel orders topics, clamps percentages, and formats off
   // Weak topics preserved
   assert.equal(vm.weakTopics.length, 2);
   assert.equal(vm.weakTopics[0]?.blueprintModuleId, 'mod-1');
-  assert.equal(vm.weakTopics[0]?.summaryLabel, '16 / 40 correct (40%) · 40% of exam');
+  assert.equal(vm.weakTopics[0]?.summaryLabel, '16 / 40 correct (40%) · 40% of Official Exam');
   assert.ok(vm.updatedAtLabel.length > 0);
 });
 
@@ -205,7 +205,7 @@ test('buildReadinessViewModel handles zero practice data and omits offline note 
   assert.equal(vm.allTopics[0]?.accuracyPercent, 0);
   assert.equal(vm.allTopics[0]?.includesOffline, false);
   assert.equal(vm.allTopics[0]?.statusLabel, 'Not practiced yet');
-  assert.equal(vm.weakTopics[0]?.summaryLabel, 'Not practiced yet · 100% of exam');
+  assert.equal(vm.weakTopics[0]?.summaryLabel, 'Not practiced yet · 100% of Official Exam');
 });
 
 test('saveStoredReadinessSnapshot and loadStoredReadinessSnapshot isolate by user and discipline', () => {

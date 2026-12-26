@@ -1898,10 +1898,15 @@ export function App(): React.JSX.Element {
 
             {!mocksLoading && blueprintModules.length > 0 && (
               <section aria-labelledby="practice-sets-heading" className="ep-card mt-6">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 id="practice-sets-heading" className="text-[1.125rem] font-semibold text-text">
-                    Practice Sets
-                  </h2>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0">
+                    <h2 id="practice-sets-heading" className="text-[1.125rem] font-semibold text-text">
+                      MoE Blueprint Topic Drills
+                    </h2>
+                    <p className="mt-1 text-[0.8125rem] text-muted">
+                      Train on each official Ministry of Education (MoE) blueprint domain separately—with instant feedback and step-by-step explanations after every question.
+                    </p>
+                  </div>
                   <span className="text-[0.8125rem] text-muted">
                     {blueprintModules.length} topic{blueprintModules.length === 1 ? '' : 's'}
                   </span>

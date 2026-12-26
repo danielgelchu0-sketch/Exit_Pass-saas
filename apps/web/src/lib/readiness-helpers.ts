@@ -165,8 +165,8 @@ function buildWeakTopicItem(mod: WeakModuleSummary): WeakTopicActionItem {
   const weightPercent = clampPercent(mod.weightPercent);
 
   const summaryLabel = hasPracticeData
-    ? `${correctCount} / ${answeredCount} correct (${accuracyPercent}%) · ${weightPercent}% of exam`
-    : `Not practiced yet · ${weightPercent}% of exam`;
+    ? `${correctCount} / ${answeredCount} correct (${accuracyPercent}%) · ${weightPercent}% of Official Exam`
+    : `Not practiced yet · ${weightPercent}% of Official Exam`;
 
   return {
     blueprintModuleId: mod.blueprintModuleId,

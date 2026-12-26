@@ -29,12 +29,12 @@ export function PracticeSetCard(props: PracticeSetCardProps): React.JSX.Element 
           onClick={isLocked ? props.onUnlock : undefined}
           disabled={props.starting && !isLocked}
           className="min-w-0 flex-1 rounded-md text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-          aria-label={`${props.module.title}: ${isLocked ? 'Unlock practice set' : 'Start practice'}`}
+          aria-label={`${props.module.title}: ${isLocked ? 'Unlock MoE blueprint topic drill' : 'Start MoE blueprint topic drill'}`}
         >
           <span className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[0.7rem] font-bold uppercase tracking-wide bg-surface text-muted">
               <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              Practice Set
+              MoE Blueprint Topic Drills
             </span>
             <span
               className={`${badgeClasses} ${
@@ -63,7 +63,7 @@ export function PracticeSetCard(props: PracticeSetCardProps): React.JSX.Element 
               <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               Practice Mode
             </span>
-            <span>Weight {props.module.weightPercent}%</span>
+            <span>{props.module.weightPercent}% of Official Exam</span>
           </span>
         </button>
 
@@ -85,7 +85,8 @@ export function PracticeSetCard(props: PracticeSetCardProps): React.JSX.Element 
       </div>
       {isLocked && (
         <p className="mt-2 text-[0.8125rem] text-muted">
-          Purchase Full Access to open this practice set in Practice Mode with instant feedback.
+          Purchase Full Access to open this MoE blueprint topic drill in Practice Mode with instant
+          feedback.
         </p>
       )}
     </li>

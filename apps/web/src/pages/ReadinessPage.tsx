@@ -346,7 +346,7 @@ export function ReadinessPage(props: ReadinessPageProps): React.JSX.Element {
                     <div className="min-w-0 flex-1">
                       <span className="font-semibold text-text">{topic.title}</span>
                       <span className="ml-2 text-muted tabular-nums">
-                        ({topic.weightPercent}% of exam)
+                        ({topic.weightPercent}% of Official Exam)
                       </span>
                       {topic.includesOffline && (
                         <span className="ml-2 inline-flex items-center gap-1 rounded-sm border border-border bg-surface-alt px-1.5 py-0.5 text-[0.75rem] font-medium text-muted">
