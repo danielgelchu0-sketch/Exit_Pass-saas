@@ -702,6 +702,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               )
             )}
 
+            {!paymentNotLive && (
             <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <button
                 type="button"
@@ -731,6 +732,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
                 <span>Contact Support on Telegram (@{telegramHandle})</span>
               </a>
             </div>
+            )}
           </section>
         )}
       <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} />
