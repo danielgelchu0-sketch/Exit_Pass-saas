@@ -284,6 +284,11 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
               </div>
             )}
 
+            <p className="mt-2 text-[0.75rem] leading-[1.4] text-muted">
+              Don't see your department yet? Request it on Telegram (@Exit_pass) and we'll prioritize
+              adding it.
+            </p>
+
             {selectedDiscipline !== undefined && (
               <div className="rounded-md border border-primary bg-surface-alt p-3 text-[0.875rem] text-text">
                 <p className="font-semibold">Selected: {selectedDiscipline.name}</p>

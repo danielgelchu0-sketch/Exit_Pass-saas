@@ -60,10 +60,12 @@ export function ManualPaymentPanel(props: {
         } as never),
       );
       setMessage(
-        'Reference Submitted! Verification takes 1–3 hours (or first thing in the morning for late-night transfers). Nothing is wrong while pending—your access unlocks automatically once verified. Need help? Contact @Exit_pass.',
+        'Reference Submitted! Verification takes 1–3 hours (or first thing in the morning for late-night transfers). Nothing is wrong while pending—your access unlocks automatically once verified. Having trouble? Send a clear payment receipt screenshot to @Exit_pass on Telegram.',
       );
     } catch {
-      setMessage('Duplicate or invalid reference');
+      setMessage(
+        'Duplicate or invalid reference. Having trouble? Send a clear payment receipt screenshot to @Exit_pass on Telegram.',
+      );
     }
   }
 
@@ -104,9 +106,22 @@ export function ManualPaymentPanel(props: {
             {copied === 'cbe' ? 'Copied!' : 'Copy'}
           </button>
         </div>
-        <a href={`https://t.me${String(mp.supportTelegram ?? '').replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer">
-          Support ({String(mp.supportTelegram ?? '')})
-        </a>
+        <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
+          <div className="font-semibold">Need Help or Faster Verification? Message us on Telegram</div>
+          <a
+            href="https://t.me"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold underline"
+          >
+            Telegram Support: @Exit_pass
+          </a>
+          <p className="mt-1 text-[0.8125rem]">
+            If you encounter any problem—or want faster verification—message us on Telegram (@Exit_pass)
+            with a clear screenshot of your Telebirr/CBE receipt. You can also reach us there for 5+
+            classmate group codes (169 ETB/student) or question feedback.
+          </p>
+        </div>
       </div>
       <div className="flex gap-2">
         <button onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
