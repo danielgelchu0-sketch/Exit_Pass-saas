@@ -78,6 +78,10 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
 
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
+  const examCount = availableExamCount ?? 0;
+  const paymentsLive = false;
+  const tieredPriceEtb = examCount >= 10 ? 249 : examCount >= 4 ? 199 : 129;
+  const regularEtb = examCount >= 10 ? 450 : examCount >= 4 ? 350 : 200;
 
   const loadCatalog = useCallback(async (): Promise<void> => {
     if (!props.isAuthenticated) {
@@ -382,7 +386,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
         </section>
       )}
 
-      {pendingOrder !== null && (
+      {paymentsLive && pendingOrder !== null && (
         <section
           role="status"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-4"
@@ -509,7 +513,8 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               </div>
 
               <div className="text-[1.5rem] font-bold text-primary">
-                {formatEtb(selectedProduct.price.amountMinor)}
+                <span className="line-through text-muted text-[1rem]">{regularEtb}.00 ETB</span>{' '}
+                {tieredPriceEtb}.00 ETB
                 <p className="mt-0.5 text-[0.75rem] font-medium text-muted">
                   One-time payment. No monthly fees.
                 </p>
