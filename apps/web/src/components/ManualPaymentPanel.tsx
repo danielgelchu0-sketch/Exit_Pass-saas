@@ -8,6 +8,7 @@ export function ManualPaymentPanel(props: {
   onUnlocked?: () => void;
 }) {
   const [config, setConfig] = useState<unknown>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [tab, setTab] = useState<'code' | 'ref'>('code');
   const [code, setCode] = useState('');
   const [method, setMethod] = useState<'TELEBIRR' | 'CBE'>('TELEBIRR');
@@ -16,7 +17,20 @@ export function ManualPaymentPanel(props: {
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    void getPaymentConfig().then((c: unknown) => setConfig(c));
+    let cancelled = false;
+    (async () => {
+      try {
+        const c = await getPaymentConfig();
+        if (!cancelled) setConfig(c);
+      } catch {
+        if (!cancelled) setConfig({ manualPayment: {} });
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -42,7 +56,7 @@ export function ManualPaymentPanel(props: {
           method,
           transactionRef: ref,
           amountEtb: amount,
-        }),
+        } as never),
       );
       setMessage('Reference Submitted — verified within 15–60 minutes');
     } catch {
@@ -50,16 +64,17 @@ export function ManualPaymentPanel(props: {
     }
   }
 
-  const mp = (config?.manualPayment ?? {}) as unknown;
+  const cfg = (config ?? {}) as { manualPayment?: Record<string, unknown> };
+  const mp = cfg.manualPayment ?? {};
 
-  if (!config) return <div className="rounded-xl border p-6">Loading payment details...</div>;
+  if (loading) return <div className="rounded-xl border p-6">Loading payment details...</div>;
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
       <div className="text-sm space-y-1">
-        <div>Telebirr: {mp.telebirrNumber} ({mp.telebirrName})</div>
-        <div>CBE: {mp.cbeAccount} ({mp.cbeName})</div>
-        <a href={mp.supportTelegram}>Support</a>
+        <div>Telebirr: {String(mp.telebirrNumber ?? '')} ({String(mp.telebirrName ?? '')})</div>
+        <div>CBE: {String(mp.cbeAccount ?? '')} ({String(mp.cbeName ?? '')})</div>
+        <a href={String(mp.supportTelegram ?? "")}>Support</a>
       </div>
       <div className="flex gap-2">
         <button onClick={() => setTab('code')} className="px-3 py-1 border rounded">Redeem Access Code</button>

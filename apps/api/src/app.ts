@@ -276,12 +276,12 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
     if (deps.manualPaymentRepository !== undefined && deps.tokenService !== undefined) {
       await registerManualPaymentRoutes(app, deps.manualPaymentRepository, deps.tokenService);
     }
-    await registerPaymentsConfigRoutes(app, deps.config);
   }
 
   if (deps.offlinePackService !== undefined && deps.tokenService !== undefined) {
     registerOfflinePackRoutes(app, deps.offlinePackService, deps.tokenService);
   }
+  await registerPaymentsConfigRoutes(app, deps.config);
 
   if (deps.syncService !== undefined && deps.tokenService !== undefined) {
     registerSyncRoutes(app, deps.syncService, deps.tokenService);
