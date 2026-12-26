@@ -46,6 +46,11 @@ export interface ApiConfig {
   readonly chapaTimeoutMs: number;
   readonly paymentsLaunchingSoon: boolean;
   readonly paymentsLive: boolean;
+  readonly manualTelebirrNumber: string | undefined;
+  readonly manualTelebirrName: string | undefined;
+  readonly manualCbeAccount: string | undefined;
+  readonly manualCbeName: string | undefined;
+  readonly manualSupportTelegram: string | undefined;
   readonly offlinePackMasterKey: string | undefined;
   readonly offlinePackStorageMode: OfflinePackStorageMode;
   readonly offlinePackStorageDir: string;
@@ -400,6 +405,11 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     ),
     paymentsLaunchingSoon,
     paymentsLive: isPaymentsLive({ chapaSecretKey, paymentsLaunchingSoon }),
+    manualTelebirrNumber: parseOptionalSecret(env['MANUAL_TELEBIRR_NUMBER']),
+    manualTelebirrName: parseOptionalSecret(env['MANUAL_TELEBIRR_NAME']),
+    manualCbeAccount: parseOptionalSecret(env['MANUAL_CBE_ACCOUNT']),
+    manualCbeName: parseOptionalSecret(env['MANUAL_CBE_NAME']),
+    manualSupportTelegram: parseOptionalSecret(env['MANUAL_SUPPORT_TELEGRAM']),
     offlinePackMasterKey: parseOptionalSecret(env['OFFLINE_PACK_MASTER_KEY']),
     offlinePackStorageMode: parseOfflinePackStorageMode(env['OFFLINE_PACK_STORAGE_MODE']),
     offlinePackStorageDir:

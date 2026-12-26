@@ -2,6 +2,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PgBoss } from 'pg-boss';
 import { buildApp, type ApiAppInstance } from './app.ts';
+import { SeatCodeRepository } from './payments/seat-code-repository.ts';
+import { ManualPaymentRepository } from './payments/manual-payment-repository.ts';
 import { createPrismaAdminCatalogRepository } from './admin/admin-catalog-repository.ts';
 import { createAdminCatalogService } from './admin/admin-catalog-service.ts';
 import { createPrismaAdminContentRepository } from './admin/admin-content-repository.ts';
@@ -221,6 +223,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
       })
     : createNotLiveChapaGateway();
   const paymentRepository = createPrismaPaymentRepository(prisma);
+  const seatCodeRepository = new SeatCodeRepository(prisma);
+  const manualPaymentRepository = new ManualPaymentRepository(prisma);
   const paymentService = createPaymentService({
     repository: paymentRepository,
     chapaGateway,
@@ -273,6 +277,8 @@ export async function startApiServer(): Promise<StartedApiServer> {
     entitlementService,
     orderService,
     paymentService,
+    seatCodeRepository,
+    manualPaymentRepository,
     offlinePackService,
     syncService,
     adminCatalogService,

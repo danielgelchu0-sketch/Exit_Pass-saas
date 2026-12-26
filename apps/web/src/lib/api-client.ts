@@ -2283,3 +2283,65 @@ export function decodeAccessTokenDeviceId(accessToken: string): string | null {
     return null;
   }
 }
+
+export async function getPaymentConfig(): Promise<unknown> {
+  const response = await fetch('/v1/payments/config');
+  return response.json();
+}
+
+export async function redeemSeatCode(accessToken: string, code: string): Promise<unknown> {
+  const response = await fetch('/v1/payments/redeem-code', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ code }),
+  });
+  return response.json();
+}
+
+export async function submitManualPayment(
+  accessToken: string,
+  payload: { disciplineId?: string; method: 'TELEBIRR' | 'CBE'; transactionRef: string; amountEtb: number },
+): Promise<unknown> {
+  const response = await fetch('/v1/payments/manual-submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+  return response.json();
+}
+
+export async function listPendingManualPayments(accessToken: string): Promise<unknown> {
+  const response = await fetch('/v1/admin/payments/pending', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return response.json();
+}
+
+export async function approveManualPayment(accessToken: string, paymentId: string): Promise<unknown> {
+  const response = await fetch(`/v1/admin/payments/${paymentId}/approve`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return response.json();
+}
+
+export async function rejectManualPayment(accessToken: string, paymentId: string, reason?: string): Promise<unknown> {
+  const response = await fetch(`/v1/admin/payments/${paymentId}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify({ reason }),
+  });
+  return response.json();
+}
+
+export async function generateSeatCodes(
+  accessToken: string,
+  payload: { count: number; disciplineId?: string; expiresInDays?: number },
+): Promise<unknown> {
+  const response = await fetch('/v1/admin/seat-codes/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+    body: JSON.stringify(payload),
+  });
+  return response.json();
+}

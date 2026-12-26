@@ -464,6 +464,8 @@ function createSmokeHarness(): SmokeSmokeHarness {
           examQuestionCount: 100,
           examDurationMinutes: 120,
           permittedAidsJson: { scratchpad: true },
+          publishedExamCount: 1,
+          publishedQuestionCount: 100,
         },
       ];
     },

@@ -54,10 +54,18 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
   const isSwitchLocked =
     !props.isFirstSetup && !isOperator && (props.user.disciplineSwitchesUsed ?? 0) >= 1;
 
-  const rankedDisciplines = useMemo(
-    () => searchAndRankDisciplines(disciplines, searchQuery),
-    [disciplines, searchQuery],
-  );
+  const rankedDisciplines = useMemo(() => {
+    const ranked = searchAndRankDisciplines(disciplines, searchQuery);
+    // Keep disciplines with published exams first; push "Coming Soon" ones to the bottom.
+    const decorated = ranked.map((item, index) => ({ item, index }));
+    decorated.sort((a, b) => {
+      const aComing = a.item.publishedExamCount === 0 ? 1 : 0;
+      const bComing = b.item.publishedExamCount === 0 ? 1 : 0;
+      if (aComing !== bComing) return aComing - bComing;
+      return a.index - b.index;
+    });
+    return decorated.map((entry) => entry.item);
+  }, [disciplines, searchQuery]);
 
   const selectedDiscipline = disciplines.find((d) => d.id === disciplineId);
   const isDesktop = useIsDesktopLayout();
@@ -240,13 +248,15 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
               >
                 {rankedDisciplines.map((item) => {
                   const isSelected = item.id === disciplineId;
+                  const isComingSoon = item.publishedExamCount === 0;
+                  const isDisabled = saving || isSwitchLocked || isComingSoon;
                   return (
                     <button
                       key={item.id}
                       type="button"
                       role="radio"
                       aria-checked={isSelected}
-                      disabled={saving || isSwitchLocked}
+                      disabled={isDisabled}
                       onClick={() => {
                         setDisciplineId(item.id);
                         setSaveError(null);
@@ -255,10 +265,17 @@ export function OnboardingPage(props: OnboardingPageProps): React.JSX.Element {
                         isSelected
                           ? 'border-primary bg-primary text-on-primary shadow-sm'
                           : 'border-border bg-surface text-text hover:bg-surface-alt'
-                      }`}
+                      } ${isComingSoon ? 'opacity-60' : ''}`}
                     >
-                      <span className="min-w-0 flex-1 text-[0.9375rem] font-semibold leading-[1.35]">
-                        {item.name}
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[0.9375rem] font-semibold leading-[1.35]">
+                          {item.name}
+                        </span>
+                        <span className="block text-[0.75rem] text-muted">
+                          {isComingSoon
+                            ? 'Coming Soon'
+                            : `${item.publishedExamCount} Exams • ${item.publishedQuestionCount.toLocaleString()} Questions`}
+                        </span>
                       </span>
                       {isSelected && <Check className="h-5 w-5 shrink-0" strokeWidth={2.25} />}
                     </button>

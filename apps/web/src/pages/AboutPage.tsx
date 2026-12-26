@@ -129,6 +129,18 @@ export function AboutPage(props: AboutPageProps): React.JSX.Element {
         </ul>
       </section>
 
+      <section aria-labelledby="why-different-heading" className="ep-card space-y-4">
+        <h2 id="why-different-heading" className="text-[1.25rem] font-semibold text-text">
+          Why Students Choose Exit_Pass Over PDFs &amp; Telegram Bots
+        </h2>
+        <ul className="space-y-3 text-[0.9375rem] leading-[1.55] text-muted">
+          <li><span className="font-semibold text-text">MoE Blueprint-Weighted Domains</span> — structured by official exam percentage weights, not random files.</li>
+          <li><span className="font-semibold text-text">17,730+ Curated Questions with Step-by-Step Explanations</span> — Timed Exam Simulation + Practice Mode.</li>
+          <li><span className="font-semibold text-text">Topic Mastery &amp; Pass-Readiness Analytics</span> — identifies weak domains before exam day.</li>
+          <li><span className="font-semibold text-text">Fast Mobile PWA</span> — built for campus mobile data and installable on any phone.</li>
+        </ul>
+      </section>
+
       <section className="ep-card space-y-4">
         <p className="text-[0.9375rem] leading-[1.55] text-muted">{INDEPENDENT_EXAM_PREP_NOTICE}</p>
         <div className="flex flex-wrap gap-3">

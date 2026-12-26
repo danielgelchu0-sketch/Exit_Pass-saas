@@ -100,6 +100,9 @@ const AdminPage = lazy(() =>
 const CheckoutPage = lazy(() =>
   import('./pages/CheckoutPage.tsx').then((module) => ({ default: module.CheckoutPage })),
 );
+const AdminPaymentsPage = lazy(() =>
+  import('./pages/AdminPaymentsPage.tsx').then((module) => ({ default: module.AdminPaymentsPage })),
+);
 const CheckoutStatusPage = lazy(() =>
   import('./pages/CheckoutStatusPage.tsx').then((module) => ({
     default: module.CheckoutStatusPage,
@@ -1340,6 +1343,12 @@ export function App(): React.JSX.Element {
             />
           </LazyPage>
         ))}
+
+      {window.location.pathname === '/admin/payments' && (
+        <LazyPage>
+          <AdminPaymentsPage withTokenRefresh={withCheckoutToken} />
+        </LazyPage>
+      )}
 
       {activeRoute === 'checkout-status' &&
         (isPlayTwa ? (

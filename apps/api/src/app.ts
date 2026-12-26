@@ -39,6 +39,12 @@ import type { OrderService } from './orders/order-service.ts';
 import { registerOfflinePackRoutes } from './offline-packs/pack-routes.ts';
 import type { OfflinePackService } from './offline-packs/pack-service.ts';
 import { registerPaymentRoutes } from './payments/payment-routes.ts';
+import { registerSeatCodeRoutes } from './payments/seat-code-routes.ts';
+import { registerAdminSeatCodeRoutes } from './admin/admin-seat-code-routes.ts';
+import type { SeatCodeRepository } from './payments/seat-code-repository.ts';
+import type { ManualPaymentRepository } from './payments/manual-payment-repository.ts';
+import { registerManualPaymentRoutes } from './payments/manual-payment-routes.ts';
+import { registerPaymentsConfigRoutes } from './payments/payments-config-routes.ts';
 import type { PaymentService } from './payments/payment-service.ts';
 import { registerProfileRoutes } from './profile/profile-routes.ts';
 import type { ProfileService } from './profile/profile-service.ts';
@@ -66,6 +72,8 @@ export interface BuildAppDeps {
   readonly entitlementService?: EntitlementService | undefined;
   readonly orderService?: OrderService | undefined;
   readonly paymentService?: PaymentService | undefined;
+  readonly seatCodeRepository?: SeatCodeRepository | undefined;
+  readonly manualPaymentRepository?: ManualPaymentRepository | undefined;
   readonly offlinePackService?: OfflinePackService | undefined;
   readonly syncService?: SyncService | undefined;
   readonly adminCatalogService?: AdminCatalogService | undefined;
@@ -261,6 +269,14 @@ export async function buildApp(deps: BuildAppDeps): Promise<ApiAppInstance> {
 
   if (deps.paymentService !== undefined) {
     await registerPaymentRoutes(app, deps.paymentService, deps.tokenService);
+    if (deps.seatCodeRepository !== undefined && deps.tokenService !== undefined) {
+      await registerSeatCodeRoutes(app, deps.seatCodeRepository, deps.tokenService);
+      await registerAdminSeatCodeRoutes(app, deps.seatCodeRepository, deps.tokenService);
+    }
+    if (deps.manualPaymentRepository !== undefined && deps.tokenService !== undefined) {
+      await registerManualPaymentRoutes(app, deps.manualPaymentRepository, deps.tokenService);
+    }
+    await registerPaymentsConfigRoutes(app, deps.config);
   }
 
   if (deps.offlinePackService !== undefined && deps.tokenService !== undefined) {

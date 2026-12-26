@@ -26,6 +26,7 @@ import {
   saveStoredCheckoutOrder,
 } from '../lib/checkout-helpers.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+import { ManualPaymentPanel } from '../components/ManualPaymentPanel';
 
 export interface CheckoutPageProps {
   readonly apiClient: ExitPassApiClient;
@@ -732,6 +733,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             </div>
           </section>
         )}
+      <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} />
     </div>
   );
 }

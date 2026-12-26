@@ -9,6 +9,8 @@ export interface DisciplineCatalogItem {
   readonly examQuestionCount: number | null;
   readonly examDurationMinutes: number | null;
   readonly permittedAidsJson: Prisma.JsonValue | null;
+  readonly publishedExamCount: number;
+  readonly publishedQuestionCount: number;
 }
 
 export interface InstitutionCatalogItem {
@@ -128,9 +130,26 @@ export function createPrismaCatalogRepository(
           examQuestionCount: true,
           examDurationMinutes: true,
           permittedAidsJson: true,
+          _count: {
+            select: {
+              mockExams: { where: { reviewStatus: 'PUBLISHED' } },
+              questions: { where: PUBLISHED_VERIFIED_QUESTION_FILTER },
+            },
+          },
         },
       });
-      return rows;
+      return rows.map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        amharicName: row.amharicName,
+        isLaunched: row.isLaunched,
+        examQuestionCount: row.examQuestionCount,
+        examDurationMinutes: row.examDurationMinutes,
+        permittedAidsJson: row.permittedAidsJson,
+        publishedExamCount: row._count.mockExams,
+        publishedQuestionCount: row._count.questions,
+      }));
     },
 
     async listInstitutions(

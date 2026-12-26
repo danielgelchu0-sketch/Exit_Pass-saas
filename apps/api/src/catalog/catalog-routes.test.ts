@@ -27,6 +27,8 @@ function createTestCatalogRepos(): CatalogRepository {
       examQuestionCount: 100,
       examDurationMinutes: 120,
       permittedAidsJson: { calculator: false },
+      publishedExamCount: 4,
+      publishedQuestionCount: 300,
     },
     {
       id: '22222222-2222-4222-8222-222222222222',
@@ -37,6 +39,8 @@ function createTestCatalogRepos(): CatalogRepository {
       examQuestionCount: 100,
       examDurationMinutes: 120,
       permittedAidsJson: null,
+      publishedExamCount: 0,
+      publishedQuestionCount: 0,
     },
   ];
 

@@ -47,6 +47,8 @@ const DISCIPLINES_RESPONSE_SCHEMA = {
           'examQuestionCount',
           'examDurationMinutes',
           'permittedAidsJson',
+          'publishedExamCount',
+          'publishedQuestionCount',
         ],
         properties: {
           id: { type: 'string' },
@@ -57,6 +59,8 @@ const DISCIPLINES_RESPONSE_SCHEMA = {
           examQuestionCount: { type: ['number', 'null'] },
           examDurationMinutes: { type: ['number', 'null'] },
           permittedAidsJson: {},
+          publishedExamCount: { type: 'integer', minimum: 0 },
+          publishedQuestionCount: { type: 'integer', minimum: 0 },
         },
       },
     },
