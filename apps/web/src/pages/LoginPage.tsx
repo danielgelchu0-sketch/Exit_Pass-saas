@@ -32,7 +32,7 @@ export interface LoginPageProps {
 }
 
 type AuthMode = 'signin' | 'signup' | 'recover';
-type OtpStep = 'email' | 'verify';
+type OtpStep = 'email' | 'verify' | 'createPassword';
 type RecoverIntent = 'password' | 'switch';
 
 interface FieldErrors {
@@ -326,11 +326,23 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
     await submitOtpRequest(emailInput);
   }
 
+  function continueToPassword(event: React.FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    const codeErr = validateCodeValue(codeInput);
+    if (codeErr !== undefined) {
+      setFieldErrors((prev) => ({ ...prev, code: codeErr }));
+      return;
+    }
+    setFieldErrors({});
+    setErrorMessage(null);
+    setOtpStep('createPassword');
+  }
+
   async function executeOtpVerify(): Promise<void> {
     if (submitting) return;
     const codeErr = validateCodeValue(codeInput);
     const passwordErr = validateNewPasswordValue(passwordInput);
-    const confirmErr = validateConfirmPasswordValue(passwordInput, confirmPasswordInput);
+    const confirmErr = mode === 'recover' ? validateConfirmPasswordValue(passwordInput, confirmPasswordInput) : undefined;
 
     if (codeErr !== undefined || passwordErr !== undefined || confirmErr !== undefined) {
       setFieldErrors((prev) => ({
@@ -359,11 +371,21 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       props.onSignedIn(session);
     } catch (err: unknown) {
       if (err instanceof ClientRequestError) {
-        const retryable = err.status === undefined || err.status >= 500;
-        setErrorMessage(err.userMessage);
-        setCanRetryRequest(retryable);
-        if (retryable) {
-          setLastRetryAction(() => executeOtpVerify);
+        // An invalid or expired OTP during signup returns the user to the verification step.
+        if (mode === 'signup' && otpStep === 'createPassword' && err.status === 401) {
+          setOtpStep('verify');
+          setPasswordInput('');
+          setConfirmPasswordInput('');
+          setFieldErrors({ code: err.userMessage });
+          setCanRetryRequest(false);
+          setLastRetryAction(null);
+        } else {
+          const retryable = err.status === undefined || err.status >= 500;
+          setErrorMessage(err.userMessage);
+          setCanRetryRequest(retryable);
+          if (retryable) {
+            setLastRetryAction(() => executeOtpVerify);
+          }
         }
       } else {
         setErrorMessage('Connection is slow. Please check your internet and try again.');
@@ -400,17 +422,30 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       : null;
 
   const step2Ready =
-    validateCodeValue(codeInput) === undefined &&
-    validateNewPasswordValue(passwordInput) === undefined &&
-    validateConfirmPasswordValue(passwordInput, confirmPasswordInput) === undefined;
+    mode === 'recover'
+      ? validateCodeValue(codeInput) === undefined &&
+        validateNewPasswordValue(passwordInput) === undefined &&
+        validateConfirmPasswordValue(passwordInput, confirmPasswordInput) === undefined
+      : validateCodeValue(codeInput) === undefined;
   const step2DisabledReason = submitting
-    ? 'Saving account, please wait...'
+    ? 'Verifying code, please wait...'
     : !step2Ready
-      ? 'Enter the 6-digit code and matching 8+ character passwords to continue.'
+      ? mode === 'signup'
+        ? 'Enter the 6-digit verification code to continue.'
+        : 'Enter the 6-digit code and matching 8+ character passwords to continue.'
       : null;
 
-  const progressStep = otpStep === 'email' ? 1 : 2;
-  const progressTotal = 2;
+  const step3Ready = validateNewPasswordValue(passwordInput) === undefined;
+  const step3DisabledReason = submitting
+    ? 'Creating your account, please wait...'
+    : !step3Ready
+      ? 'Enter a password with at least 8 characters to continue.'
+      : null;
+
+  const isSignup = mode === 'signup';
+  const progressTotal = isSignup ? 3 : 2;
+  const progressStep =
+    otpStep === 'email' ? 1 : otpStep === 'createPassword' ? 3 : 2;
   const progressPercent = Math.round((progressStep / progressTotal) * 100);
 
   const cardTitle =
@@ -419,7 +454,9 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
       : mode === 'signup'
         ? otpStep === 'email'
           ? 'Create your Exit_Pass account'
-          : 'Verify email & create a password'
+          : otpStep === 'createPassword'
+            ? 'Create an Exit_Pass Password'
+            : 'Verify Your Email'
         : recoverIntent === 'switch'
           ? otpStep === 'email'
             ? 'Move account to this device'
@@ -548,8 +585,10 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                   <span>
                     {mode === 'signup'
                       ? otpStep === 'email'
-                        ? 'Step 1 of 2: Your Email'
-                        : 'Step 2 of 2: Code & Password'
+                        ? 'Step 1 of 3: Your Email'
+                        : otpStep === 'createPassword'
+                          ? 'Step 3 of 3: Create a Password'
+                          : 'Step 2 of 3: Verify Your Email'
                       : otpStep === 'email'
                         ? 'Step 1 of 2: Registered Email'
                         : 'Step 2 of 2: Code & Password'}
@@ -723,6 +762,9 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                       {fieldErrors.password}
                     </p>
                   )}
+                  <p className="mt-1 text-[0.8125rem] text-muted">
+                    Enter the Exit_Pass password you created during signup (not your Gmail password).
+                  </p>
                 </div>
 
                 <div className="space-y-2">
@@ -919,6 +961,244 @@ export function LoginPage(props: LoginPageProps): React.JSX.Element {
                     </button>
                   </div>
                 )}
+              </form>
+            ) : otpStep === 'createPassword' ? (
+              <form
+                onSubmit={(e) => void handleOtpVerifySubmit(e)}
+                className="mt-3.5 space-y-3.5"
+                noValidate
+              >
+                <div className="space-y-3">
+                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">Step 3 of 3: Create an Exit_Pass Password</h2>
+                  <div className="mt-3 rounded-lg border border-info bg-[var(--ep-color-info-bg)] p-4 text-[0.9375rem] leading-[1.5] text-info" role="status">
+                    <p>Create a brand-new password just for Exit_Pass. Do NOT enter your Gmail or email account password.</p>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="create-password-input"
+                      className="block text-[0.9375rem] font-semibold text-text"
+                    >
+                      Create Password <span className="text-danger">*</span>
+                    </label>
+                    <div className="relative mt-1.5">
+                      <Lock
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="create-password-input"
+                        name="newPassword"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        aria-invalid={fieldErrors.password !== undefined}
+                        aria-describedby={
+                          fieldErrors.password !== undefined ? 'create-password-error' : undefined
+                        }
+                        placeholder="At least 8 characters"
+                        value={passwordInput}
+                        onChange={(e) => {
+                          setPasswordInput(e.target.value);
+                          if (fieldErrors.password !== undefined) {
+                            setFieldErrors((prev) => ({
+                              ...prev,
+                              password: validateNewPasswordValue(e.target.value),
+                            }));
+                          }
+                        }}
+                        onBlur={() =>
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            password: validateNewPasswordValue(passwordInput),
+                          }))
+                        }
+                        disabled={submitting}
+                        className={`ep-input pl-10 pr-12 ${fieldErrors.password !== undefined ? 'ep-input-error' : ''}`}
+                      />
+                      <button
+                        type="button"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-1.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-5 w-5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-5 w-5" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    {fieldErrors.password !== undefined && (
+                      <p
+                        id="create-password-error"
+                        className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                      >
+                        {fieldErrors.password}
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <button
+                      type="submit"
+                      disabled={submitting || !step3Ready}
+                      aria-describedby={
+                        step3DisabledReason !== null ? 'step3-disabled-reason' : undefined
+                      }
+                      className="ep-btn-primary w-full"
+                    >
+                      {submitting && (
+                        <Loader2
+                          className="h-5 w-5 animate-spin"
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{submitting ? 'Creating account...' : 'Create Account'}</span>
+                    </button>
+                    {step3DisabledReason !== null && (
+                      <p id="step3-disabled-reason" className="text-[0.875rem] text-muted">
+                        {step3DisabledReason}
+                      </p>
+                    )}
+                  </div>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setOtpStep('verify');
+                        setPasswordInput('');
+                        setConfirmPasswordInput('');
+                        setFieldErrors({});
+                        setErrorMessage(null);
+                        setCanRetryRequest(false);
+                        setInfoMessage(null);
+                      }}
+                      className="ep-link"
+                    >
+                      ← Back to verification code
+                    </button>
+                  </div>
+                </div>
+              </form>
+            ) : mode === 'signup' ? (
+              <form
+                onSubmit={continueToPassword}
+                className="mt-3.5 space-y-3.5"
+                noValidate
+              >
+                <div className="space-y-3">
+                  <h2 className="text-[1.125rem] font-bold leading-[1.25] text-text">Step 2 of 3: Verify Your Email</h2>
+                  <p className="text-[0.9375rem] leading-[1.5] text-muted">
+                    We sent a 6-digit verification code to {emailInput.trim().toLowerCase()}. Check your Inbox or Spam folder.
+                  </p>
+                  <div>
+                    <label
+                      htmlFor="otp-input"
+                      className="block text-[0.9375rem] font-semibold text-text"
+                    >
+                      6-Digit Verification Code <span className="text-danger">*</span>
+                    </label>
+                    <div className="relative mt-1.5">
+                      <ShieldCheck
+                        className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted"
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                      />
+                      <input
+                        id="otp-input"
+                        name="code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        aria-invalid={fieldErrors.code !== undefined}
+                        aria-describedby={
+                          fieldErrors.code !== undefined ? 'otp-code-error' : undefined
+                        }
+                        placeholder="123456"
+                        value={codeInput}
+                        onChange={(e) => {
+                          const clean = e.target.value.replace(/\D/g, '').slice(0, 6);
+                          setCodeInput(clean);
+                          if (fieldErrors.code !== undefined) {
+                            setFieldErrors((prev) => ({ ...prev, code: validateCodeValue(clean) }));
+                          }
+                        }}
+                        onBlur={() =>
+                          setFieldErrors((prev) => ({ ...prev, code: validateCodeValue(codeInput) }))
+                        }
+                        disabled={submitting}
+                        className={`ep-input pl-10 tracking-[0.2em] ${fieldErrors.code !== undefined ? 'ep-input-error' : ''}`}
+                      />
+                    </div>
+                    {fieldErrors.code !== undefined ? (
+                      <p
+                        id="otp-code-error"
+                        className="mt-1.5 text-[0.875rem] font-medium text-danger"
+                      >
+                        {fieldErrors.code}
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[0.875rem] text-muted">
+                        Sent to email: {destinationHint || emailInput.trim().toLowerCase()}
+                      </p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <button
+                      type="submit"
+                      disabled={submitting || !step2Ready}
+                      aria-describedby={
+                        step2DisabledReason !== null ? 'step2-disabled-reason' : undefined
+                      }
+                      className="ep-btn-primary w-full"
+                    >
+                      {submitting && (
+                        <Loader2
+                          className="h-5 w-5 animate-spin"
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{submitting ? 'Verifying...' : 'Continue'}</span>
+                    </button>
+                    {step2DisabledReason !== null && (
+                      <p id="step2-disabled-reason" className="text-[0.875rem] text-muted">
+                        {step2DisabledReason}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <button
+                      type="button"
+                      disabled={submitting || resendSeconds > 0}
+                      onClick={() => void submitOtpRequest(emailInput)}
+                      className="ep-btn-secondary text-[0.875rem]"
+                    >
+                      {resendSeconds > 0 ? `Resend in ${resendSeconds}s` : 'Resend code'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setOtpStep('email');
+                        setChallengeId('');
+                        setCodeInput('');
+                        setFieldErrors({});
+                        setErrorMessage(null);
+                        setCanRetryRequest(false);
+                        setInfoMessage(null);
+                      }}
+                      className="ep-link"
+                    >
+                      ← Change email / Resend code
+                    </button>
+                  </div>
+                </div>
               </form>
             ) : (
               <form
