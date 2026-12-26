@@ -2285,7 +2285,7 @@ export function decodeAccessTokenDeviceId(accessToken: string): string | null {
 }
 
 export async function getPaymentConfig(): Promise<unknown> {
-  const response = await fetch('/v1/payments/config');
+  const response = await fetch(`${resolveDefaultBaseUrl()}/v1/payments/config`);
   return response.json();
 }
 
