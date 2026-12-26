@@ -12,7 +12,6 @@ import {
   ClientRequestError,
   getOrCreateDeviceFingerprint,
   getPlatformLabel,
-  isPaymentNotLiveError,
   PAYMENT_NOT_LIVE_MESSAGE,
   PAYMENT_NOT_LIVE_TITLE,
   type CatalogProductItem,
@@ -21,7 +20,6 @@ import {
   type MyOrderItem,
 } from '../lib/api-client.ts';
 import {
-  createClientIdempotencyKey,
   formatSittingValidityLabel,
   saveStoredCheckoutOrder,
 } from '../lib/checkout-helpers.ts';
@@ -67,17 +65,17 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const [availableExamTitles, setAvailableExamTitles] = useState<readonly string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [paymentNotLive, setPaymentNotLive] = useState<boolean>(false);
+  const [paymentNotLive] = useState<boolean>(false);
   const [authEmail, setAuthEmail] = useState<string>('');
   const [authPassword, setAuthPassword] = useState<string>('');
   const [authEmailError, setAuthEmailError] = useState<string | null>(null);
   const [authPasswordError, setAuthPasswordError] = useState<string | null>(null);
   const [authSubmitting, setAuthSubmitting] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [guideManual, setGuideManual] = useState<boolean>(false);
+  const manualPanelRef = useRef<HTMLDivElement | null>(null);
 
-  const idempotencyKeyByProductRef = useRef<Map<string, string>>(new Map());
   const telegramHandle = getTelegramHandle();
   const telegramUrl = getTelegramSupportUrl();
 
@@ -147,65 +145,6 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
   const selectedSitting =
     selectedProduct !== null ? (sittingById.get(selectedProduct.examSittingId) ?? null) : null;
 
-  const handlePayNow = async (): Promise<void> => {
-    if (
-      selectedProduct === null ||
-      submitting ||
-      availableExamCount === null ||
-      availableExamCount === 0
-    )
-      return;
-    setPaymentNotLive(false);
-    setSubmitting(true);
-    setSubmitError(null);
-
-    try {
-      let idempotencyKey = idempotencyKeyByProductRef.current.get(selectedProduct.id);
-      if (idempotencyKey === undefined) {
-        idempotencyKey = createClientIdempotencyKey();
-        idempotencyKeyByProductRef.current.set(selectedProduct.id, idempotencyKey);
-      }
-
-      const order = await props.withTokenRefresh((token) =>
-        props.apiClient.createOrder(token, {
-          productId: selectedProduct.id,
-          quantity: 1,
-          idempotencyKey,
-        }),
-      );
-
-      saveStoredCheckoutOrder({ orderId: order.orderId, txRef: null });
-
-      const origin =
-        typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
-      const returnUrl = `${origin}/checkout/status?orderId=${encodeURIComponent(order.orderId)}`;
-
-      const checkout = await props.withTokenRefresh((token) =>
-        props.apiClient.initializeChapaPayment(token, {
-          orderId: order.orderId,
-          returnUrl,
-        }),
-      );
-
-      saveStoredCheckoutOrder({ orderId: order.orderId, txRef: checkout.txRef });
-      idempotencyKeyByProductRef.current.delete(selectedProduct.id);
-
-      if (typeof window !== 'undefined') {
-        window.location.assign(checkout.checkoutUrl);
-      }
-    } catch (err: unknown) {
-      if (isPaymentNotLiveError(err)) {
-        setPaymentNotLive(true);
-        setSubmitError(null);
-      } else if (err instanceof ClientRequestError) {
-        setSubmitError(err.userMessage);
-      } else {
-        setSubmitError('Connection is slow. Please try again.');
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   const validateCheckoutEmail = (raw: string): string | null => {
     const trimmed = raw.trim().toLowerCase();
@@ -666,17 +605,6 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               </li>
             </ul>
 
-            <div className="mt-4 rounded-md border border-border bg-surface-alt p-3.5 text-[0.875rem] text-text">
-              <p className="font-semibold">How to pay:</p>
-              <ol className="mt-1.5 space-y-1 text-muted">
-                <li>1. Tap Pay below to open the payment page.</li>
-                <li>2. Choose Telebirr, CBE Birr, or bank card and pay.</li>
-                <li>
-                  3. Return here after paying. Your exams will open when payment is confirmed.
-                </li>
-              </ol>
-            </div>
-
             {paymentNotLive ? (
               <section
                 role="status"
@@ -707,7 +635,12 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               <button
                 type="button"
                 disabled={submitting || availableExamCount === null || availableExamCount === 0}
-                onClick={() => void handlePayNow()}
+                onClick={() => {
+                  setGuideManual(true);
+                  manualPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  const input = manualPanelRef.current?.querySelector('input');
+                  (input as HTMLInputElement | null)?.focus();
+                }}
                 className="ep-btn-primary text-[1rem]"
               >
                 {submitting ? (
@@ -718,7 +651,7 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
                 <span>
                   {submitting
                     ? 'Opening payment page...'
-                    : `Pay ${formatEtb(selectedProduct.price.amountMinor)}`}
+                    : `Pay ${availableExamCount !== null && availableExamCount >= 10 ? 249 : availableExamCount !== null && availableExamCount >= 4 ? 199 : 129}.00 ETB`}
                 </span>
               </button>
 
@@ -735,7 +668,9 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
             )}
           </section>
         )}
-      <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} examCount={availableExamCount ?? undefined} />
+      <div ref={manualPanelRef}>
+        <ManualPaymentPanel withTokenRefresh={props.withTokenRefresh} disciplineId={props.disciplineId ?? undefined} examCount={availableExamCount ?? undefined} showGuideBanner={guideManual} />
+      </div>
     </div>
   );
 }

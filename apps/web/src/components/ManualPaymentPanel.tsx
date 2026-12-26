@@ -6,6 +6,7 @@ export function ManualPaymentPanel(props: {
   disciplineId?: string;
   examCount?: number;
   onUnlocked?: () => void;
+  showGuideBanner?: boolean;
 }) {
   const [config, setConfig] = useState<unknown>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -13,7 +14,11 @@ export function ManualPaymentPanel(props: {
   const [code, setCode] = useState('');
   const [method, setMethod] = useState<'TELEBIRR' | 'CBE'>('TELEBIRR');
   const [ref, setRef] = useState('');
-  const [amount, setAmount] = useState<number>(129);
+  const examCount = props.examCount ?? 0;
+  const priceEtb = examCount >= 10 ? 249 : examCount >= 4 ? 199 : 129;
+  const regularEtb = examCount >= 10 ? 450 : examCount >= 4 ? 350 : 200;
+  const tierLabel = examCount >= 10 ? 'Flagship Department Pass' : examCount >= 4 ? 'Standard Department Pass' : 'Compact Department Pass';
+
   const [message, setMessage] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -34,11 +39,6 @@ export function ManualPaymentPanel(props: {
     };
   }, []);
 
-  useEffect(() => {
-    const n = props.examCount ?? 0;
-    setAmount(n >= 10 ? 249 : n >= 4 ? 199 : 129);
-  }, [props.examCount]);
-
   async function handleRedeem() {
     try {
       await props.withTokenRefresh((token) => redeemSeatCode(token, code));
@@ -56,7 +56,7 @@ export function ManualPaymentPanel(props: {
           disciplineId: props.disciplineId,
           method,
           transactionRef: ref,
-          amountEtb: amount,
+          amountEtb: priceEtb,
         } as never),
       );
       setMessage('Reference Submitted — verified within 15–60 minutes');
@@ -79,22 +79,15 @@ export function ManualPaymentPanel(props: {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
       <div className="text-lg font-semibold">Pay via Telebirr / CBE or Redeem Access Code (Active Now)</div>
-      <div className="grid grid-cols-3 gap-2 text-xs">
-        <div className="rounded border p-2 text-center">
-          <div className="font-semibold">Flagship (10+ exams)</div>
-          <div className="line-through text-slate-400">450 ETB</div>
-          <div className="font-bold">249 ETB</div>
+      {props.showGuideBanner && (
+        <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
+          Step 1: Transfer {priceEtb} ETB to the Telebirr or CBE account below. Step 2: Enter your
+          Transaction Reference ID (or paste an Access Code) to unlock full access.
         </div>
-        <div className="rounded border p-2 text-center">
-          <div className="font-semibold">Standard (4–9 exams)</div>
-          <div className="line-through text-slate-400">350 ETB</div>
-          <div className="font-bold">199 ETB</div>
-        </div>
-        <div className="rounded border p-2 text-center">
-          <div className="font-semibold">Compact (1–3 exams)</div>
-          <div className="line-through text-slate-400">200 ETB</div>
-          <div className="font-bold">129 ETB</div>
-        </div>
+      )}
+      <div className="text-sm font-semibold">
+        {tierLabel}: <span className="line-through text-slate-400">{regularEtb} ETB</span>{' '}
+        <span className="font-bold">{priceEtb} ETB</span>
       </div>
       <div className="text-sm space-y-1">
         <div>
@@ -133,11 +126,6 @@ export function ManualPaymentPanel(props: {
             <option value="CBE">CBE</option>
           </select>
           <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Transaction reference" className="border p-2 w-full" />
-          <div className="flex gap-2">
-            <button onClick={() => setAmount(249)} className="border px-2 py-1">249</button>
-            <button onClick={() => setAmount(199)} className="border px-2 py-1">199</button>
-            <button onClick={() => setAmount(129)} className="border px-2 py-1">129</button>
-          </div>
           <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit for Verification</button>
         </div>
       )}
