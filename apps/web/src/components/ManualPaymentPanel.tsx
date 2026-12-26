@@ -74,7 +74,7 @@ export function ManualPaymentPanel(props: {
       <div className="text-sm space-y-1">
         <div>Telebirr: {String(mp.telebirrNumber ?? '')} ({String(mp.telebirrName ?? '')})</div>
         <div>CBE: {String(mp.cbeAccount ?? '')} ({String(mp.cbeName ?? '')})</div>
-        <a href={String(mp.supportTelegram ?? "")}>Support</a>
+        <a href={`https://t.me${String(mp.supportTelegram ?? "").replace(/^@/, "")}`}>Support ({String(mp.supportTelegram ?? "")})</a>
       </div>
       <div className="flex gap-2">
         <button onClick={() => setTab('code')} className="px-3 py-1 border rounded">Redeem Access Code</button>
