@@ -671,6 +671,10 @@ export function CheckoutPage(props: CheckoutPageProps): React.JSX.Element {
               </a>
             </div>
             )}
+            <p className="mt-3 text-[0.875rem] text-muted">
+              Enter your Telebirr Transaction Number or CBE Transaction ID below after transferring,
+              or redeem an Access Code.
+            </p>
           </section>
         )}
       <div ref={manualPanelRef}>

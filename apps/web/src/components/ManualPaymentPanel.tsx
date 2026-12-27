@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { getPaymentConfig, redeemSeatCode, submitManualPayment } from '../lib/api-client.ts';
+import {
+  ClientRequestError,
+  getPaymentConfig,
+  redeemSeatCode,
+  submitManualPayment,
+} from '../lib/api-client.ts';
 
 export function ManualPaymentPanel(props: {
   withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
@@ -19,7 +24,14 @@ export function ManualPaymentPanel(props: {
   const regularEtb = examCount >= 10 ? 450 : examCount >= 4 ? 350 : 200;
   const tierLabel = examCount >= 10 ? 'Flagship Department Pass' : examCount >= 4 ? 'Standard Department Pass' : 'Compact Department Pass';
 
-  const [message, setMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmitted, setIsSubmitted] = useState(false);
+  const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [redeemFeedback, setRedeemFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,32 +52,45 @@ export function ManualPaymentPanel(props: {
   }, []);
 
   async function handleRedeem() {
+    setRedeemFeedback(null);
     try {
       await props.withTokenRefresh((token) => redeemSeatCode(token, code));
-      setMessage('Unlocked successfully');
+      setRedeemFeedback({ type: 'success', text: 'Unlocked successfully' });
       props.onUnlocked?.();
-    } catch {
-      setMessage('Invalid or already used code');
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        setRedeemFeedback({ type: 'error', text: err.userMessage });
+      } else {
+        setRedeemFeedback({ type: 'error', text: 'Invalid or already used code' });
+      }
     }
   }
 
   async function handleSubmit() {
+    const trimmedRef = ref.trim();
+    if (isSubmitting || isSubmitted || trimmedRef.length === 0) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    setSubmitSuccess(null);
     try {
       await props.withTokenRefresh((token) =>
         submitManualPayment(token, {
           disciplineId: props.disciplineId,
           method,
-          transactionRef: ref,
+          transactionRef: trimmedRef,
           amountEtb: priceEtb,
         } as never),
       );
-      setMessage(
+      setIsSubmitted(true);
+      setSubmitSuccess(
         'Transaction ID Submitted! Manual verification takes 1–3 hours between classes (late-night transfers are approved first thing in the morning). Nothing is wrong while pending—your access unlocks automatically once verified.',
       );
-    } catch {
-      setMessage(
-        'Invalid or duplicate Transaction ID. Please check your Telebirr/CBE SMS or send a clear receipt screenshot to @Exit_pass on Telegram.',
-      );
+    } catch (err: unknown) {
+      if (err instanceof ClientRequestError) {
+        setSubmitError(err.userMessage);
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
@@ -125,21 +150,38 @@ export function ManualPaymentPanel(props: {
         </div>
       </div>
       <div className="flex gap-2">
-        <button onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
+        <button type="button" onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
           Submit Transaction ID (Manual Payment)
         </button>
-        <button onClick={() => setTab('code')} className={`px-3 py-1 rounded ${tab === 'code' ? 'bg-emerald-600 text-white' : 'border'}`}>
+        <button type="button" onClick={() => setTab('code')} className={`px-3 py-1 rounded ${tab === 'code' ? 'bg-emerald-600 text-white' : 'border'}`}>
           Redeem Access Code
         </button>
       </div>
       {tab === 'code' ? (
         <div className="space-y-2">
           <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="EP-XXXX-XXXX" className="border p-2 w-full" />
-          <button onClick={handleRedeem} className="bg-emerald-600 text-white px-4 py-2 rounded">Unlock Immediately</button>
+          <button type="button" onClick={handleRedeem} className="bg-emerald-600 text-white px-4 py-2 rounded">Unlock Immediately</button>
+          {redeemFeedback !== null && (
+            <div
+              role={redeemFeedback.type === 'error' ? 'alert' : 'status'}
+              className={
+                redeemFeedback.type === 'success'
+                  ? 'rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-900'
+                  : 'rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800'
+              }
+            >
+              {redeemFeedback.text}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-2">
-          <select value={method} onChange={(e) => setMethod(e.target.value as 'TELEBIRR' | 'CBE')} className="border p-2 w-full">
+          <select
+            value={method}
+            disabled={isSubmitting || isSubmitted}
+            onChange={(e) => setMethod(e.target.value as 'TELEBIRR' | 'CBE')}
+            className="border p-2 w-full disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
+          >
             <option value="TELEBIRR">TELEBIRR</option>
             <option value="CBE">CBE</option>
           </select>
@@ -151,23 +193,46 @@ export function ManualPaymentPanel(props: {
             </span>
             <input
               value={ref}
+              disabled={isSubmitting || isSubmitted}
               onChange={(e) => setRef(e.target.value)}
               placeholder={
                 method === 'TELEBIRR'
                   ? 'e.g., CE93ABC123 (from your Telebirr SMS/receipt)'
                   : 'e.g., FT26361XXXXX (from your CBE SMS/receipt)'
               }
-              className="border p-2 w-full font-normal text-slate-900"
+              className="border p-2 w-full font-normal text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
             />
           </label>
           <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
             Manual verification usually takes 1–3 hours between classes (late-night transfers are approved first
             thing in the morning). Nothing is wrong while your Transaction ID is pending—your payment is completely safe.
           </div>
-          <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit Transaction ID</button>
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={isSubmitting || isSubmitted || ref.trim().length === 0}
+            className="bg-emerald-600 text-white px-4 py-2 rounded font-medium disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isSubmitting ? 'Submitting...' : isSubmitted ? 'Submitted ✓' : 'Submit Transaction ID'}
+          </button>
+          {submitSuccess !== null && (
+            <div
+              role="status"
+              className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm font-medium text-emerald-900"
+            >
+              {submitSuccess}
+            </div>
+          )}
+          {submitError !== null && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
+            >
+              {submitError}
+            </div>
+          )}
         </div>
       )}
-      {message && <div className="text-sm">{message}</div>}
     </div>
   );
 }

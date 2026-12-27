@@ -61,6 +61,12 @@ function getUserName(payment: AdminPayment): string {
   );
 }
 
+function getUserEmail(payment: AdminPayment): string | null {
+  const user = payment.user ?? payment.order?.user ?? null;
+  const email = user?.email?.trim();
+  return email && email.length > 0 ? email : null;
+}
+
 function getMethod(payment: AdminPayment): string {
   return payment.paymentChannel ?? payment.method ?? 'UNKNOWN';
 }
@@ -190,6 +196,31 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
         </p>
       </header>
 
+      <section className="rounded-xl border border-slate-200 bg-slate-50 p-5 shadow-sm space-y-3">
+        <h2 className="text-base font-semibold text-slate-900">
+          How Admin Verification &amp; Voucher Codes Work
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-2 text-sm text-slate-700">
+          <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+            <p className="font-semibold text-slate-900">Pending Transfers</p>
+            <p className="mt-1">
+              Compare the student&apos;s Transaction ID and ETB amount against your Telebirr or CBE
+              SMS on your phone, then click <strong>Approve</strong> to unlock their account
+              immediately (or <strong>Reject</strong> if invalid).
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+            <p className="font-semibold text-slate-900">Generate Codes</p>
+            <p className="mt-1">
+              Create single-use <code className="font-mono text-xs">EP-XXXX-XXXX</code> voucher codes
+              for students paying in cash, via Telegram (<span className="font-medium">@Exit_pass</span>),
+              or in 5+ student group bundles (<span className="font-medium">169 ETB/student</span>).
+              Copy and send one code per student.
+            </p>
+          </div>
+        </div>
+      </section>
+
       {error !== null && (
         <div
           role="alert"
@@ -226,6 +257,8 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
             {payments.map((payment) => {
               const method = getMethod(payment);
               const reference = getReference(payment);
+              const userName = getUserName(payment);
+              const studentEmail = getUserEmail(payment);
               return (
                 <li
                   key={payment.id}
@@ -233,9 +266,19 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <p className="text-sm font-semibold text-slate-900">{getUserName(payment)}</p>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {userName}
+                        {studentEmail !== null && studentEmail !== userName ? (
+                          <span className="ml-2 font-normal text-slate-600">
+                            ({studentEmail})
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="text-sm text-slate-600">
-                        {method} · {formatAmount(payment)} · Transaction ID: {reference}
+                        <span className="font-semibold text-slate-800">{method}</span> ·{' '}
+                        <span className="font-semibold text-slate-800">{formatAmount(payment)}</span>{' '}
+                        · Transaction ID:{' '}
+                        <span className="font-mono font-semibold text-slate-900">{reference}</span>
                       </p>
                       {payment.createdAt !== null && payment.createdAt !== undefined ? (
                         <p className="text-xs text-slate-500">
