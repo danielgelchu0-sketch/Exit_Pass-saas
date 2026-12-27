@@ -60,11 +60,11 @@ export function ManualPaymentPanel(props: {
         } as never),
       );
       setMessage(
-        'Reference Submitted! Verification takes 1–3 hours (or first thing in the morning for late-night transfers). Nothing is wrong while pending—your access unlocks automatically once verified. Having trouble? Send a clear payment receipt screenshot to @Exit_pass on Telegram.',
+        'Transaction ID Submitted! Manual verification takes 1–3 hours between classes (late-night transfers are approved first thing in the morning). Nothing is wrong while pending—your access unlocks automatically once verified.',
       );
     } catch {
       setMessage(
-        'Duplicate or invalid reference. Having trouble? Send a clear payment receipt screenshot to @Exit_pass on Telegram.',
+        'Invalid or duplicate Transaction ID. Please check your Telebirr/CBE SMS or send a clear receipt screenshot to @Exit_pass on Telegram.',
       );
     }
   }
@@ -86,7 +86,8 @@ export function ManualPaymentPanel(props: {
       {props.showGuideBanner && (
         <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
           Step 1: Transfer {priceEtb} ETB to the Telebirr or CBE account below. Step 2: Enter your
-          Transaction Reference ID (or paste an Access Code) to unlock full access.
+          Telebirr Transaction Number or CBE Transaction ID (or paste an Access Code) to unlock full
+          access.
         </div>
       )}
       <div className="text-sm font-semibold">
@@ -125,7 +126,7 @@ export function ManualPaymentPanel(props: {
       </div>
       <div className="flex gap-2">
         <button onClick={() => setTab('ref')} className={`px-3 py-1 rounded ${tab === 'ref' ? 'bg-emerald-600 text-white' : 'border'}`}>
-          Submit Reference (Manual Payment)
+          Submit Transaction ID (Manual Payment)
         </button>
         <button onClick={() => setTab('code')} className={`px-3 py-1 rounded ${tab === 'code' ? 'bg-emerald-600 text-white' : 'border'}`}>
           Redeem Access Code
@@ -142,12 +143,28 @@ export function ManualPaymentPanel(props: {
             <option value="TELEBIRR">TELEBIRR</option>
             <option value="CBE">CBE</option>
           </select>
-          <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Transaction reference" className="border p-2 w-full" />
+          <label className="block space-y-1 text-sm font-medium text-slate-700">
+            <span>
+              {method === 'TELEBIRR'
+                ? 'Telebirr Transaction Number / ID'
+                : 'CBE Transaction ID / FT Reference'}
+            </span>
+            <input
+              value={ref}
+              onChange={(e) => setRef(e.target.value)}
+              placeholder={
+                method === 'TELEBIRR'
+                  ? 'e.g., CE93ABC123 (from your Telebirr SMS/receipt)'
+                  : 'e.g., FT26361XXXXX (from your CBE SMS/receipt)'
+              }
+              className="border p-2 w-full font-normal text-slate-900"
+            />
+          </label>
           <div className="rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3 text-sm">
             Manual verification usually takes 1–3 hours between classes (late-night transfers are approved first
-            thing in the morning). Nothing is wrong while your reference is pending—your payment is completely safe.
+            thing in the morning). Nothing is wrong while your Transaction ID is pending—your payment is completely safe.
           </div>
-          <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit for Verification</button>
+          <button onClick={handleSubmit} className="bg-emerald-600 text-white px-4 py-2 rounded">Submit Transaction ID</button>
         </div>
       )}
       {message && <div className="text-sm">{message}</div>}

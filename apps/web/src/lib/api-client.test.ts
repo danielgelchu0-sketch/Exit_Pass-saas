@@ -4,8 +4,11 @@ import {
   ClientRequestError,
   createApiClient,
   decodeAccessTokenDeviceId,
+  generateSeatCodes,
+  listPendingManualPayments,
   PAYMENT_NOT_LIVE_MESSAGE,
   PAYMENT_NOT_LIVE_TITLE,
+  resolveApiUrl,
   toPlainEnglishErrorMessage,
 } from './api-client.ts';
 
@@ -1100,4 +1103,48 @@ test('verifySignupEmailOtp posts the email challenge code to the dedicated endpo
     capturedBody,
     JSON.stringify({ challengeId: '4a4b9cd3-b31b-4ddf-9226-192e22f2bc8f', code: '483921' }),
   );
+});
+
+test('resolveApiUrl normalizes base URL and path for standalone payment helpers', () => {
+  assert.equal(
+    resolveApiUrl('/v1/admin/seat-codes/generate', 'https://api.exitpass.com.et/'),
+    'https://api.exitpass.com.et/v1/admin/seat-codes/generate',
+  );
+  assert.equal(resolveApiUrl('v1/admin/payments/pending', ''), '/v1/admin/payments/pending');
+});
+
+test('standalone admin helpers surface API error messages and reject non-JSON HTML responses', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          error: { code: 'CONFLICT', message: 'No product is configured for seat code generation.' },
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    await assert.rejects(
+      () => generateSeatCodes('token-1', { count: 1 }),
+      (err: unknown) =>
+        err instanceof ClientRequestError &&
+        err.status === 409 &&
+        err.userMessage === 'No product is configured for seat code generation.',
+    );
+
+    globalThis.fetch = (async () =>
+      new Response('<!doctype html><html><body>SPA fallback</body></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => listPendingManualPayments('token-1'),
+      (err: unknown) =>
+        err instanceof ClientRequestError &&
+        err.userMessage.includes('invalid response from the API server'),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

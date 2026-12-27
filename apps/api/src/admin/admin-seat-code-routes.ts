@@ -45,9 +45,15 @@ export async function registerAdminSeatCodeRoutes(
       const result = await seatCodeRepository.createGroupPurchaseWithSeatCodes({
         adminUserId: claims.sub,
         count: request.body.count,
-        disciplineId: request.body.disciplineId as never,
-        examSittingId: request.body.examSittingId as never,
-        expiresInDays: request.body.expiresInDays as never,
+        ...(request.body.disciplineId !== undefined
+          ? { disciplineId: request.body.disciplineId }
+          : {}),
+        ...(request.body.examSittingId !== undefined
+          ? { examSittingId: request.body.examSittingId }
+          : {}),
+        ...(request.body.expiresInDays !== undefined
+          ? { expiresInDays: request.body.expiresInDays }
+          : {}),
       });
       return { groupPurchaseId: result.groupPurchaseId, codes: result.codes };
     },

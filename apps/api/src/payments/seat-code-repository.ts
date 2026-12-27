@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { AppError } from '@exit-pass/shared';
 import { hashSeatCode, generatePlainSeatCode } from './seat-code-hash.ts';
 
 export type PrismaDb = PrismaClient | Prisma.TransactionClient;
@@ -6,10 +7,10 @@ export type PrismaDb = PrismaClient | Prisma.TransactionClient;
 export interface CreateSeatCodeBatchInput {
   readonly adminUserId: string;
   readonly count: number;
-  readonly disciplineId?: string;
-  readonly examSittingId?: string;
-  readonly productId?: string;
-  readonly expiresInDays?: number;
+  readonly disciplineId?: string | undefined;
+  readonly examSittingId?: string | undefined;
+  readonly productId?: string | undefined;
+  readonly expiresInDays?: number | undefined;
 }
 
 export interface SeatCodeBatchResult {
@@ -19,37 +20,99 @@ export interface SeatCodeBatchResult {
 
 export class SeatCodeRepository {
   private readonly prisma: PrismaDb;
-  constructor(prisma: PrismaDb) { this.prisma = prisma; }
+  constructor(prisma: PrismaDb) {
+    this.prisma = prisma;
+  }
 
   async findDefaultExamSitting() {
-    return (this.prisma as PrismaClient).examSitting.findFirst({ orderBy: { createdAt: 'desc' } });
+    const prisma = this.prisma as PrismaClient;
+    return (
+      (await prisma.examSitting.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'desc' },
+      })) ??
+      (await prisma.examSitting.findFirst({
+        orderBy: { createdAt: 'desc' },
+      }))
+    );
   }
 
   async findDefaultActiveProduct() {
-    return (this.prisma as PrismaClient).product.findFirst({ where: { isActive: true }, orderBy: { createdAt: 'asc' } });
+    const prisma = this.prisma as PrismaClient;
+    return (
+      (await prisma.product.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+      })) ??
+      (await prisma.product.findFirst({
+        orderBy: { createdAt: 'asc' },
+      }))
+    );
   }
 
-  async createGroupPurchaseWithSeatCodes(input: CreateSeatCodeBatchInput): Promise<SeatCodeBatchResult> {
-    const examSittingId = input.examSittingId ?? (await this.findDefaultExamSitting())?.id;
-    if (!examSittingId) throw new Error('No exam sitting available');
+  async findDefaultDiscipline() {
+    const prisma = this.prisma as PrismaClient;
+    return (
+      (await prisma.discipline.findFirst({
+        where: { isLaunched: true },
+        orderBy: { createdAt: 'asc' },
+      })) ??
+      (await prisma.discipline.findFirst({
+        orderBy: { createdAt: 'asc' },
+      }))
+    );
+  }
+
+  async createGroupPurchaseWithSeatCodes(
+    input: CreateSeatCodeBatchInput,
+  ): Promise<SeatCodeBatchResult> {
+    const prisma = this.prisma as PrismaClient;
     const product = input.productId
-      ? await (this.prisma as PrismaClient).product.findUnique({ where: { id: input.productId } })
+      ? await prisma.product.findUnique({ where: { id: input.productId } })
       : await this.findDefaultActiveProduct();
-    if (!product) throw new Error('No active product available');
-    const priceVersion = await (this.prisma as PrismaClient).priceVersion.findFirst({
-      where: { productId: product.id },
-      orderBy: { effectiveFrom: 'desc' },
-    });
-    if (!priceVersion) throw new Error('No price version available');
-    const disciplineId = input.disciplineId ?? product.id;
+    if (!product) {
+      throw new AppError('CONFLICT', 'No product is configured for seat code generation.');
+    }
+
+    const examSittingId =
+      input.examSittingId ??
+      (await this.findDefaultExamSitting())?.id ??
+      product.examSittingId;
+    if (!examSittingId) {
+      throw new AppError('CONFLICT', 'No exam sitting is configured for seat code generation.');
+    }
+
+    const priceVersion =
+      (await prisma.priceVersion.findFirst({
+        where: { productId: product.id },
+        orderBy: { effectiveFrom: 'desc' },
+      })) ??
+      (await prisma.priceVersion.findFirst({
+        orderBy: { effectiveFrom: 'desc' },
+      }));
+    if (!priceVersion) {
+      throw new AppError('CONFLICT', 'No price version is configured for seat code generation.');
+    }
+
+    // GroupPurchase.disciplineId has a NOT NULL FK to disciplines(id); resolve a valid
+    // discipline row while keeping redeemed entitlements department-agnostic.
+    const disciplineId =
+      input.disciplineId ??
+      product.disciplineId ??
+      (await this.findDefaultDiscipline())?.id;
+    if (!disciplineId) {
+      throw new AppError('CONFLICT', 'No discipline is configured for seat code generation.');
+    }
+
     const codes = Array.from({ length: input.count }, () => generatePlainSeatCode());
     const now = new Date();
-    const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-    return (this.prisma as PrismaClient).$transaction(async (tx: Prisma.TransactionClient) => {
+    const expiresInDays = input.expiresInDays ?? 30;
+    const expiresAt = new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000);
+    return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const order = await tx.order.create({
         data: {
           userId: input.adminUserId,
-          productId: product.id,
+          productId: priceVersion.productId ?? product.id,
           priceVersionId: priceVersion.id,
           quantity: input.count,
           currency: 'ETB',
@@ -101,10 +164,18 @@ export class SeatCodeRepository {
         where: { codeHash },
         include: { groupPurchase: true },
       });
-      if (!seatCode) throw new Error('SEAT_CODE_NOT_FOUND');
-      if (seatCode.status !== 'ACTIVE') throw new Error('SEAT_CODE_ALREADY_USED');
-      const existingRedemption = await tx.seatRedemption.findUnique({ where: { seatCodeId: seatCode.id } });
-      if (existingRedemption) throw new Error('SEAT_CODE_ALREADY_USED');
+      if (!seatCode) {
+        throw new AppError('NOT_FOUND', 'Seat code was not found.');
+      }
+      if (seatCode.status !== 'ACTIVE') {
+        throw new AppError('CONFLICT', 'This seat code has already been used or revoked.');
+      }
+      const existingRedemption = await tx.seatRedemption.findUnique({
+        where: { seatCodeId: seatCode.id },
+      });
+      if (existingRedemption) {
+        throw new AppError('CONFLICT', 'This seat code has already been redeemed.');
+      }
       const examSittingId = seatCode.examSittingId;
       const validFrom = new Date();
       const validUntil = new Date(validFrom.getTime() + 365 * 24 * 60 * 60 * 1000);

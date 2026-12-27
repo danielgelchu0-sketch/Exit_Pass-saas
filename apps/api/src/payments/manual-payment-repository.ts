@@ -71,12 +71,17 @@ export class ManualPaymentRepository {
     return (this.prisma as PrismaClient).$transaction(async (tx: Prisma.TransactionClient) => {
       const payment = await tx.payment.findUnique({ where: { id: input.paymentId } });
       if (!payment) throw new Error('PAYMENT_NOT_FOUND');
+      const order = await tx.order.findUnique({
+        where: { id: payment.orderId },
+        include: { product: { select: { examSittingId: true } } },
+      });
+      if (!order) throw new Error('ORDER_NOT_FOUND');
       await tx.payment.update({ where: { id: payment.id }, data: { status: 'VERIFIED_PAID' } });
       await tx.order.update({ where: { id: payment.orderId }, data: { status: 'PAID', paidAt: new Date() } });
       const entitlement = await tx.entitlement.create({
         data: {
-          userId: (await tx.order.findUnique({ where: { id: payment.orderId } }))?.userId ?? '',
-          examSittingId: (await tx.order.findUnique({ where: { id: payment.orderId } }))?.productId ?? '',
+          userId: order.userId,
+          examSittingId: order.product.examSittingId,
           sourceType: 'DIRECT_ORDER',
           sourceOrderId: payment.orderId,
           status: 'ACTIVE',

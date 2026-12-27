@@ -1,4 +1,5 @@
 import type { FastifyRequest } from 'fastify';
+import { AppError } from '@exit-pass/shared';
 import type { ApiAppInstance } from '../app.ts';
 import { authenticateRequest } from '../auth/auth-guard.ts';
 import type { TokenService } from '../auth/token-service.ts';
@@ -37,10 +38,10 @@ export async function registerSeatCodeRoutes(
       const claims = authenticateRequest(request, tokenService);
       const seatCode = await seatCodeRepository.findSeatCodeByHash(hashSeatCode(request.body.code));
       if (!seatCode) {
-        throw new Error('SEAT_CODE_NOT_FOUND');
+        throw new AppError('NOT_FOUND', 'Seat code was not found.');
       }
       if (seatCode.status !== 'ACTIVE') {
-        throw new Error('SEAT_CODE_ALREADY_USED');
+        throw new AppError('CONFLICT', 'This seat code has already been used or revoked.');
       }
       const result = await seatCodeRepository.redeemSeatCodeAndGrantEntitlement({
         userId: claims.sub,

@@ -1175,6 +1175,12 @@ function resolveDefaultBaseUrl(): string {
   return '';
 }
 
+export function resolveApiUrl(path: string, baseUrlOverride?: string): string {
+  const baseUrl = (baseUrlOverride ?? resolveDefaultBaseUrl()).replace(/\/+$/, '');
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${baseUrl}${normalizedPath}`;
+}
+
 interface RawErrorEnvelope {
   readonly error?: {
     readonly code?: string | undefined;
@@ -2284,64 +2290,128 @@ export function decodeAccessTokenDeviceId(accessToken: string): string | null {
   }
 }
 
+async function requestStandaloneJson(
+  path: string,
+  init?: RequestInit,
+  context: ErrorContext = 'admin',
+  fetchImpl: typeof fetch = fetch,
+  baseUrlOverride?: string,
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetchImpl(resolveApiUrl(path, baseUrlOverride), init);
+  } catch {
+    throw new ClientRequestError(toPlainEnglishErrorMessage(undefined, undefined, context));
+  }
+
+  if (!response.ok) {
+    let errorCode: string | undefined;
+    let serverMessage: string | undefined;
+    try {
+      const body = (await response.json()) as RawErrorEnvelope;
+      errorCode = body.error?.code;
+      serverMessage = body.error?.message;
+    } catch {
+      errorCode = undefined;
+      serverMessage = undefined;
+    }
+
+    const message =
+      typeof serverMessage === 'string' && serverMessage.trim().length > 0
+        ? serverMessage
+        : toPlainEnglishErrorMessage(response.status, errorCode, context);
+    throw new ClientRequestError(message, {
+      status: response.status,
+      code: errorCode,
+      requiresReauth: response.status === 401,
+    });
+  }
+
+  try {
+    return (await response.json()) as unknown;
+  } catch {
+    throw new ClientRequestError(
+      'Received an invalid response from the API server. Please check API routing.',
+      { status: response.status },
+    );
+  }
+}
+
 export async function getPaymentConfig(): Promise<unknown> {
-  const response = await fetch(`${resolveDefaultBaseUrl()}/v1/payments/config`);
-  return response.json();
+  return requestStandaloneJson('/v1/payments/config', undefined, 'checkout');
 }
 
 export async function redeemSeatCode(accessToken: string, code: string): Promise<unknown> {
-  const response = await fetch('/v1/payments/redeem-code', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ code }),
-  });
-  return response.json();
+  return requestStandaloneJson(
+    '/v1/payments/redeem-code',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ code }),
+    },
+    'checkout',
+  );
 }
 
 export async function submitManualPayment(
   accessToken: string,
   payload: { disciplineId?: string; method: 'TELEBIRR' | 'CBE'; transactionRef: string; amountEtb: number },
 ): Promise<unknown> {
-  const response = await fetch('/v1/payments/manual-submit', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify(payload),
-  });
-  return response.json();
+  return requestStandaloneJson(
+    '/v1/payments/manual-submit',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(payload),
+    },
+    'checkout',
+  );
 }
 
 export async function listPendingManualPayments(accessToken: string): Promise<unknown> {
-  const response = await fetch('/v1/admin/payments/pending', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  return response.json();
+  return requestStandaloneJson(
+    '/v1/admin/payments/pending',
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    'admin',
+  );
 }
 
 export async function approveManualPayment(accessToken: string, paymentId: string): Promise<unknown> {
-  const response = await fetch(`/v1/admin/payments/${paymentId}/approve`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  return response.json();
+  return requestStandaloneJson(
+    `/v1/admin/payments/${paymentId}/approve`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    'admin',
+  );
 }
 
 export async function rejectManualPayment(accessToken: string, paymentId: string, reason?: string): Promise<unknown> {
-  const response = await fetch(`/v1/admin/payments/${paymentId}/reject`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify({ reason }),
-  });
-  return response.json();
+  return requestStandaloneJson(
+    `/v1/admin/payments/${paymentId}/reject`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ reason }),
+    },
+    'admin',
+  );
 }
 
 export async function generateSeatCodes(
   accessToken: string,
   payload: { count: number; disciplineId?: string; expiresInDays?: number },
 ): Promise<unknown> {
-  const response = await fetch('/v1/admin/seat-codes/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-    body: JSON.stringify(payload),
-  });
-  return response.json();
+  return requestStandaloneJson(
+    '/v1/admin/seat-codes/generate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify(payload),
+    },
+    'admin',
+  );
 }

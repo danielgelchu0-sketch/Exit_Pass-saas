@@ -6,11 +6,22 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  ClientRequestError,
   approveManualPayment,
   generateSeatCodes,
   listPendingManualPayments,
   rejectManualPayment,
 } from '../lib/api-client.ts';
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof ClientRequestError && err.userMessage.trim().length > 0) {
+    return err.userMessage;
+  }
+  if (err instanceof Error && err.message.trim().length > 0) {
+    return err.message;
+  }
+  return fallback;
+}
 
 interface AdminPaymentUser {
   readonly email?: string | null;
@@ -87,8 +98,8 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
         | null;
       setPayments(res?.payments ?? []);
       setError(null);
-    } catch {
-      setError('Could not load pending manual payments.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Could not load pending manual payments.'));
     } finally {
       setLoading(false);
     }
@@ -106,8 +117,8 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
       await props.withTokenRefresh((t) => approveManualPayment(t, payment.id));
       setNotice('Payment approved and learner access activated.');
       await load();
-    } catch {
-      setError('Could not approve this payment.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Could not approve this payment.'));
     } finally {
       setBusyId(null);
     }
@@ -121,8 +132,8 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
       await props.withTokenRefresh((t) => rejectManualPayment(t, payment.id));
       setNotice('Payment rejected.');
       await load();
-    } catch {
-      setError('Could not reject this payment.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Could not reject this payment.'));
     } finally {
       setBusyId(null);
     }
@@ -139,8 +150,8 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
       const generated = res?.codes ?? [];
       setCodes(generated);
       setNotice(`Generated ${generated.length} seat code(s).`);
-    } catch {
-      setError('Could not generate seat codes.');
+    } catch (err: unknown) {
+      setError(extractErrorMessage(err, 'Could not generate seat codes.'));
     } finally {
       setBusyId(null);
     }
@@ -224,7 +235,7 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
                     <div className="min-w-0 space-y-1">
                       <p className="text-sm font-semibold text-slate-900">{getUserName(payment)}</p>
                       <p className="text-sm text-slate-600">
-                        {method} · {formatAmount(payment)} · Ref: {reference}
+                        {method} · {formatAmount(payment)} · Transaction ID: {reference}
                       </p>
                       {payment.createdAt !== null && payment.createdAt !== undefined ? (
                         <p className="text-xs text-slate-500">
