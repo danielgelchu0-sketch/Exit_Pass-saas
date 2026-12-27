@@ -50,8 +50,8 @@ const HERO_HEADLINE =
   'Prepare Smarter for the Ethiopian Exit Exam — Built on Official MoE Blueprints';
 const SUBHEADLINE =
   '17,730+ curated questions across 44 departments. Start with 1 full mock exam free.';
-const FOUNDING_PRICING_NOTE =
-  'Start free • Full season access from 129–249 ETB one-time (169 ETB/student for 5+ group bundles).';
+const FREE_TO_START_NOTE =
+  'Create a free account to take 1 full Timed Mock Exam and 1 full Practice Mock Exam for your department at no cost.';
 
 const FEATURE_PREVIEW = [
   {
@@ -129,9 +129,9 @@ function WhatsIncludedSection(props: WhatsIncludedSectionProps): React.JSX.Eleme
 
       <div className="mt-4 rounded-lg border border-primary bg-[var(--ep-color-info-bg)] p-3.5">
         <p className="text-[0.6875rem] font-bold uppercase tracking-[0.08em] text-primary">
-          Founding pricing
+          Free to start
         </p>
-        <p className="mt-1 text-[0.8125rem] leading-[1.5] text-text">{FOUNDING_PRICING_NOTE}</p>
+        <p className="mt-1 text-[0.8125rem] leading-[1.5] text-text">{FREE_TO_START_NOTE}</p>
       </div>
     </section>
   );
