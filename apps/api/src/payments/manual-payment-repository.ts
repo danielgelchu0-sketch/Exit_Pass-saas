@@ -100,4 +100,22 @@ export class ManualPaymentRepository {
     await (this.prisma as PrismaClient).payment.update({ where: { id: input.paymentId }, data: { status: 'FAILED' } });
     return { rejected: true };
   }
+
+  /** Return lightweight platform counts for the admin manual-payments dashboard. */
+  async getAdminStats() {
+    const prisma = this.prisma as PrismaClient;
+    const [totalLearners, activePaidPasses, pendingManualPayments, totalExamAttempts] =
+      await Promise.all([
+        prisma.user.count({ where: { role: 'LEARNER' } }),
+        prisma.entitlement.count({ where: { status: 'ACTIVE' } }),
+        prisma.payment.count({ where: { status: 'INITIATED' } }),
+        prisma.attempt.count(),
+      ]);
+    return {
+      totalLearners,
+      activePaidPasses,
+      pendingManualPayments,
+      totalExamAttempts,
+    };
+  }
 }

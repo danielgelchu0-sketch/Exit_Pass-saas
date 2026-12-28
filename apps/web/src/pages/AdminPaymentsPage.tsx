@@ -6,9 +6,11 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
+  type AdminPaymentStats,
   ClientRequestError,
   approveManualPayment,
   generateSeatCodes,
+  getAdminPaymentStats,
   listPendingManualPayments,
   rejectManualPayment,
 } from '../lib/api-client.ts';
@@ -90,6 +92,7 @@ function formatAmount(payment: AdminPayment): string {
 
 export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T> }) {
   const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [stats, setStats] = useState<AdminPaymentStats | null>(null);
   const [count, setCount] = useState<number>(10);
   const [codes, setCodes] = useState<string[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
@@ -98,11 +101,13 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
   const [busyId, setBusyId] = useState<string | null>(null);
 
   async function load(): Promise<void> {
+    setLoading(true);
     try {
-      const res = (await props.withTokenRefresh((t) => listPendingManualPayments(t))) as
-        | { payments?: AdminPayment[] }
-        | null;
-      setPayments(res?.payments ?? []);
+      const [pendingRes, statsRes] = await props.withTokenRefresh((t) =>
+        Promise.all([listPendingManualPayments(t), getAdminPaymentStats(t)]),
+      );
+      setPayments((pendingRes as { payments?: AdminPayment[] } | null)?.payments ?? []);
+      setStats(statsRes ?? null);
       setError(null);
     } catch (err: unknown) {
       setError(extractErrorMessage(err, 'Could not load pending manual payments.'));
@@ -195,6 +200,30 @@ export function AdminPaymentsPage(props: { withTokenRefresh: <T>(fn: (accessToke
           submissions, and generate one-time seat codes for learners.
         </p>
       </header>
+
+      <section aria-label="Platform Metrics" className="space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Platform Metrics
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: 'Registered Learners', value: stats?.totalLearners ?? 0 },
+            { label: 'Active Paid Passes', value: stats?.activePaidPasses ?? 0 },
+            { label: 'Pending Verifications', value: stats?.pendingManualPayments ?? 0 },
+            { label: 'Exams Taken', value: stats?.totalExamAttempts ?? 0 },
+          ].map((metric) => (
+            <div
+              key={metric.label}
+              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            >
+              <p className="text-xs font-medium text-slate-600">{metric.label}</p>
+              <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
+                {loading && stats === null ? '—' : metric.value.toLocaleString()}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="rounded-xl border border-slate-200 bg-slate-50 p-5 shadow-sm space-y-3">
         <h2 className="text-base font-semibold text-slate-900">

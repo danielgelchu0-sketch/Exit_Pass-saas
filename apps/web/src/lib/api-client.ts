@@ -2368,6 +2368,23 @@ export async function submitManualPayment(
   );
 }
 
+export interface AdminPaymentStats {
+  readonly totalLearners: number;
+  readonly activePaidPasses: number;
+  readonly pendingManualPayments: number;
+  readonly totalExamAttempts: number;
+}
+
+export async function getAdminPaymentStats(accessToken: string): Promise<AdminPaymentStats> {
+  return requestStandaloneJson(
+    '/v1/admin/payments/stats',
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    'admin',
+  ) as Promise<AdminPaymentStats>;
+}
+
 export async function listPendingManualPayments(accessToken: string): Promise<unknown> {
   return requestStandaloneJson(
     '/v1/admin/payments/pending',

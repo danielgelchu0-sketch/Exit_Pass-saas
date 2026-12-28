@@ -50,6 +50,14 @@ export async function registerManualPaymentRoutes(
   };
 
   app.get(
+    '/v1/admin/payments/stats',
+    {
+      preValidation: adminGuard,
+    },
+    async () => manualPaymentRepository.getAdminStats(),
+  );
+
+  app.get(
     '/v1/admin/payments/pending',
     {
       preValidation: adminGuard,
