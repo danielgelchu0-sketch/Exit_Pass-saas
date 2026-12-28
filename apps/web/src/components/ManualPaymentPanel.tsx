@@ -227,16 +227,35 @@ export function ManualPaymentPanel(props: {
           )}
         </div>
       ) : (
-        <div className="space-y-2">
-          <select
-            value={method}
-            disabled={isSubmitting || isSubmitted}
-            onChange={(e) => setMethod(e.target.value as 'TELEBIRR' | 'CBE')}
-            className="rounded p-2 w-full bg-white dark:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-600 disabled:cursor-not-allowed disabled:bg-slate-100 dark:disabled:bg-slate-800/60 disabled:text-slate-500 dark:disabled:text-slate-400"
-          >
-            <option value="TELEBIRR">TELEBIRR</option>
-            <option value="CBE">CBE</option>
-          </select>
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Payment method">
+            {(
+              [
+                { value: 'TELEBIRR', title: 'Telebirr', subtitle: 'Mobile Money' },
+                { value: 'CBE', title: 'CBE', subtitle: 'Commercial Bank' },
+              ] as const
+            ).map((option) => {
+              const selected = method === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={isSubmitting || isSubmitted}
+                  onClick={() => setMethod(option.value)}
+                  className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                    selected
+                      ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 ring-1 ring-emerald-500'
+                      : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-700/60'
+                  }`}
+                >
+                  <span className="text-sm font-semibold">{option.title}</span>
+                  <span className="text-xs opacity-80">{option.subtitle}</span>
+                </button>
+              );
+            })}
+          </div>
           <label className="block space-y-1 text-sm font-medium text-slate-900 dark:text-white">
             <span>
               {method === 'TELEBIRR'
