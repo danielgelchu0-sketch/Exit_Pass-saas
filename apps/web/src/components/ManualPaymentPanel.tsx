@@ -5,6 +5,11 @@ import {
   redeemSeatCode,
   submitManualPayment,
 } from '../lib/api-client.ts';
+import {
+  resolveDepartmentPassPricing,
+  shouldShowGroupDiscountCallout,
+} from '../lib/checkout-helpers.ts';
+import { GroupDiscountCallout } from './GroupDiscountCallout.tsx';
 
 export function ManualPaymentPanel(props: {
   withTokenRefresh: <T>(fn: (accessToken: string) => Promise<T>) => Promise<T>;
@@ -20,9 +25,7 @@ export function ManualPaymentPanel(props: {
   const [method, setMethod] = useState<'TELEBIRR' | 'CBE'>('TELEBIRR');
   const [ref, setRef] = useState('');
   const examCount = props.examCount ?? 0;
-  const priceEtb = examCount >= 10 ? 249 : examCount >= 4 ? 199 : 129;
-  const regularEtb = examCount >= 10 ? 450 : examCount >= 4 ? 350 : 200;
-  const tierLabel = examCount >= 10 ? 'Flagship Department Pass' : examCount >= 4 ? 'Standard Department Pass' : 'Compact Department Pass';
+  const { priceEtb, regularEtb, tierLabel } = resolveDepartmentPassPricing(examCount);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
@@ -128,6 +131,7 @@ export function ManualPaymentPanel(props: {
         <span className="line-through text-slate-500 dark:text-slate-400">{regularEtb} ETB</span>{' '}
         <span className="font-bold text-slate-900 dark:text-white">{priceEtb} ETB</span>
       </div>
+      <GroupDiscountCallout priceEtb={priceEtb} />
       <div className="text-sm space-y-2 text-slate-600 dark:text-slate-300">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-semibold text-slate-900 dark:text-white">Telebirr:</span>
@@ -169,8 +173,10 @@ export function ManualPaymentPanel(props: {
           </a>
           <p className="mt-1 text-[0.8125rem] text-slate-600 dark:text-slate-300">
             If you encounter any problem—or want faster verification—message us on Telegram (@Exit_pass)
-            with a clear screenshot of your Telebirr/CBE receipt. You can also reach us there for 5+
-            classmate group codes (169 ETB/student) or question feedback.
+            with a clear screenshot of your Telebirr/CBE receipt.{' '}
+            {shouldShowGroupDiscountCallout(priceEtb)
+              ? 'You can also reach us there for 5+ classmate group codes (169 ETB/student) or question feedback.'
+              : 'You can also reach us there for question feedback.'}
           </p>
         </div>
       </div>

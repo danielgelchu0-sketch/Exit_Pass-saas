@@ -258,3 +258,34 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
+
+export const GROUP_DISCOUNT_PRICE_ETB = 169;
+
+export const GROUP_OFFER_SHARE_MESSAGE =
+  "Hey! Let's team up on Exit_Pass (https://exitpass.com.et) — if 5 of us unlock together, we each pay 169 ETB instead of 249 ETB for all MoE blueprint mock exams. Message @Exit_pass for our 5 codes!";
+
+export interface DepartmentPassPricing {
+  readonly priceEtb: number;
+  readonly regularEtb: number;
+  readonly tierLabel: string;
+}
+
+/** Resolve department Full Access pricing tier from published exam count. */
+export function resolveDepartmentPassPricing(examCount: number): DepartmentPassPricing {
+  if (examCount >= 10) {
+    return { priceEtb: 249, regularEtb: 450, tierLabel: 'Flagship Department Pass' };
+  }
+  if (examCount >= 4) {
+    return { priceEtb: 199, regularEtb: 350, tierLabel: 'Standard Department Pass' };
+  }
+  return { priceEtb: 129, regularEtb: 200, tierLabel: 'Compact Department Pass' };
+}
+
+/** Show the 169 ETB group discount callout only when the individual price exceeds 169 ETB. */
+export function shouldShowGroupDiscountCallout(priceEtb: number | null | undefined): boolean {
+  return (
+    typeof priceEtb === 'number' &&
+    Number.isFinite(priceEtb) &&
+    priceEtb > GROUP_DISCOUNT_PRICE_ETB
+  );
+}

@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { formatEtb } from '@exit-pass/shared';
 import type { ExitPassApiClient } from '../lib/api-client.ts';
+import { resolveDepartmentPassPricing } from '../lib/checkout-helpers.ts';
 import { getTelegramHandle, getTelegramSupportUrl } from '../lib/support.ts';
+import { GroupDiscountCallout } from './GroupDiscountCallout.tsx';
 
 export interface SeasonPassShowcaseModalProps {
   readonly isOpen: boolean;
@@ -67,11 +69,9 @@ export function SeasonPassShowcaseModal(
   const departmentPrice =
     props.publishedExamSetCount === undefined
       ? null
-      : props.publishedExamSetCount >= 10
-        ? { priceEtb: 249, regularEtb: 450 }
-        : props.publishedExamSetCount >= 4
-          ? { priceEtb: 199, regularEtb: 350 }
-          : { priceEtb: 129, regularEtb: 200 };
+      : resolveDepartmentPassPricing(props.publishedExamSetCount);
+  const resolvedPriceEtb =
+    departmentPrice?.priceEtb ?? (offer !== null ? offer.amountMinor / 100 : null);
   const paymentSteps =
     props.isAuthenticated === false
       ? [
@@ -203,6 +203,8 @@ export function SeasonPassShowcaseModal(
             Loading current plan price...
           </div>
         ) : null}
+
+        {!noAvailableExams && <GroupDiscountCallout priceEtb={resolvedPriceEtb} className="mt-4" />}
 
         {!noAvailableExams && (
           <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">

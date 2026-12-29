@@ -5,7 +5,11 @@ import {
   formatPaymentReference,
   formatSittingValidityLabel,
   getCheckoutStatusViewModel,
+  GROUP_DISCOUNT_PRICE_ETB,
+  GROUP_OFFER_SHARE_MESSAGE,
   resolveCheckoutOrderId,
+  resolveDepartmentPassPricing,
+  shouldShowGroupDiscountCallout,
 } from './checkout-helpers.ts';
 
 function buildOrder(overrides: Partial<OrderStatusDetail> = {}): OrderStatusDetail {
@@ -112,4 +116,28 @@ test('formatSittingValidityLabel formats date cleanly in Africa/Addis_Ababa Engl
   const formatted = formatSittingValidityLabel('2026-12-10T10:00:00.000Z');
   assert.ok(formatted.includes('Dec 10, 2026'));
   assert.equal(formatted.includes('E.C.'), false);
+});
+
+test('resolveDepartmentPassPricing and shouldShowGroupDiscountCallout hide 169 ETB offer for Compact tiers', () => {
+  assert.equal(GROUP_DISCOUNT_PRICE_ETB, 169);
+
+  const flagship = resolveDepartmentPassPricing(10);
+  assert.equal(flagship.priceEtb, 249);
+  assert.equal(shouldShowGroupDiscountCallout(flagship.priceEtb), true);
+
+  const standard = resolveDepartmentPassPricing(4);
+  assert.equal(standard.priceEtb, 199);
+  assert.equal(shouldShowGroupDiscountCallout(standard.priceEtb), true);
+
+  const compact = resolveDepartmentPassPricing(3);
+  assert.equal(compact.priceEtb, 129);
+  assert.equal(shouldShowGroupDiscountCallout(compact.priceEtb), false);
+
+  assert.equal(shouldShowGroupDiscountCallout(169), false);
+  assert.equal(shouldShowGroupDiscountCallout(null), false);
+  assert.equal(shouldShowGroupDiscountCallout(undefined), false);
+  assert.equal(
+    GROUP_OFFER_SHARE_MESSAGE,
+    "Hey! Let's team up on Exit_Pass (https://exitpass.com.et) — if 5 of us unlock together, we each pay 169 ETB instead of 249 ETB for all MoE blueprint mock exams. Message @Exit_pass for our 5 codes!",
+  );
 });

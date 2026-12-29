@@ -18,7 +18,6 @@ import {
   SeasonPassUpgradeCard,
   type UpgradePromptReason,
 } from './components/SeasonPassUpgradeCard.tsx';
-import { SwUpdateBanner } from './components/SwUpdateBanner.tsx';
 import { ExamCatalogCard } from './components/ExamCatalogCard.tsx';
 import { PracticeSetCard } from './components/PracticeSetCard.tsx';
 import {
@@ -1142,7 +1141,7 @@ export function App(): React.JSX.Element {
 
   const isTimedExamActive = activeRoute === 'exam' && activeAttempt?.mode === 'TIMED';
   const isAttemptInProgress = isExamAttemptActive({ activeRoute, activeAttempt });
-  const swUpdate = useSwUpdate(isAttemptInProgress);
+  useSwUpdate(isAttemptInProgress);
 
   const pendingOfflineSyncCount = useMemo(
     () =>
@@ -1186,13 +1185,6 @@ export function App(): React.JSX.Element {
       onBack={navigateBack}
       onSignOut={session !== null ? handleSignOut : undefined}
     >
-      {swUpdate.showPrompt && !isAttemptInProgress && (
-        <SwUpdateBanner
-          isApplying={swUpdate.isApplying}
-          onReload={() => void swUpdate.applyUpdate()}
-          onDismiss={swUpdate.dismissUpdate}
-        />
-      )}
       {activeRoute === 'about' && (
         <LazyPage>
           <AboutPage

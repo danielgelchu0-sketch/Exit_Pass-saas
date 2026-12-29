@@ -39,7 +39,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       manifest: {
         name: 'Exit_Pass',
         short_name: 'Exit_Pass',
@@ -64,8 +64,8 @@ export default defineConfig({
           '**/{About,Admin,Checkout,CheckoutStatus,DeleteAccount,Help,Legal,Onboarding,Readiness}Page-*',
         ],
         cleanupOutdatedCaches: true,
-        skipWaiting: false,
-        clientsClaim: false,
+        skipWaiting: true,
+        clientsClaim: true,
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/v1\//, /^\/health$/, /^\/\.well-known\//],
         runtimeCaching: [
